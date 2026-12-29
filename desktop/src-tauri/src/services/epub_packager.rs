@@ -32,6 +32,8 @@ pub struct PackagedMetadata {
     pub description: Option<String>,
     pub isbn13: Option<String>,
     pub source_url: Option<String>,
+    pub series: Option<String>,
+    pub series_index: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,36 +64,45 @@ pub struct PackagedEpubResult {
 }
 
 #[derive(Debug, Clone)]
-struct Chapter {
-    id: String,
-    href: String,
-    title: String,
-    body_xhtml: String,
+pub(crate) struct Chapter {
+    pub(crate) id: String,
+    pub(crate) href: String,
+    pub(crate) title: String,
+    pub(crate) body_xhtml: String,
 }
 
 #[derive(Debug, Clone)]
-struct TocEntry {
-    level: u8,
-    title: String,
-    href: String,
+pub(crate) struct TocEntry {
+    pub(crate) level: u8,
+    pub(crate) title: String,
+    pub(crate) href: String,
 }
 
 #[derive(Debug, Clone)]
-struct EmbeddedAsset {
-    id: String,
-    href: String,
-    media_type: String,
-    data: Vec<u8>,
+pub(crate) struct EmbeddedAsset {
+    pub(crate) id: String,
+    pub(crate) href: String,
+    pub(crate) media_type: String,
+    pub(crate) data: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
-struct CoverAsset {
-    href: String,
-    media_type: String,
-    data: Vec<u8>,
+pub(crate) struct CoverAsset {
+    pub(crate) href: String,
+    pub(crate) media_type: String,
+    pub(crate) data: Vec<u8>,
 }
 
-const MAX_EMBEDDED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+#[derive(Debug)]
+pub(crate) struct ConvertedDocument {
+    pub(crate) metadata: PackagedMetadata,
+    pub(crate) chapters: Vec<Chapter>,
+    pub(crate) toc: Vec<TocEntry>,
+    pub(crate) assets: Vec<EmbeddedAsset>,
+    pub(crate) cover: Option<CoverAsset>,
+}
+
+pub(crate) const MAX_EMBEDDED_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 const TXT_LARGE_DOC_THRESHOLD_CHARS: usize = 50_000;
 const TXT_CHUNK_TARGET_CHARS: usize = 45_000;
@@ -146,6 +157,33 @@ img {
   max-width: 100%;
   height: auto;
 }
+.epigraph {
+  font-style: italic;
+  margin: 1em 0 1em 2em;
+}
+.text-author {
+  text-align: right;
+  font-style: italic;
+}
+.poem {
+  margin: 1em 0 1em 1.5em;
+}
+.stanza {
+  margin-bottom: 0.75em;
+}
+.verse {
+  margin: 0.15em 0;
+}
+.footnote {
+  margin: 0.75em 0;
+  padding-top: 0.5em;
+  border-top: 1px solid currentColor;
+  font-size: 0.92em;
+}
+.noteref {
+  font-size: 0.8em;
+  vertical-align: super;
+}
 "#;
 
 fn source_format_tag(format: ImportableFormat) -> &'static str {
@@ -153,7 +191,14 @@ fn source_format_tag(format: ImportableFormat) -> &'static str {
         ImportableFormat::Txt => "txt",
         ImportableFormat::Markdown => "md",
         ImportableFormat::Html => "html",
+        ImportableFormat::Fb2 | ImportableFormat::Fb2Zip => "fb2",
+        ImportableFormat::Mobi => "mobi",
+        ImportableFormat::Azw3 => "azw3",
+        ImportableFormat::Prc => "prc",
         ImportableFormat::Epub | ImportableFormat::Pdf => "epub",
+        ImportableFormat::Cbz => "cbz",
+        ImportableFormat::Cb7 => "cb7",
+        ImportableFormat::Cbr => "cbr",
         ImportableFormat::M4b => "m4b",
         ImportableFormat::Mp3 => "mp3",
         ImportableFormat::M4a => "m4a",
@@ -169,7 +214,14 @@ fn source_format_badge(format: ImportableFormat) -> &'static str {
         ImportableFormat::Txt => "TXT",
         ImportableFormat::Markdown => "MD",
         ImportableFormat::Html => "HTML",
+        ImportableFormat::Fb2 | ImportableFormat::Fb2Zip => "FB2",
+        ImportableFormat::Mobi => "MOBI",
+        ImportableFormat::Azw3 => "AZW3",
+        ImportableFormat::Prc => "PRC",
         ImportableFormat::Epub | ImportableFormat::Pdf => "EPUB",
+        ImportableFormat::Cbz => "CBZ",
+        ImportableFormat::Cb7 => "CB7",
+        ImportableFormat::Cbr => "CBR",
         ImportableFormat::M4b => "M4B",
         ImportableFormat::Mp3 => "MP3",
         ImportableFormat::M4a => "M4A",
@@ -192,10 +244,11 @@ fn deterministic_book_uuid(source_bytes: &[u8]) -> String {
     format!("urn:uuid:{}", Uuid::from_bytes(uuid_bytes))
 }
 
-/// Package in-memory `.txt`, `.md`/`.markdown`, or `.html`/`.htm` bytes into
-/// a valid EPUB 3 archive returned as bytes. Used by the Discover download
-/// import path (`save_book_file`) so remote text/markup downloads land as
-/// canonical EPUB 3 books without an extra temp file.
+/// Package in-memory `.txt`, `.md`/`.markdown`, `.html`/`.htm`, `.fb2`,
+/// `.fb2.zip`, `.mobi`, `.azw3`, or `.prc` bytes into a valid EPUB 3 archive
+/// returned as bytes. Used by the Discover download import path
+/// (`save_book_file`) so remote downloads land as canonical EPUB 3 books
+/// without an extra temp file.
 pub fn package_bytes_to_epub_bytes(
     bytes: &[u8],
     format: ImportableFormat,
@@ -209,7 +262,6 @@ pub fn package_bytes_to_epub_bytes(
         )));
     }
 
-    let text = decode_text_bytes(bytes);
     let parsed_fallback = parse_filename_metadata(fallback_title);
     let safe_fallback = if !parsed_fallback.title.trim().is_empty() {
         parsed_fallback.title.clone()
@@ -221,13 +273,35 @@ pub fn package_bytes_to_epub_bytes(
 
     let (mut metadata, chapters, toc, assets, extracted_cover) = match format {
         ImportableFormat::Txt => {
+            let text = decode_text_bytes(bytes);
             let (meta, ch, t) = convert_txt(&text, &safe_fallback);
             (meta, ch, t, Vec::new(), None)
         }
-        ImportableFormat::Markdown => convert_markdown(&text, &safe_fallback, None),
-        ImportableFormat::Html => convert_html(&text, &safe_fallback, None),
+        ImportableFormat::Markdown => {
+            let text = decode_text_bytes(bytes);
+            convert_markdown(&text, &safe_fallback, None)
+        }
+        ImportableFormat::Html => {
+            let text = decode_text_bytes(bytes);
+            convert_html(&text, &safe_fallback, None)
+        }
+        ImportableFormat::Fb2 => {
+            let doc = crate::services::fb2_converter::convert_fb2_bytes(bytes, &safe_fallback)?;
+            (doc.metadata, doc.chapters, doc.toc, doc.assets, doc.cover)
+        }
+        ImportableFormat::Fb2Zip => {
+            let doc = crate::services::fb2_converter::convert_fb2_zip_bytes(bytes, &safe_fallback)?;
+            (doc.metadata, doc.chapters, doc.toc, doc.assets, doc.cover)
+        }
+        ImportableFormat::Mobi | ImportableFormat::Azw3 | ImportableFormat::Prc => {
+            let doc = crate::services::mobi_converter::convert_mobi_bytes(bytes, &safe_fallback)?;
+            (doc.metadata, doc.chapters, doc.toc, doc.assets, doc.cover)
+        }
         ImportableFormat::Epub
         | ImportableFormat::Pdf
+        | ImportableFormat::Cbz
+        | ImportableFormat::Cb7
+        | ImportableFormat::Cbr
         | ImportableFormat::M4b
         | ImportableFormat::Mp3
         | ImportableFormat::M4a
@@ -260,8 +334,8 @@ pub fn package_bytes_to_epub_bytes(
     Ok(cursor.into_inner())
 }
 
-/// Package a `.txt`, `.md`/`.markdown`, or `.html`/`.htm` file into a valid
-/// EPUB 3 archive at `dest_path`.
+/// Package a `.txt`, `.md`/`.markdown`, `.html`/`.htm`, `.fb2`, `.fb2.zip`,
+/// `.mobi`, `.azw3`, or `.prc` file into a valid EPUB 3 archive at `dest_path`.
 pub fn package_file_to_epub(
     source_path: &Path,
     dest_path: &Path,
@@ -283,7 +357,6 @@ pub fn package_file_to_epub(
         ))
     })?;
 
-    let text = decode_text_bytes(&bytes);
     let fallback_input = if !fallback_title.trim().is_empty() {
         fallback_title
     } else {
@@ -301,13 +374,36 @@ pub fn package_file_to_epub(
 
     let (mut metadata, chapters, toc, assets, extracted_cover) = match format {
         ImportableFormat::Txt => {
+            let text = decode_text_bytes(&bytes);
             let (meta, ch, t) = convert_txt(&text, &safe_fallback);
             (meta, ch, t, Vec::new(), None)
         }
-        ImportableFormat::Markdown => convert_markdown(&text, &safe_fallback, base_dir),
-        ImportableFormat::Html => convert_html(&text, &safe_fallback, base_dir),
+        ImportableFormat::Markdown => {
+            let text = decode_text_bytes(&bytes);
+            convert_markdown(&text, &safe_fallback, base_dir)
+        }
+        ImportableFormat::Html => {
+            let text = decode_text_bytes(&bytes);
+            convert_html(&text, &safe_fallback, base_dir)
+        }
+        ImportableFormat::Fb2 => {
+            let doc = crate::services::fb2_converter::convert_fb2_bytes(&bytes, &safe_fallback)?;
+            (doc.metadata, doc.chapters, doc.toc, doc.assets, doc.cover)
+        }
+        ImportableFormat::Fb2Zip => {
+            let doc =
+                crate::services::fb2_converter::convert_fb2_zip_bytes(&bytes, &safe_fallback)?;
+            (doc.metadata, doc.chapters, doc.toc, doc.assets, doc.cover)
+        }
+        ImportableFormat::Mobi | ImportableFormat::Azw3 | ImportableFormat::Prc => {
+            let doc = crate::services::mobi_converter::convert_mobi_bytes(&bytes, &safe_fallback)?;
+            (doc.metadata, doc.chapters, doc.toc, doc.assets, doc.cover)
+        }
         ImportableFormat::Epub
         | ImportableFormat::Pdf
+        | ImportableFormat::Cbz
+        | ImportableFormat::Cb7
+        | ImportableFormat::Cbr
         | ImportableFormat::M4b
         | ImportableFormat::Mp3
         | ImportableFormat::M4a
@@ -466,6 +562,8 @@ fn prepare_web_article_package(
         description,
         isbn13: None,
         source_url: if source_url.is_empty() { None } else { Some(source_url) },
+        series: None,
+        series_index: None,
     };
 
     (book_uuid, metadata, vec![chapter], toc, assets.into_assets(), cover)
@@ -547,7 +645,7 @@ fn decode_win1252_byte(b: u8) -> char {
     }
 }
 
-fn escape_xml(input: &str) -> String {
+pub(crate) fn escape_xml(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         match ch {
@@ -1418,9 +1516,19 @@ fn convert_txt(
         description: None,
         isbn13,
         source_url: None,
+        series: None,
+        series_index: None,
     };
 
     (metadata, chapters, toc)
+}
+
+pub(crate) fn convert_txt_body_to_chapters(
+    text: &str,
+    fallback_title: &str,
+) -> (Vec<Chapter>, Vec<TocEntry>) {
+    let (_, chapters, toc) = convert_txt(text, fallback_title);
+    (chapters, toc)
 }
 
 fn split_txt_into_paragraph_chunks(text: &str, target_chars: usize) -> Vec<String> {
@@ -1629,7 +1737,12 @@ fn extract_leading_markdown_image(body: &str) -> Option<String> {
 }
 
 /// Locate byte offsets of all top-level (`depth == 0`) `<h1>` opening tags in sanitized HTML.
-fn find_top_level_h1_offsets(html: &str) -> Vec<usize> {
+pub(crate) fn find_top_level_h1_offsets(html: &str) -> Vec<usize> {
+    find_top_level_heading_offsets(html, "h1")
+}
+
+/// Locate byte offsets of all top-level (`depth == 0`) `<{target_tag}>` opening tags in sanitized HTML.
+pub(crate) fn find_top_level_heading_offsets(html: &str, target_tag: &str) -> Vec<usize> {
     let mut offsets = Vec::new();
     let bytes = html.as_bytes();
     let len = bytes.len();
@@ -1668,7 +1781,7 @@ fn find_top_level_h1_offsets(html: &str) -> Vec<usize> {
                     continue;
                 }
                 let is_void = VOID_HTML_TAGS.contains(&tag_name.as_str()) || explicit_self_close;
-                if depth == 0 && tag_name == "h1" && !is_void {
+                if depth == 0 && tag_name == target_tag && !is_void {
                     offsets.push(tag_start);
                 }
                 if !is_void {
@@ -1850,6 +1963,8 @@ fn convert_markdown(
         description: fm.description.filter(|s| !s.is_empty()),
         isbn13,
         source_url: None,
+        series: None,
+        series_index: None,
     };
 
     (metadata, chapters, toc, assets.into_assets(), extracted_cover)
@@ -1866,7 +1981,7 @@ fn extract_first_h1_text(html_slice: &str) -> Option<String> {
 
 // ─── HTML (.html / .htm) via ammonia (html5ever) + strict XHTML serializer ───
 
-fn clean_html_with_ammonia(raw_html: &str) -> String {
+pub(crate) fn clean_html_with_ammonia(raw_html: &str) -> String {
     ammonia::Builder::default()
         .add_generic_attributes(["id", "class"])
         .add_url_schemes(["data"])
@@ -1874,7 +1989,7 @@ fn clean_html_with_ammonia(raw_html: &str) -> String {
         .to_string()
 }
 
-fn strip_tags_to_plain_text(html: &str) -> String {
+pub(crate) fn strip_tags_to_plain_text(html: &str) -> String {
     static TAG_RE: OnceLock<Regex> = OnceLock::new();
     let re = TAG_RE.get_or_init(|| Regex::new(r"<[^>]*>").expect("valid tag regex"));
     let stripped = re.replace_all(html, "");
@@ -2297,6 +2412,8 @@ fn convert_html(
         description,
         isbn13,
         source_url: None,
+        series: None,
+        series_index: None,
     };
 
     (metadata, vec![chapter], toc, assets.into_assets(), extracted_cover)
@@ -2328,7 +2445,29 @@ fn image_media_type_and_ext(ext_lower: &str) -> Option<(&'static str, &'static s
     }
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+pub(crate) fn detect_image_media_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some(("image/jpeg", "jpg"));
+    }
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1A\n" {
+        return Some(("image/png", "png"));
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return Some(("image/gif", "gif"));
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some(("image/webp", "webp"));
+    }
+    if let Ok(head) = std::str::from_utf8(&bytes[..bytes.len().min(256)]) {
+        let lower = head.trim_start().to_ascii_lowercase();
+        if lower.starts_with("<svg") || (lower.starts_with("<?xml") && lower.contains("<svg")) {
+            return Some(("image/svg+xml", "svg"));
+        }
+    }
+    None
+}
+
+pub(crate) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buf = [0u8; 4];
     let mut count = 0usize;
@@ -2914,6 +3053,24 @@ fn generate_typographic_svg_cover_with_badge(
     }
 }
 
+pub(crate) fn normalize_html_fragment_to_xhtml(
+    input: &str,
+    chapter_href: &str,
+    toc: &mut Vec<TocEntry>,
+    heading_counter: &mut usize,
+    chapter_h1_uses_bare_href: bool,
+) -> String {
+    let mut assets = AssetCollector::new(None);
+    normalize_to_strict_xhtml_for_chapter(
+        input,
+        chapter_href,
+        toc,
+        heading_counter,
+        &mut assets,
+        chapter_h1_uses_bare_href,
+    )
+}
+
 /// Converts sanitized HTML5 into strictly well-formed XHTML for a specific chapter:
 /// - Self-closes void tags (`<br/>`, `<hr/>`, `<img .../>`).
 /// - Normalizes named HTML entities to UTF-8 / numeric references and escapes stray `&`.
@@ -3370,6 +3527,23 @@ fn build_content_opf(
     if let Some(source_url) = &metadata.source_url {
         xml.push_str(&format!("    <dc:source>{}</dc:source>\n", escape_xml(source_url)));
     }
+    if let Some(series) = metadata.series.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        xml.push_str(&format!(
+            "    <meta property=\"belongs-to-collection\" id=\"collection-1\">{}</meta>\n",
+            escape_xml(series)
+        ));
+        xml.push_str(
+            "    <meta refines=\"#collection-1\" property=\"collection-type\">series</meta>\n",
+        );
+        if let Some(index) =
+            metadata.series_index.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        {
+            xml.push_str(&format!(
+                "    <meta refines=\"#collection-1\" property=\"group-position\">{}</meta>\n",
+                escape_xml(index)
+            ));
+        }
+    }
     xml.push_str(&format!("    <meta property=\"dcterms:modified\">{}</meta>\n", modified));
     xml.push_str("    <meta name=\"cover\" content=\"cover-image\"/>\n");
     xml.push_str(&format!(
@@ -3480,7 +3654,7 @@ fn build_chapter_xhtml(language: &str, title: &str, body_xhtml: &str) -> String 
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE html>\n\
-<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"{lang}\" lang=\"{lang}\">\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" xml:lang=\"{lang}\" lang=\"{lang}\">\n\
   <head>\n\
     <meta charset=\"utf-8\"/>\n\
     <title>{title}</title>\n\

@@ -21,6 +21,7 @@ import type { RssFeedDto } from '$lib/shared/services/rss/RssFeedsStore';
 import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import { enqueueBookMetadataPush } from '$lib/shared/sync/bookMetadataPush';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
+import { findAndSaveOpenLibraryCover } from '$lib/shared/services/catalog/openLibraryCoverEnrichment';
 type MaybeCommandError = Error & {
   commandError?: { code: string; message: string; recoverable: boolean };
 };
@@ -230,6 +231,22 @@ class LibraryDomainState {
     await this.libraryPort.upsertBookCover({ bookId, data: cover.data, mimeType: cover.mimeType });
     const f = this.books.find((b) => b.id === bookId);
     if (f) Object.assign(f, { coverPath: cover.previewPath, coverUserDeleted: false });
+  }
+  async handleFindOpenLibraryCover(
+    book: Pick<LibraryBookDto, 'id' | 'title' | 'author' | 'isbn13'>,
+  ): Promise<'updated' | 'not_found' | 'error'> {
+    try {
+      const result = await findAndSaveOpenLibraryCover(book, {
+        libraryPort: this.libraryPort,
+      });
+      if (result.status === 'updated') {
+        await this.loadLibrary();
+        return 'updated';
+      }
+      return 'not_found';
+    } catch {
+      return 'error';
+    }
   }
   /** @throws the save failure, so the editing surface can show it inline. */
   async handleSaveEditedBook(updatedBook: LibraryBookDto): Promise<void> {

@@ -59,6 +59,46 @@ class ImportPlanTest {
             ),
             planImport(layout, "user-1", "Article.htm", "text/html"),
         )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.FB2,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Cossacks.epub"),
+                fallbackTitle = "Cossacks",
+            ),
+            planImport(layout, "user-1", "Cossacks.fb2", "application/octet-stream"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.FB2_ZIP,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Crime.epub"),
+                fallbackTitle = "Crime",
+            ),
+            planImport(layout, "user-1", "Crime.fb2.zip", "application/zip"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.MOBI,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Verne.epub"),
+                fallbackTitle = "Verne",
+            ),
+            planImport(layout, "user-1", "Verne.mobi", "application/x-mobipocket-ebook"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.PRC,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Legacy.epub"),
+                fallbackTitle = "Legacy",
+            ),
+            planImport(layout, "user-1", "Legacy.prc", "application/octet-stream"),
+        )
+        assertEquals(
+            ImportPlan.PackageToEpub(
+                sourceFormat = SimpleBookFormat.AZW3,
+                target = File(File(File(filesDir, "epubs"), "user-1"), "Kindle.epub"),
+                fallbackTitle = "Kindle",
+            ),
+            planImport(layout, "user-1", "Kindle.azw3", "application/vnd.amazon.mobi8-ebook"),
+        )
     }
 
     @Test
@@ -76,8 +116,28 @@ class ImportPlanTest {
     }
 
     @Test
+    fun `a picked cbz, cb7, or cbr is copied into the account's own comics folder`() {
+        val cbzPlan = planImport(layout, "user-1", "Manga.cbz", "application/vnd.comicbook+zip")
+        val cb7Plan = planImport(layout, "user-1", "Manga.cb7", "application/x-cb7")
+        val cbrPlan = planImport(layout, "user-1", "Manga.cbr", "application/vnd.comicbook-rar")
+
+        assertEquals(
+            ImportPlan.Copy(BookFormat.CBZ, File(File(File(filesDir, "comics"), "user-1"), "Manga.cbz"), "Manga"),
+            cbzPlan,
+        )
+        assertEquals(
+            ImportPlan.Copy(BookFormat.CBZ, File(File(File(filesDir, "comics"), "user-1"), "Manga.cb7"), "Manga"),
+            cb7Plan,
+        )
+        assertEquals(
+            ImportPlan.Copy(BookFormat.CBZ, File(File(File(filesDir, "comics"), "user-1"), "Manga.cbr"), "Manga"),
+            cbrPlan,
+        )
+    }
+
+    @Test
     fun `an unsupported file is reported instead of dropped`() {
-        assertEquals(ImportPlan.Unsupported, planImport(layout, "user-1", "comic.cbz", "application/vnd.comicbook+zip"))
+        assertEquals(ImportPlan.Unsupported, planImport(layout, "user-1", "archive.zip", "application/zip"))
     }
 
     @Test

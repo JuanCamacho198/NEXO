@@ -23,10 +23,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ScrollMode
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
 import com.nexo.presentation.screen.ReadiumReaderContent
+import com.nexo.presentation.screen.cbz.CbzReaderContent
 import com.nexo.presentation.screen.pdfjs.PdfJsReaderContent
 import com.nexo.presentation.screen.pdfjs.PdfJsSpike
 import com.nexo.presentation.screen.readium.buildNavigatorConfig
@@ -56,6 +58,8 @@ fun ReaderScreenContentHost(
     logWebViewTreeTrigger: MutableSharedFlow<Unit>,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    nextComicVolume: Book? = null,
+    onOpenNextVolume: (Book) -> Unit = {},
 ) {
     val currentOnShowChrome by rememberUpdatedState(onShowChrome)
     val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
@@ -156,6 +160,24 @@ fun ReaderScreenContentHost(
                             }
                         }
                         else -> UnknownErrorContent(error = error, onRetry = onRetry, modifier = modifier)
+                    }
+                ReaderEngine.CBZ ->
+                    if (!sessionUiState.bookFilePath.isNullOrBlank() && sessionUiState.totalCbzPages > 0) {
+                        CbzReaderContent(
+                            filePath = sessionUiState.bookFilePath.orEmpty(),
+                            fileModifiedMs = sessionUiState.cbzFileModifiedMs,
+                            totalPages = sessionUiState.totalCbzPages,
+                            currentPage = sessionUiState.currentCbzPage,
+                            prefs = sessionUiState.cbzPrefs,
+                            pageDimensions = sessionUiState.cbzPageDimensions,
+                            onPageChanged = { page -> viewModel.lifecycleHolder.onCbzPageChanged(page) },
+                            onToggleChrome = stableOnToggleChrome,
+                            nextVolumeTitle = nextComicVolume?.title,
+                            onOpenNextVolume = nextComicVolume?.let { next -> { onOpenNextVolume(next) } },
+                            modifier = modifier.fillMaxSize(),
+                        )
+                    } else {
+                        UnknownErrorContent(error = error, onRetry = onRetry, modifier = modifier)
                     }
                 ReaderEngine.READIUM, null ->
                     if (sessionUiState.chapters.isNotEmpty() && readiumPublication != null) {

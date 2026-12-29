@@ -39,6 +39,17 @@
   import LaunchSplash from '$lib/features/splash/LaunchSplash.svelte';
   import TourHost from '$lib/features/tours/TourHost.svelte';
   import { authState } from '$lib/shared/stores/AuthState.svelte';
+  import { bulkImportState } from '$lib/shared/stores/BulkImportDomainState.svelte';
+  import {
+    installFileDropImport,
+    type DragDropOverlayState,
+  } from '$lib/shared/services/fileDropImport';
+
+  let dragDropState = $state<DragDropOverlayState>({
+    active: false,
+    supported: true,
+    fileCount: 0,
+  });
 
   // The platform gate that decides whether the custom titlebar renders is
   // resolved inside `titlebarState` at module load, so the first paint is
@@ -105,10 +116,22 @@
     // command registry the palette and the keyboard use. Subscription is async
     // (it crosses IPC), so the cleanup is latched and awaited on teardown.
     let uninstallMenu: (() => void) | null = null;
+    let uninstallFileDrop: (() => void) | null = null;
     let disposed = false;
     void installMenuCommands().then((unlisten) => {
       if (disposed) unlisten();
       else uninstallMenu = unlisten;
+    });
+    void installFileDropImport({
+      onStateChange: (next) => {
+        dragDropState = next;
+      },
+      onDropPaths: (paths) => {
+        void bulkImportState.handleDroppedPaths(paths);
+      },
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else uninstallFileDrop = unlisten;
     });
 
     return () => {
@@ -117,6 +140,7 @@
       window.removeEventListener('unhandledrejection', handleError);
       uninstallShortcuts();
       uninstallMenu?.();
+      uninstallFileDrop?.();
     };
   });
 
@@ -215,3 +239,28 @@
   {/if}
 </div>
 <LaunchSplash appReady={appState.isInitialized} />
+{#if dragDropState.active}
+  <div
+    class="fixed inset-0 z-120 flex items-center justify-center bg-black/65 backdrop-blur-sm pointer-events-none p-8"
+    role="status"
+    aria-live="polite"
+    data-testid="file-drop-overlay"
+  >
+    <div
+      class={`flex max-w-md flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-10 py-8 text-center shadow-2xl transition-colors ${
+        dragDropState.supported
+          ? 'border-(--color-accent-blue) bg-(--color-surface)'
+          : 'border-red-400 bg-red-950/80'
+      }`}
+    >
+      <p class="text-lg font-semibold text-(--color-primary)">
+        {dragDropState.supported
+          ? appState.t('import.dropOverlayTitle')
+          : appState.t('import.dropOverlayUnsupported')}
+      </p>
+      <p class="text-sm text-(--color-secondary)">
+        {appState.t('import.dropOverlaySubtitle')}
+      </p>
+    </div>
+  </div>
+{/if}

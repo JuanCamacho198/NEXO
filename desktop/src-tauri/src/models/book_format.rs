@@ -14,16 +14,19 @@ pub enum BookFormat {
     Epub,
     Pdf,
     Audiobook,
+    Cbz,
 }
 
 impl BookFormat {
-    pub const ALL: [BookFormat; 3] = [BookFormat::Epub, BookFormat::Pdf, BookFormat::Audiobook];
+    pub const ALL: [BookFormat; 4] =
+        [BookFormat::Epub, BookFormat::Pdf, BookFormat::Audiobook, BookFormat::Cbz];
 
     pub fn as_str(self) -> &'static str {
         match self {
             BookFormat::Epub => "epub",
             BookFormat::Pdf => "pdf",
             BookFormat::Audiobook => "audiobook",
+            BookFormat::Cbz => "cbz",
         }
     }
 
@@ -33,6 +36,7 @@ impl BookFormat {
             BookFormat::Epub => "epub",
             BookFormat::Pdf => "pdf",
             BookFormat::Audiobook => "m4b",
+            BookFormat::Cbz => "cbz",
         }
     }
 
@@ -43,11 +47,12 @@ impl BookFormat {
 
     pub fn from_extension(extension: &str) -> Option<Self> {
         let trimmed = extension.trim().trim_start_matches('.');
-        if matches!(
-            trimmed.to_ascii_lowercase().as_str(),
-            "mp3" | "m4b" | "m4a" | "opus" | "ogg" | "flac" | "aac"
-        ) {
+        let lower = trimmed.to_ascii_lowercase();
+        if matches!(lower.as_str(), "mp3" | "m4b" | "m4a" | "opus" | "ogg" | "flac" | "aac") {
             return Some(BookFormat::Audiobook);
+        }
+        if matches!(lower.as_str(), "cbz" | "cb7" | "cbr") {
+            return Some(BookFormat::Cbz);
         }
         Self::ALL.into_iter().find(|format| format.extension().eq_ignore_ascii_case(trimmed))
     }
@@ -82,16 +87,25 @@ impl fmt::Display for BookFormat {
     }
 }
 
-/// File formats accepted by local book import. Simple text/markup formats are
+/// File formats accepted by local book import. Simple text/markup and
+/// non-EPUB ebook formats (`.fb2`, `.fb2.zip`, `.mobi`, `.azw3`, `.prc`) are
 /// packaged into a canonical EPUB 3 archive at import time so every stored book
-/// remains a [`BookFormat`] (`epub` or `pdf`).
+/// remains a [`BookFormat`] (`epub`, `pdf`, or `audiobook`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ImportableFormat {
     Epub,
     Pdf,
+    Cbz,
+    Cb7,
+    Cbr,
     Txt,
     Markdown,
     Html,
+    Fb2,
+    Fb2Zip,
+    Mobi,
+    Azw3,
+    Prc,
     M4b,
     Mp3,
     M4a,
@@ -108,12 +122,28 @@ impl ImportableFormat {
             Some(Self::Epub)
         } else if trimmed.eq_ignore_ascii_case("pdf") {
             Some(Self::Pdf)
+        } else if trimmed.eq_ignore_ascii_case("cbz") {
+            Some(Self::Cbz)
+        } else if trimmed.eq_ignore_ascii_case("cb7") {
+            Some(Self::Cb7)
+        } else if trimmed.eq_ignore_ascii_case("cbr") {
+            Some(Self::Cbr)
         } else if trimmed.eq_ignore_ascii_case("txt") {
             Some(Self::Txt)
         } else if trimmed.eq_ignore_ascii_case("md") || trimmed.eq_ignore_ascii_case("markdown") {
             Some(Self::Markdown)
         } else if trimmed.eq_ignore_ascii_case("html") || trimmed.eq_ignore_ascii_case("htm") {
             Some(Self::Html)
+        } else if trimmed.eq_ignore_ascii_case("fb2.zip") {
+            Some(Self::Fb2Zip)
+        } else if trimmed.eq_ignore_ascii_case("fb2") {
+            Some(Self::Fb2)
+        } else if trimmed.eq_ignore_ascii_case("mobi") {
+            Some(Self::Mobi)
+        } else if trimmed.eq_ignore_ascii_case("azw3") {
+            Some(Self::Azw3)
+        } else if trimmed.eq_ignore_ascii_case("prc") {
+            Some(Self::Prc)
         } else if trimmed.eq_ignore_ascii_case("m4b") {
             Some(Self::M4b)
         } else if trimmed.eq_ignore_ascii_case("mp3") {
@@ -134,7 +164,34 @@ impl ImportableFormat {
     }
 
     pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
+            let trimmed = name.trim();
+            if trimmed.len() > ".fb2.zip".len()
+                && trimmed.as_bytes()[trimmed.len() - ".fb2.zip".len()..]
+                    .eq_ignore_ascii_case(b".fb2.zip")
+            {
+                return Some(Self::Fb2Zip);
+            }
+        }
         path.extension().and_then(|value| value.to_str()).and_then(Self::from_extension)
+    }
+
+    /// Strips any recognised importable extension (including compound `.fb2.zip`)
+    /// from a file name, returning the remaining stem.
+    pub fn strip_extension(file_name: &str) -> &str {
+        let trimmed = file_name.trim();
+        let fb2_zip_len = ".fb2.zip".len();
+        if trimmed.len() > fb2_zip_len
+            && trimmed.as_bytes()[trimmed.len() - fb2_zip_len..].eq_ignore_ascii_case(b".fb2.zip")
+        {
+            return &trimmed[..trimmed.len() - fb2_zip_len];
+        }
+        if let Some(dot) = trimmed.rfind('.') {
+            if dot > 0 && Self::from_extension(&trimmed[dot + 1..]).is_some() {
+                return &trimmed[..dot];
+            }
+        }
+        trimmed
     }
 
     pub fn is_audio(self) -> bool {
@@ -151,7 +208,16 @@ impl ImportableFormat {
     pub fn stored_format(self) -> BookFormat {
         match self {
             Self::Pdf => BookFormat::Pdf,
-            Self::Epub | Self::Txt | Self::Markdown | Self::Html => BookFormat::Epub,
+            Self::Cbz | Self::Cb7 | Self::Cbr => BookFormat::Cbz,
+            Self::Epub
+            | Self::Txt
+            | Self::Markdown
+            | Self::Html
+            | Self::Fb2
+            | Self::Fb2Zip
+            | Self::Mobi
+            | Self::Azw3
+            | Self::Prc => BookFormat::Epub,
             Self::M4b | Self::Mp3 | Self::M4a | Self::Opus | Self::Ogg | Self::Flac | Self::Aac => {
                 BookFormat::Audiobook
             }
@@ -159,7 +225,17 @@ impl ImportableFormat {
     }
 
     pub fn needs_epub_packaging(self) -> bool {
-        matches!(self, Self::Txt | Self::Markdown | Self::Html)
+        matches!(
+            self,
+            Self::Txt
+                | Self::Markdown
+                | Self::Html
+                | Self::Fb2
+                | Self::Fb2Zip
+                | Self::Mobi
+                | Self::Azw3
+                | Self::Prc
+        )
     }
 }
 
@@ -173,6 +249,7 @@ mod tests {
         assert_eq!("PDF".parse::<BookFormat>(), Ok(BookFormat::Pdf));
         assert_eq!(" Epub ".parse::<BookFormat>(), Ok(BookFormat::Epub));
         assert_eq!("AudioBook".parse::<BookFormat>(), Ok(BookFormat::Audiobook));
+        assert_eq!("CBZ".parse::<BookFormat>(), Ok(BookFormat::Cbz));
     }
 
     #[test]
@@ -195,7 +272,11 @@ mod tests {
         assert_eq!(BookFormat::Epub.extension(), "epub");
         assert_eq!(BookFormat::Pdf.extension(), "pdf");
         assert_eq!(BookFormat::Audiobook.extension(), "m4b");
+        assert_eq!(BookFormat::Cbz.extension(), "cbz");
         assert_eq!(BookFormat::from_extension("EPUB"), Some(BookFormat::Epub));
+        assert_eq!(BookFormat::from_extension("CBZ"), Some(BookFormat::Cbz));
+        assert_eq!(BookFormat::from_extension("cb7"), Some(BookFormat::Cbz));
+        assert_eq!(BookFormat::from_extension("CBR"), Some(BookFormat::Cbz));
         assert_eq!(BookFormat::from_extension("m4b"), Some(BookFormat::Audiobook));
         assert_eq!(BookFormat::from_extension("MP3"), Some(BookFormat::Audiobook));
         assert_eq!(BookFormat::from_extension("m4a"), Some(BookFormat::Audiobook));
@@ -208,6 +289,10 @@ mod tests {
 
     #[test]
     fn importable_format_maps_simple_formats_to_epub_storage() {
+        assert_eq!(ImportableFormat::from_extension("cbz"), Some(ImportableFormat::Cbz));
+        assert_eq!(ImportableFormat::from_extension("CBZ"), Some(ImportableFormat::Cbz));
+        assert_eq!(ImportableFormat::from_extension("cb7"), Some(ImportableFormat::Cb7));
+        assert_eq!(ImportableFormat::from_extension("CBR"), Some(ImportableFormat::Cbr));
         assert_eq!(ImportableFormat::from_extension("txt"), Some(ImportableFormat::Txt));
         assert_eq!(ImportableFormat::from_extension("MD"), Some(ImportableFormat::Markdown));
         assert_eq!(ImportableFormat::from_extension("markdown"), Some(ImportableFormat::Markdown));
@@ -226,6 +311,9 @@ mod tests {
         assert_eq!(ImportableFormat::Markdown.stored_format(), BookFormat::Epub);
         assert_eq!(ImportableFormat::Html.stored_format(), BookFormat::Epub);
         assert_eq!(ImportableFormat::Pdf.stored_format(), BookFormat::Pdf);
+        assert_eq!(ImportableFormat::Cbz.stored_format(), BookFormat::Cbz);
+        assert_eq!(ImportableFormat::Cb7.stored_format(), BookFormat::Cbz);
+        assert_eq!(ImportableFormat::Cbr.stored_format(), BookFormat::Cbz);
         assert_eq!(ImportableFormat::M4b.stored_format(), BookFormat::Audiobook);
         assert_eq!(ImportableFormat::Mp3.stored_format(), BookFormat::Audiobook);
         assert_eq!(ImportableFormat::M4a.stored_format(), BookFormat::Audiobook);
@@ -239,7 +327,61 @@ mod tests {
         assert!(ImportableFormat::Html.needs_epub_packaging());
         assert!(!ImportableFormat::Epub.needs_epub_packaging());
         assert!(!ImportableFormat::Pdf.needs_epub_packaging());
+        assert!(!ImportableFormat::Cbz.needs_epub_packaging());
         assert!(!ImportableFormat::M4b.needs_epub_packaging());
         assert!(!ImportableFormat::Mp3.needs_epub_packaging());
+    }
+
+    #[test]
+    fn importable_format_supports_fb2_and_mobi_families_including_compound_fb2_zip() {
+        use std::path::Path;
+
+        assert_eq!(ImportableFormat::from_extension("fb2"), Some(ImportableFormat::Fb2));
+        assert_eq!(ImportableFormat::from_extension("FB2.ZIP"), Some(ImportableFormat::Fb2Zip));
+        assert_eq!(ImportableFormat::from_extension("mobi"), Some(ImportableFormat::Mobi));
+        assert_eq!(ImportableFormat::from_extension("AZW3"), Some(ImportableFormat::Azw3));
+        assert_eq!(ImportableFormat::from_extension("prc"), Some(ImportableFormat::Prc));
+        assert_eq!(ImportableFormat::from_extension("zip"), None);
+
+        assert_eq!(
+            ImportableFormat::from_path(Path::new("C:/books/War and Peace.fb2.zip")),
+            Some(ImportableFormat::Fb2Zip)
+        );
+        assert_eq!(
+            ImportableFormat::from_path(Path::new("novel.FB2.ZIP")),
+            Some(ImportableFormat::Fb2Zip)
+        );
+        assert_eq!(ImportableFormat::from_path(Path::new("archive.zip")), None);
+        assert_eq!(ImportableFormat::from_path(Path::new(".fb2.zip")), None);
+        assert_eq!(
+            ImportableFormat::from_path(Path::new("dune.mobi")),
+            Some(ImportableFormat::Mobi)
+        );
+        assert_eq!(
+            ImportableFormat::from_path(Path::new("dune.azw3")),
+            Some(ImportableFormat::Azw3)
+        );
+        assert_eq!(ImportableFormat::from_path(Path::new("dune.prc")), Some(ImportableFormat::Prc));
+
+        for fmt in [
+            ImportableFormat::Fb2,
+            ImportableFormat::Fb2Zip,
+            ImportableFormat::Mobi,
+            ImportableFormat::Azw3,
+            ImportableFormat::Prc,
+        ] {
+            assert_eq!(fmt.stored_format(), BookFormat::Epub);
+            assert!(fmt.needs_epub_packaging());
+            assert!(!fmt.is_audio());
+        }
+
+        assert_eq!(ImportableFormat::strip_extension("War and Peace.fb2.zip"), "War and Peace");
+        assert_eq!(ImportableFormat::strip_extension("NOVEL.FB2.ZIP"), "NOVEL");
+        assert_eq!(ImportableFormat::strip_extension("book.fb2"), "book");
+        assert_eq!(ImportableFormat::strip_extension("book.mobi"), "book");
+        assert_eq!(ImportableFormat::strip_extension("book.AZW3"), "book");
+        assert_eq!(ImportableFormat::strip_extension("book.prc"), "book");
+        assert_eq!(ImportableFormat::strip_extension("archive.zip"), "archive.zip");
+        assert_eq!(ImportableFormat::strip_extension(".fb2.zip"), ".fb2.zip");
     }
 }

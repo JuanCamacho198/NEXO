@@ -25,6 +25,8 @@ import androidx.lifecycle.lifecycleScope
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
+import com.nexo.data.remote.catalog.CustomOpdsDataSource
+import com.nexo.data.remote.catalog.CustomOpdsStore
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseClientProvider
 import com.nexo.data.remote.supabase.SupabaseProgressSync
@@ -53,6 +55,7 @@ import com.nexo.debug.FeedbackActivity
 import com.nexo.debug.FeedbackPersistence
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.cover.BookCoverEnricher
 import com.nexo.domain.model.ThemeMode
 import com.nexo.domain.notification.NotificationSource
 import com.nexo.domain.notification.NotificationStore
@@ -188,6 +191,8 @@ class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var coverStorage: CoverStorage
 
+    @Inject lateinit var bookCoverEnricher: BookCoverEnricher
+
     @Inject lateinit var checkForUpdatesUseCase: CheckForUpdatesUseCase
 
     @Inject lateinit var updatePrefs: UpdatePrefs
@@ -199,6 +204,10 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var updateDownloadCoordinator: UpdateDownloadCoordinator
 
     @Inject lateinit var updateSettings: UpdateSettingsStore
+
+    @Inject lateinit var customOpdsStore: CustomOpdsStore
+
+    @Inject lateinit var customOpdsDataSource: CustomOpdsDataSource
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Must run BEFORE super.onCreate: the FragmentManager restores saved
@@ -358,12 +367,15 @@ class MainActivity : AppCompatActivity() {
                             definitionHistoryRepository = definitionHistoryRepository,
                             notificationPreferencesStore = notificationPreferencesStore,
                             coverStorage = coverStorage,
+                            bookCoverEnricher = bookCoverEnricher,
                             checkForUpdatesUseCase = checkForUpdatesUseCase,
                             updatePrefs = updatePrefs,
                             updateNetworkGate = updateNetworkGate,
                             updateDownloader = updateDownloader,
                             updateDownloadCoordinator = updateDownloadCoordinator,
                             updateSettings = updateSettings,
+                            customOpdsStore = customOpdsStore,
+                            customOpdsDataSource = customOpdsDataSource,
                             appThemeMode = appThemeMode,
                             onAppThemeModeChanged = { mode ->
                                 appThemeMode = mode

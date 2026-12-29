@@ -24,6 +24,7 @@ import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.cover.BookCoverEnricher
 import com.nexo.domain.dictionary.DictionaryImageSearchRepository
 import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.notification.Category
@@ -265,9 +266,10 @@ internal fun rememberBookDetailViewModel(
     libraryRepository: LibraryRepository,
     collectionRepository: CollectionRepository,
     activeUser: ActiveUserProvider,
+    bookCoverEnricher: BookCoverEnricher? = null,
 ): BookDetailViewModel =
     viewModel(
-        factory = BookDetailViewModel.Factory(bookId, libraryRepository, collectionRepository, activeUser),
+        factory = BookDetailViewModel.Factory(bookId, libraryRepository, collectionRepository, activeUser, bookCoverEnricher),
     )
 
 /**
@@ -283,6 +285,7 @@ internal fun rememberEditBookMetadataViewModel(
     libraryRepository: LibraryRepository,
     activeUser: ActiveUserProvider,
     coverStorage: CoverStorage,
+    bookCoverEnricher: BookCoverEnricher? = null,
     onSaved: () -> Unit,
 ): EditBookMetadataViewModel {
     // Resolved with stringResource, not context.getString: reading a resource
@@ -292,6 +295,9 @@ internal fun rememberEditBookMetadataViewModel(
     val saveFailedMessage = stringResource(R.string.edit_metadata_save_failed)
     val refreshNoneMessage = stringResource(R.string.edit_metadata_refresh_none)
     val refreshFailedMessage = stringResource(R.string.edit_metadata_refresh_failed)
+    val coverUpdatedMessage = stringResource(R.string.edit_metadata_cover_updated)
+    val coverNotFoundMessage = stringResource(R.string.edit_metadata_cover_not_found)
+    val coverLookupFailedMessage = stringResource(R.string.edit_metadata_cover_lookup_failed)
     return viewModel(
         factory =
             EditBookMetadataViewModel.Factory(
@@ -303,6 +309,10 @@ internal fun rememberEditBookMetadataViewModel(
                 saveFailedMessage = saveFailedMessage,
                 refreshNoneMessage = refreshNoneMessage,
                 refreshFailedMessage = refreshFailedMessage,
+                coverUpdatedMessage = coverUpdatedMessage,
+                coverNotFoundMessage = coverNotFoundMessage,
+                coverLookupFailedMessage = coverLookupFailedMessage,
+                bookCoverEnricher = bookCoverEnricher,
                 onSaved = onSaved,
             ),
     )

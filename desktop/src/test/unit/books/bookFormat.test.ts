@@ -65,7 +65,7 @@ describe('bookFormatFromMimeType', () => {
 
 describe('helpers', () => {
   it('lists one extension per format', () => {
-    expect(BOOK_FILE_EXTENSIONS).toEqual(['epub', 'pdf', 'm4b']);
+    expect(BOOK_FILE_EXTENSIONS).toEqual(['epub', 'pdf', 'm4b', 'cbz']);
     expect(BOOK_FORMATS.every(isBookFormat)).toBe(true);
     expect(isBookFormat('EPUB')).toBe(false);
   });
@@ -116,11 +116,14 @@ describe('getFormatCapabilities', () => {
   });
 });
 
-describe('importable book formats (Wave 1 simple formats)', () => {
-  it('lists epub, pdf, audiobook audio files, and simple packaged extensions', () => {
+describe('importable book formats (Wave 1 simple + CBZ + FB2/MOBI/AZW3 formats)', () => {
+  it('lists epub, pdf, cbz/cb7/cbr, audiobook audio files, simple and packaged ebook extensions', () => {
     expect(IMPORTABLE_BOOK_EXTENSIONS).toEqual([
       'epub',
       'pdf',
+      'cbz',
+      'cb7',
+      'cbr',
       'm4b',
       'mp3',
       'txt',
@@ -128,6 +131,11 @@ describe('importable book formats (Wave 1 simple formats)', () => {
       'markdown',
       'html',
       'htm',
+      'fb2',
+      'fb2.zip',
+      'mobi',
+      'azw3',
+      'prc',
     ]);
   });
 
@@ -148,11 +156,37 @@ describe('importable book formats (Wave 1 simple formats)', () => {
     expect(isPackagedOnImportFileName('paper.docx')).toBe(false);
   });
 
-  it('strips any recognised importable extension', () => {
+  it('supports fb2, compound fb2.zip (before plain zip), mobi, azw3, and prc as packaged epubs', () => {
+    for (const file of [
+      'War and Peace.fb2',
+      'War and Peace.fb2.zip',
+      'NOVEL.FB2.ZIP',
+      'dune.mobi',
+      'dune.AZW3',
+      'classic.prc',
+    ]) {
+      expect(isImportableBookFileName(file)).toBe(true);
+      expect(importSourceFormatFromFileName(file)).toBe('epub');
+      expect(isPackagedOnImportFileName(file)).toBe(true);
+    }
+
+    // Plain .zip and bare .fb2.zip without a stem must NOT be accepted.
+    expect(isImportableBookFileName('archive.zip')).toBe(false);
+    expect(importSourceFormatFromFileName('archive.zip')).toBeNull();
+    expect(isImportableBookFileName('.fb2.zip')).toBe(false);
+  });
+
+  it('strips any recognised importable extension including compound .fb2.zip', () => {
     expect(stripImportableBookExtension('notes.txt')).toBe('notes');
     expect(stripImportableBookExtension('Guide.MARKDOWN')).toBe('Guide');
     expect(stripImportableBookExtension('article.htm')).toBe('article');
     expect(stripImportableBookExtension('Dune.epub')).toBe('Dune');
+    expect(stripImportableBookExtension('War and Peace.fb2.zip')).toBe('War and Peace');
+    expect(stripImportableBookExtension('NOVEL.FB2.ZIP')).toBe('NOVEL');
+    expect(stripImportableBookExtension('dune.mobi')).toBe('dune');
+    expect(stripImportableBookExtension('dune.AZW3')).toBe('dune');
+    expect(stripImportableBookExtension('classic.prc')).toBe('classic');
+    expect(stripImportableBookExtension('archive.zip')).toBe('archive.zip');
     expect(stripImportableBookExtension('paper.docx')).toBe('paper.docx');
   });
 

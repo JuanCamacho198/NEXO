@@ -1,5 +1,7 @@
 package com.nexo.presentation.viewmodel
 
+import com.nexo.domain.cover.BookCoverEnricher
+import com.nexo.domain.cover.FindBookCoverResult
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookCollection
 import com.nexo.domain.model.ReadingProgress
@@ -12,8 +14,12 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -60,13 +66,21 @@ class BookDetailViewModelTest {
         book: Book,
         progress: ReadingProgress?,
         minutes: Long? = null,
+        bookCoverEnricher: BookCoverEnricher? = null,
     ): BookDetailViewModel {
         every { library.observeBookById("b1", TEST_USER_ID) } returns flowOf(book)
         every { library.observeProgressForBook("b1", TEST_USER_ID) } returns flowOf(progress)
         every { library.observeReadingTimeByBook(TEST_USER_ID) } returns flowOf(minutes?.let { mapOf("b1" to it) } ?: emptyMap())
         every { collections.observeCollections(TEST_USER_ID) } returns flowOf(listOf(reading, other))
         every { collections.observeCollectionIdsForBook("b1", TEST_USER_ID) } returns memberIds
-        return BookDetailViewModel("b1", library, collections, activeUserProviderFor(), spineHrefs = { spine })
+        return BookDetailViewModel(
+            bookId = "b1",
+            libraryRepository = library,
+            collectionRepository = collections,
+            activeUser = activeUserProviderFor(),
+            spineHrefs = { spine },
+            bookCoverEnricher = bookCoverEnricher,
+        )
     }
 
     @Test
@@ -176,4 +190,32 @@ class BookDetailViewModelTest {
         val block = viewModel(book(), progress(40f, locator = locator)).uiState.value.progressBlock as ProgressBlockState.Started
         assertNull(block.chapter)
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun findCoverEmitsUpdatedNotFoundAndFailedOutcomes() =
+        runTest {
+            val enricher = mockk<BookCoverEnricher>()
+            coEvery { enricher.findAndSaveCover("b1", TEST_USER_ID, "Dune", null, null) } returnsMany
+                listOf(
+                    Result.success(FindBookCoverResult.Updated("/covers/b1.jpg")),
+                    Result.success(FindBookCoverResult.NotFound),
+                    Result.failure(IllegalStateException("network")),
+                )
+
+            val vm = viewModel(book(), null, bookCoverEnricher = enricher)
+            val events = mutableListOf<BookDetailCoverEvent>()
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.coverEvents.collect { events.add(it) } }
+
+            vm.findCover()
+            vm.findCover()
+            vm.findCover()
+
+            assertFalse(vm.uiState.value.isFindingCover)
+            assertEquals(
+                listOf(BookDetailCoverEvent.Updated, BookDetailCoverEvent.NotFound, BookDetailCoverEvent.Failed),
+                events,
+            )
+            job.cancel()
+        }
 }

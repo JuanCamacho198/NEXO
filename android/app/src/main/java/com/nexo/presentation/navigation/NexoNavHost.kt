@@ -43,6 +43,8 @@ import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
+import com.nexo.data.remote.catalog.CustomOpdsDataSource
+import com.nexo.data.remote.catalog.CustomOpdsStore
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseProgressSync
 import com.nexo.data.remote.sync.DriveColdBackupService
@@ -63,6 +65,7 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.debug.DebugPrefs
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.cover.BookCoverEnricher
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.notification.NotificationStore
@@ -202,12 +205,15 @@ fun NexoNavHost(
     definitionHistoryRepository: DefinitionHistoryRepository,
     notificationPreferencesStore: NotificationPreferencesStore,
     coverStorage: CoverStorage,
+    bookCoverEnricher: BookCoverEnricher? = null,
     checkForUpdatesUseCase: CheckForUpdatesUseCase,
     updatePrefs: UpdatePrefs,
     updateNetworkGate: UpdateNetworkGate,
     updateDownloader: UpdateDownloader,
     updateDownloadCoordinator: UpdateDownloadCoordinator,
     updateSettings: UpdateSettingsStore,
+    customOpdsStore: CustomOpdsStore? = null,
+    customOpdsDataSource: CustomOpdsDataSource? = null,
     appThemeMode: com.nexo.domain.model.ThemeMode = com.nexo.domain.model.ThemeMode.SYSTEM,
     onAppThemeModeChanged: (com.nexo.domain.model.ThemeMode) -> Unit = {},
     tourRepository: TourRepository? = null,
@@ -711,6 +717,7 @@ fun NexoNavHost(
                                 collectionRepository = collectionRepository,
                                 activeUserProvider = activeUserProvider,
                                 coverStorage = coverStorage,
+                                bookCoverEnricher = bookCoverEnricher,
                                 readerViewModel = readerViewModel,
                                 contentPadding = innerPadding,
                                 onSelectBook = { id, path, format ->
@@ -783,6 +790,7 @@ fun NexoNavHost(
                                 selectedBookFormat = selectedBookFormat,
                                 contentPadding = innerPadding,
                                 connectivityObserver = connectivityObserver,
+                                onOpenBook = openBookInReader,
                             )
 
                             composable(
@@ -850,6 +858,8 @@ fun NexoNavHost(
                                 onAppThemeModeChanged = onAppThemeModeChanged,
                                 contentPadding = innerPadding,
                                 updateViewModel = updateViewModel,
+                                customOpdsStore = customOpdsStore,
+                                customOpdsDataSource = customOpdsDataSource,
                                 onSubPageOpenChange = { settingsSubPageOpen = it },
                             )
                         }

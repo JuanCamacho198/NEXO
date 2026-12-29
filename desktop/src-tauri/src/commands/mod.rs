@@ -52,6 +52,7 @@ pub mod book_descriptive;
 pub mod book_user_state;
 pub mod bookmarks;
 pub mod catalog_fetch;
+pub mod cbz_reader;
 pub mod collections;
 pub mod confine;
 pub mod define;
@@ -111,6 +112,8 @@ pub use book_user_state::*;
 pub use bookmarks::*;
 #[allow(unused_imports)]
 pub use catalog_fetch::*;
+#[allow(unused_imports)]
+pub use cbz_reader::*;
 #[allow(unused_imports)]
 pub use collections::*;
 #[allow(unused_imports)]
@@ -260,6 +263,7 @@ fn map_command_error(error: AppError) -> String {
         AppError::DbConstraint(message) => CommandErrorDto::db_constraint(message),
         AppError::SyncConflict(message) => CommandErrorDto::sync_conflict(message),
         AppError::ImportError(message) => CommandErrorDto::import_error(message),
+        AppError::DrmProtected(message) => CommandErrorDto::coded("DRM_PROTECTED", message),
         AppError::ThumbnailFail(message) => CommandErrorDto::thumbnail_error(message),
         AppError::MigrationFail(message) => CommandErrorDto::migration_fail(message),
         AppError::NotFound(message) => CommandErrorDto::not_found(message),

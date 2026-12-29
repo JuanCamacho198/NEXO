@@ -29,10 +29,12 @@
       cover: { data: number[]; mimeType: string; previewPath: string },
     ) => Promise<void>;
     onRemoveCover?: (book: LibraryBookDto) => Promise<void>;
+    onFindCover?: (book: LibraryBookDto) => Promise<'updated' | 'not_found' | 'error'>;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
 
-  let { book, open, onClose, onSave, onReplaceCover, onRemoveCover, t }: Props = $props();
+  let { book, open, onClose, onSave, onReplaceCover, onRemoveCover, onFindCover, t }: Props =
+    $props();
 
   const EMPTY: MetadataDraft = {
     title: '',
@@ -51,6 +53,7 @@
   let coverEdit = $state<CoverEdit>(null);
   let savedCoverPath = $state<string | null>(null);
   let isSaving = $state(false);
+  let isFindingCover = $state(false);
   let error = $state<string | null>(null);
   let titleEl = $state<HTMLInputElement | null>(null);
   let loadedFor: string | null = null;
@@ -97,6 +100,24 @@
   async function handlePickCover(): Promise<void> {
     const picked = await pickImage();
     if (picked) coverEdit = { kind: 'replace', file: picked };
+  }
+
+  async function handleFindCover(): Promise<void> {
+    if (!book || !onFindCover || isFindingCover) return;
+    isFindingCover = true;
+    try {
+      const outcome = await onFindCover({
+        ...book,
+        title: draft.title.trim() || book.title,
+        author: draft.author.trim() || book.author,
+      });
+      if (outcome === 'updated') {
+        coverEdit = null;
+        if (book.coverPath) savedCoverPath = book.coverPath;
+      }
+    } finally {
+      isFindingCover = false;
+    }
   }
 
   async function applyCoverEdit(target: LibraryBookDto): Promise<void> {
@@ -171,7 +192,9 @@
           pending={coverEdit !== null}
           disabled={isSaving}
           canEdit={canEditCover}
+          findingCover={isFindingCover}
           onPick={() => void handlePickCover()}
+          onFindCover={onFindCover ? () => void handleFindCover() : undefined}
           onRemove={() => (coverEdit = { kind: 'remove' })}
           onRevert={() => (coverEdit = null)}
           {t}

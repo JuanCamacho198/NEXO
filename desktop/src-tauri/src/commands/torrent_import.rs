@@ -654,9 +654,11 @@ fn try_import_locked(
         )
         .map_err(|error| TorrentImportError::pipeline_failed(error.to_string()))?;
     transaction.commit().map_err(|error| TorrentImportError::pipeline_failed(error.to_string()))?;
-    if located.format == "epub" {
-        if let Some(app) = app {
+    if let Some(app) = app {
+        if located.format == "epub" {
             let _ = repo.extract_epub_cover(app, &located.path, &book_id);
+        } else if located.format == "cbz" {
+            let _ = repo.extract_cbz_cover(app, &located.path, &book_id);
         }
     }
     Ok(())

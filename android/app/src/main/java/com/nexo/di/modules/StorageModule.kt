@@ -2,6 +2,8 @@ package com.nexo.di.modules
 
 import android.content.Context
 import coil3.ImageLoader
+import com.nexo.data.cbz.CbzPageFetcher
+import com.nexo.data.cbz.CbzPageKeyer
 import com.nexo.data.epub.EpubParserService
 import com.nexo.data.epub.ZipEpubParserService
 import com.nexo.data.pdf.DefaultPdfParserService
@@ -37,7 +39,11 @@ object StorageModule {
     @Singleton
     fun provideCoilImageLoader(
         @ApplicationContext context: Context,
-    ): ImageLoader = CoilModule.imageLoader(context)
+    ): ImageLoader =
+        CoilModule.imageLoader(context) {
+            add(CbzPageKeyer())
+            add(CbzPageFetcher.Factory())
+        }
 
     @Provides
     @Singleton

@@ -21,4 +21,9 @@ data class EpubMetadata(
     val series: String? = null,
     /** Series index / group-position (e.g. `"1"`, `"2.5"`), when declared. */
     val seriesIndex: String? = null,
+    /**
+     * True when the EPUB declares `<meta name="nexo:generated-cover" content="true"/>`,
+     * meaning [coverImageBytes] is an auto-generated placeholder rather than an embedded cover.
+     */
+    val isGeneratedCover: Boolean = false,
 )

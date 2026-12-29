@@ -1,5 +1,6 @@
 <script lang="ts">
   import ImagePlus from 'lucide-svelte/icons/image-plus';
+  import Search from 'lucide-svelte/icons/search';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import Undo2 from 'lucide-svelte/icons/undo-2';
   import Button from '$lib/shared/ui/forms/Button.svelte';
@@ -12,14 +13,27 @@
     pending: boolean;
     disabled: boolean;
     canEdit: boolean;
+    findingCover?: boolean;
     onPick: () => void;
+    onFindCover?: () => void;
     onRemove: () => void;
     onRevert: () => void;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
   };
 
-  let { previewPath, title, pending, disabled, canEdit, onPick, onRemove, onRevert, t }: Props =
-    $props();
+  let {
+    previewPath,
+    title,
+    pending,
+    disabled,
+    canEdit,
+    findingCover = false,
+    onPick,
+    onFindCover,
+    onRemove,
+    onRevert,
+    t,
+  }: Props = $props();
 
   const initials = $derived(
     title
@@ -65,10 +79,30 @@
 
   {#if canEdit}
     <div class="flex w-40 flex-col gap-1.5">
-      <Button variant="secondary" size="sm" fullWidth {disabled} onclick={onPick}>
+      <Button
+        variant="secondary"
+        size="sm"
+        fullWidth
+        disabled={disabled || findingCover}
+        onclick={onPick}
+      >
         {#snippet leadingIcon()}<ImagePlus class="h-3.5 w-3.5" aria-hidden="true" />{/snippet}
         {t('library.editMetadata.changeCover')}
       </Button>
+      {#if onFindCover}
+        <Button
+          variant="ghost"
+          size="sm"
+          fullWidth
+          {disabled}
+          loading={findingCover}
+          loadingLabel={t('library.editMetadata.findingCover')}
+          onclick={onFindCover}
+        >
+          {#snippet leadingIcon()}<Search class="h-3.5 w-3.5" aria-hidden="true" />{/snippet}
+          {t('library.editMetadata.findCover')}
+        </Button>
+      {/if}
       {#if pending}
         <Button variant="ghost" size="sm" fullWidth {disabled} onclick={onRevert}>
           {#snippet leadingIcon()}<Undo2 class="h-3.5 w-3.5" aria-hidden="true" />{/snippet}

@@ -36,6 +36,8 @@ import com.nexo.data.remote.catalog.ANDROID_USER_AGENT
 import com.nexo.data.remote.catalog.CatalogHttpTransport
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CompositeCatalogProvider
+import com.nexo.data.remote.catalog.CustomOpdsDataSource
+import com.nexo.data.remote.catalog.CustomOpdsStore
 import com.nexo.data.remote.catalog.DoabOapenCatalogProvider
 import com.nexo.data.remote.catalog.DoabOapenDataSource
 import com.nexo.data.remote.catalog.GoogleBooksCatalogProvider
@@ -770,6 +772,20 @@ object NetworkModule {
         transport: CatalogHttpTransport,
     ): DoabOapenDataSource = DoabOapenDataSource(transport)
 
+    @Provides
+    @Singleton
+    fun provideCustomOpdsStore(
+        @ApplicationContext context: Context,
+        activeUserProvider: ActiveUserProvider,
+    ): CustomOpdsStore = CustomOpdsStore(context, activeUserProvider)
+
+    @Provides
+    @Singleton
+    fun provideCustomOpdsDataSource(
+        transport: CatalogHttpTransport,
+        @Named(CATALOG_HTTP_CLIENT) client: HttpClient,
+    ): CustomOpdsDataSource = CustomOpdsDataSource(transport = transport, httpClient = client)
+
     /**
      * Google Books (U2, fail-closed): null when `GOOGLE_BOOKS_KEY` is
      * absent/blank so the composite fan-out simply never sees the source.
@@ -967,6 +983,10 @@ object NetworkModule {
             libraryRepository = libraryRepository,
             tempDir = java.io.File(context.cacheDir, "catalog"),
             booksDir = java.io.File(context.filesDir, "books"),
+            zipFormatDetector = { file ->
+                com.nexo.data.cbz.ZipBookFormatDetector
+                    .detect(file)
+            },
             simpleFormatPackager =
                 com.nexo.domain.usecase.SimpleFormatPackager { sourceFile, format, fallbackTitle, outputFile ->
                     val simpleFormat =
@@ -974,6 +994,11 @@ object NetworkModule {
                             "txt" -> com.nexo.data.epub.SimpleBookFormat.TXT
                             "md", "markdown" -> com.nexo.data.epub.SimpleBookFormat.MARKDOWN
                             "html", "htm", "xhtml" -> com.nexo.data.epub.SimpleBookFormat.HTML
+                            "fb2" -> com.nexo.data.epub.SimpleBookFormat.FB2
+                            "fb2.zip", "fb2+zip" -> com.nexo.data.epub.SimpleBookFormat.FB2_ZIP
+                            "mobi" -> com.nexo.data.epub.SimpleBookFormat.MOBI
+                            "azw3", "kf8" -> com.nexo.data.epub.SimpleBookFormat.AZW3
+                            "prc" -> com.nexo.data.epub.SimpleBookFormat.PRC
                             else -> throw IllegalArgumentException("Unsupported simple format: $format")
                         }
                     sourceFile.inputStream().use { input ->

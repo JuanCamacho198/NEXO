@@ -63,4 +63,9 @@
     <string name="book_detail_status_automatic">Automático</string>
     <string name="book_detail_favorite_add">Agregar a favoritos</string>
     <string name="book_detail_favorite_remove">Quitar de favoritos</string>
+    <string name="book_detail_find_cover">Buscar portada</string>
+    <string name="book_detail_finding_cover">Buscando portada…</string>
+    <string name="book_detail_cover_updated">Portada actualizada desde Open Library</string>
+    <string name="book_detail_cover_not_found">No se encontró portada en Open Library</string>
+    <string name="book_detail_cover_lookup_failed">No se pudo buscar la portada en Open Library</string>
 </resources>

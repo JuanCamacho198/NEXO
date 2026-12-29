@@ -1,7 +1,13 @@
-import { importBook, type ImportProgress } from '$lib/shared/services/BookImportService';
+import {
+  importBook,
+  isDrmProtectedImportError,
+  isDuplicateImportError,
+  type ImportProgress,
+} from '$lib/shared/services/BookImportService';
 import { enrichLibraryBookAfterImport } from '$lib/shared/services/addons/libraryMetadata';
 import { BulkImportService, type BulkImportProgress } from '$lib/shared/services/BulkImportService';
-import { pickFiles, pickFolder } from '$lib/shared/services/FilePicker';
+import { pickFiles, pickFolder, type FilePickerResult } from '$lib/shared/services/FilePicker';
+import { classifyDroppedPaths, fileNameFromPath } from '$lib/shared/services/fileDropImport';
 import { extractPdfMetadata } from '$lib/shared/services/pdfThumbnail';
 import { extractEpubImportMetadata } from '$lib/shared/services/epubImportMetadata';
 import { inferGenreFromText } from '$lib/shared/services/genreHeuristic';
@@ -10,7 +16,7 @@ import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { notify } from '$lib/shared/stores/notificationCenter.svelte';
 import { logger } from '$lib/shared/logger/Logger';
-import { i18n } from '$lib/shared/i18n';
+import { i18n, type MessageKey } from '$lib/shared/i18n';
 import {
   importSourceFormatFromFileName,
   isPackagedOnImportFileName,
@@ -20,15 +26,72 @@ import { get } from 'svelte/store';
 
 export type ImportNoticeStatus = 'importing' | 'success' | 'error';
 
+export type MultiImportCounters = {
+  imported: number;
+  duplicates: number;
+  drmSkipped: number;
+  failed: number;
+};
+
 export type ImportNotice = {
   status: ImportNoticeStatus;
   fileName: string;
   message: string;
   percentage: number;
+  /** Optional pre-formatted banner headline (used for multi-file batch summaries). */
+  summary?: string;
 };
 
 const SUCCESS_DISMISS_MS = 3500;
 const ERROR_DISMISS_MS = SUCCESS_DISMISS_MS;
+const BATCH_SUMMARY_DISMISS_MS = 6000;
+
+export function formatBatchImportSummary(
+  counters: MultiImportCounters,
+  translate: (key: MessageKey, params?: Record<string, string | number>) => string = (
+    key,
+    params,
+  ) => i18n.t(get(i18n.locale), key, params),
+): string {
+  const parts: string[] = [];
+  if (counters.imported > 0) {
+    parts.push(
+      translate(
+        counters.imported === 1
+          ? 'import.batchSummary.importedOne'
+          : 'import.batchSummary.importedOther',
+        { count: counters.imported },
+      ),
+    );
+  }
+  if (counters.duplicates > 0) {
+    parts.push(
+      translate(
+        counters.duplicates === 1
+          ? 'import.batchSummary.duplicateOne'
+          : 'import.batchSummary.duplicateOther',
+        { count: counters.duplicates },
+      ),
+    );
+  }
+  if (counters.drmSkipped > 0) {
+    parts.push(
+      translate(
+        counters.drmSkipped === 1 ? 'import.batchSummary.drmOne' : 'import.batchSummary.drmOther',
+        { count: counters.drmSkipped },
+      ),
+    );
+  }
+  if (counters.failed > 0) {
+    parts.push(
+      translate(
+        counters.failed === 1 ? 'import.batchSummary.failedOne' : 'import.batchSummary.failedOther',
+        { count: counters.failed },
+      ),
+    );
+  }
+  return parts.join(' · ');
+}
 
 class BulkImportDomainState {
   private readonly libraryPort: LibraryPort;
@@ -51,6 +114,7 @@ class BulkImportDomainState {
 
   isImporting = $state(false);
   importProgress = $state<ImportProgress | null>(null);
+  lastBatchSummary = $state<MultiImportCounters | null>(null);
 
   /**
    * Persistent import notice for the top progress banner. Lives across the
@@ -136,23 +200,216 @@ class BulkImportDomainState {
     );
   }
 
-  // ─── Single file import ───
+  // ─── Single & multi-file import ───
 
   async handleImportFile(): Promise<void> {
     const files = await pickFiles();
     if (files.length === 0) {
       return;
     }
+    if (files.length === 1) {
+      await this.importSelectedFiles(files);
+      return;
+    }
+    const formats = files.map((candidate) => importSourceFormatFromFileName(candidate.name));
+    if (formats.every((candidate) => candidate === 'audiobook')) {
+      await this.importSelectedFiles(files);
+      return;
+    }
+    await this.handleDroppedPaths(files.map((candidate) => candidate.path));
+  }
+
+  /**
+   * Imports files dropped onto the desktop window via Tauri's `onDragDropEvent`
+   * or multi-selected via the file picker.
+   *
+   * Single-item drops keep the exact single-book notice flow. Multi-item drops
+   * accumulate `{ imported, duplicates, drmSkipped, failed }` and present one
+   * consolidated localized summary at the end instead of flooding toasts.
+   */
+  async handleDroppedPaths(paths: readonly string[]): Promise<MultiImportCounters | void> {
+    if (paths.length === 0) {
+      return;
+    }
+    const classified = classifyDroppedPaths(paths);
+    if (!classified.hasSupportedFiles) {
+      const firstUnsupported = classified.unsupportedFiles[0];
+      if (firstUnsupported) {
+        this.reportImportError(
+          firstUnsupported.path,
+          i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
+          firstUnsupported.name,
+        );
+      }
+      return;
+    }
+
+    const targets: FilePickerResult[][] = classified.bookFiles.map((bookFile) => [bookFile]);
+    if (classified.groupedAudioFiles.length > 0) {
+      targets.push(classified.groupedAudioFiles);
+    }
+
+    if (targets.length === 1 && classified.unsupportedFiles.length === 0) {
+      try {
+        await this.importSelectedFiles(targets[0]!);
+      } catch {
+        // Error banner & notification were already recorded inside importSelectedFiles.
+      }
+      return;
+    }
+
+    return await this.importBatch(targets, classified.unsupportedFiles.length);
+  }
+
+  private async buildExistingFileNameSet(): Promise<Set<string>> {
+    const names = new Set<string>();
+    try {
+      if (typeof this.libraryPort.listBooks !== 'function') {
+        return names;
+      }
+      const existing = await this.libraryPort.listBooks();
+      for (const book of existing) {
+        if (typeof book.filePath !== 'string' || !book.filePath.trim()) continue;
+        const base = fileNameFromPath(book.filePath).toLowerCase();
+        if (base) names.add(base);
+      }
+    } catch {
+      // Best-effort duplicate pre-check: failure falls back to normal import.
+    }
+    return names;
+  }
+
+  private isDuplicateFileName(fileName: string, existingNames: ReadonlySet<string>): boolean {
+    const lower = fileName.toLowerCase();
+    if (existingNames.has(lower)) return true;
+    if (isPackagedOnImportFileName(fileName)) {
+      const stem = stripImportableBookExtension(fileName);
+      if (stem && existingNames.has(`${stem}.epub`.toLowerCase())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private recordFileNameAsExisting(fileName: string, existingNames: Set<string>): void {
+    const lower = fileName.toLowerCase();
+    existingNames.add(lower);
+    if (isPackagedOnImportFileName(fileName)) {
+      const stem = stripImportableBookExtension(fileName);
+      if (stem) existingNames.add(`${stem}.epub`.toLowerCase());
+    }
+  }
+
+  private async importBatch(
+    targets: FilePickerResult[][],
+    unsupportedCount: number = 0,
+  ): Promise<MultiImportCounters> {
+    const counters: MultiImportCounters = {
+      imported: 0,
+      duplicates: 0,
+      drmSkipped: 0,
+      failed: unsupportedCount,
+    };
+    const existingNames = await this.buildExistingFileNameSet();
+    const total = targets.length;
+
+    this.isImporting = true;
+    this.lastBatchSummary = null;
+
+    try {
+      for (let i = 0; i < total; i += 1) {
+        const files = targets[i]!;
+        const primary = files[0]!;
+        const label =
+          files.length > 1
+            ? primary.path.split(/[\\/]/).filter(Boolean).slice(-2, -1)[0] ||
+              stripImportableBookExtension(primary.name)
+            : stripImportableBookExtension(primary.name);
+
+        this.setImportNotice({
+          status: 'importing',
+          fileName: label,
+          message: `${i + 1} / ${total}`,
+          percentage: Math.round((i / total) * 100),
+        });
+
+        if (files.length === 1 && this.isDuplicateFileName(primary.name, existingNames)) {
+          counters.duplicates += 1;
+          continue;
+        }
+
+        try {
+          await this.importSelectedFiles(files, { silent: true });
+          counters.imported += 1;
+          if (files.length === 1) {
+            this.recordFileNameAsExisting(primary.name, existingNames);
+          }
+        } catch (error) {
+          if (isDrmProtectedImportError(error)) {
+            counters.drmSkipped += 1;
+          } else if (isDuplicateImportError(error)) {
+            counters.duplicates += 1;
+          } else {
+            counters.failed += 1;
+          }
+        }
+      }
+
+      if (counters.imported > 0) {
+        await this.onLibraryRefreshNeeded?.();
+      }
+
+      this.lastBatchSummary = counters;
+      const locale = get(i18n.locale);
+      const summaryText = formatBatchImportSummary(counters, (key, params) =>
+        i18n.t(locale, key, params),
+      );
+      const status: ImportNoticeStatus =
+        counters.imported > 0 || (counters.failed === 0 && counters.drmSkipped === 0)
+          ? 'success'
+          : 'error';
+
+      notify({
+        source: 'import',
+        severity: status === 'success' ? 'success' : 'error',
+        i18nKey: 'notifications.kind.importBatchSummary',
+        i18nParams: { detail: summaryText },
+        target: { kind: 'route', route: 'library' },
+      });
+
+      this.setImportNotice(
+        {
+          status,
+          fileName: summaryText,
+          message: '',
+          percentage: 100,
+          summary: summaryText,
+        },
+        BATCH_SUMMARY_DISMISS_MS,
+      );
+
+      return counters;
+    } finally {
+      this.isImporting = false;
+      this.importProgress = null;
+    }
+  }
+
+  private async importSelectedFiles(
+    files: FilePickerResult[],
+    options: { silent?: boolean } = {},
+  ): Promise<void> {
+    const silent = options.silent === true;
     const file = files[0]!;
     const formats = files.map((candidate) => importSourceFormatFromFileName(candidate.name));
     const invalidIndex = formats.findIndex((candidate) => candidate === null);
     if (invalidIndex >= 0) {
       const invalid = files[invalidIndex]!;
-      this.reportImportError(
-        invalid.path,
-        i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
-        invalid.name,
-      );
+      const msg = i18n.t(get(i18n.locale), 'import.unsupportedFormat');
+      if (silent) {
+        throw new Error(msg);
+      }
+      this.reportImportError(invalid.path, msg, invalid.name);
       return;
     }
     const firstFormat = formats[0]!;
@@ -160,21 +417,21 @@ class BulkImportDomainState {
       const mixedIndex = formats.findIndex((candidate) => candidate !== 'audiobook');
       if (mixedIndex >= 0) {
         const mixed = files[mixedIndex]!;
-        this.reportImportError(
-          mixed.path,
-          i18n.t(get(i18n.locale), 'import.unsupportedFormat'),
-          mixed.name,
-        );
+        const msg = i18n.t(get(i18n.locale), 'import.unsupportedFormat');
+        if (silent) {
+          throw new Error(msg);
+        }
+        this.reportImportError(mixed.path, msg, mixed.name);
         return;
       }
     }
     const format = firstFormat;
     if (format !== 'audiobook' && files.length > 1) {
-      this.reportImportError(
-        file.path,
-        i18n.t(get(i18n.locale), 'import.multipleUnsupported'),
-        file.name,
-      );
+      const msg = i18n.t(get(i18n.locale), 'import.multipleUnsupported');
+      if (silent) {
+        throw new Error(msg);
+      }
+      this.reportImportError(file.path, msg, file.name);
       return;
     }
     const isMultipleAudio = format === 'audiobook' && files.length > 1;
@@ -188,13 +445,15 @@ class BulkImportDomainState {
       ? folderName || stripImportableBookExtension(file.name)
       : stripImportableBookExtension(file.name);
 
-    this.isImporting = true;
-    this.setImportNotice({
-      status: 'importing',
-      fileName: fileStem,
-      message: '', // populated on first progress callback
-      percentage: 0,
-    });
+    if (!silent) {
+      this.isImporting = true;
+      this.setImportNotice({
+        status: 'importing',
+        fileName: fileStem,
+        message: '', // populated on first progress callback
+        percentage: 0,
+      });
+    }
 
     try {
       // Pull the title/author/subject from the file's embedded metadata
@@ -263,28 +522,30 @@ class BulkImportDomainState {
           format,
           genre,
         },
-        (progress) => {
-          this.importProgress = progress;
-          // Map service-level status to notice status. The progress
-          // `message` is locale-correct (it comes from the service's own
-          // i18n lookup) so we reuse it verbatim.
-          const noticeStatus: ImportNoticeStatus =
-            progress.status === 'complete'
-              ? 'success'
-              : progress.status === 'error'
-                ? 'error'
-                : 'importing';
-          if (noticeStatus === 'error') {
-            this.reportImportError(file.path, progress.message, displayName);
-          } else {
-            this.importNotice = {
-              status: noticeStatus,
-              fileName: displayName,
-              message: progress.message,
-              percentage: progress.percentage ?? 0,
-            };
-          }
-        },
+        silent
+          ? undefined
+          : (progress) => {
+              this.importProgress = progress;
+              // Map service-level status to notice status. The progress
+              // `message` is locale-correct (it comes from the service's own
+              // i18n lookup) so we reuse it verbatim.
+              const noticeStatus: ImportNoticeStatus =
+                progress.status === 'complete'
+                  ? 'success'
+                  : progress.status === 'error'
+                    ? 'error'
+                    : 'importing';
+              if (noticeStatus === 'error') {
+                this.reportImportError(file.path, progress.message, displayName);
+              } else {
+                this.importNotice = {
+                  status: noticeStatus,
+                  fileName: displayName,
+                  message: progress.message,
+                  percentage: progress.percentage ?? 0,
+                };
+              }
+            },
       );
 
       enrichLibraryBookAfterImport({
@@ -297,38 +558,44 @@ class BulkImportDomainState {
         publishedDate: imported.publicationDate ?? null,
       });
 
-      const finalDisplayName = imported.title?.trim() || displayName;
+      if (!silent) {
+        const finalDisplayName = imported.title?.trim() || displayName;
 
-      await this.onLibraryRefreshNeeded?.();
+        await this.onLibraryRefreshNeeded?.();
 
-      // After successful import, ensure the banner shows a success state
-      // for SUCCESS_DISMISS_MS. The progress callback already set it, but
-      // (a) we re-confirm and (b) schedule the auto-dismiss here, where
-      // the import lifecycle is owned. Record the tray entry.
-      notify({
-        source: 'import',
-        severity: 'success',
-        i18nKey: 'notifications.kind.importSuccess',
-        i18nParams: { name: finalDisplayName },
-        target: { kind: 'book', bookId: imported.id },
-      });
-      this.setImportNotice(
-        {
-          status: 'success',
-          fileName: finalDisplayName,
-          message: '', // resolved by banner i18n
-          percentage: 100,
-        },
-        SUCCESS_DISMISS_MS,
-      );
+        // After successful import, ensure the banner shows a success state
+        // for SUCCESS_DISMISS_MS. The progress callback already set it, but
+        // (a) we re-confirm and (b) schedule the auto-dismiss here, where
+        // the import lifecycle is owned. Record the tray entry.
+        notify({
+          source: 'import',
+          severity: 'success',
+          i18nKey: 'notifications.kind.importSuccess',
+          i18nParams: { name: finalDisplayName },
+          target: { kind: 'book', bookId: imported.id },
+        });
+        this.setImportNotice(
+          {
+            status: 'success',
+            fileName: finalDisplayName,
+            message: '', // resolved by banner i18n
+            percentage: 100,
+          },
+          SUCCESS_DISMISS_MS,
+        );
+      }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.reportImportError(file.path, errorMessage, fileStem);
-      // Re-throw so the coordinator can surface the error elsewhere if needed.
+      if (!silent) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        this.reportImportError(file.path, errorMessage, fileStem);
+      }
+      // Re-throw so the coordinator / batch runner can classify the error.
       throw error;
     } finally {
-      this.isImporting = false;
-      this.importProgress = null;
+      if (!silent) {
+        this.isImporting = false;
+        this.importProgress = null;
+      }
     }
   }
 
@@ -410,6 +677,20 @@ class BulkImportDomainState {
       this.bulkImportSummary = summary;
 
       // One tray entry per bulk-import outcome (feed-only).
+      const drmSkipped = summary.results.filter(
+        (item) => item.status === 'failed' && isDrmProtectedImportError(item.message ?? ''),
+      ).length;
+      const nonDrmFailed = Math.max(0, summary.failed - drmSkipped);
+      const locale = get(i18n.locale);
+      const summaryDetail = formatBatchImportSummary(
+        {
+          imported: summary.success,
+          duplicates: summary.skipped,
+          drmSkipped,
+          failed: nonDrmFailed,
+        },
+        (key, params) => i18n.t(locale, key, params),
+      );
       notify({
         source: 'import',
         severity: summary.failed === 0 ? 'success' : 'error',
@@ -419,7 +700,9 @@ class BulkImportDomainState {
             : 'notifications.kind.importFailure',
         i18nParams: {
           name: this.bulkImportFolderName ?? this.bulkImportFolderPath ?? '',
-          detail: `${summary.success} ok · ${summary.failed} failed · ${summary.skipped} skipped`,
+          detail:
+            summaryDetail ||
+            `${summary.success} ok · ${summary.failed} failed · ${summary.skipped} skipped`,
         },
         target: { kind: 'route', route: 'library' },
       });

@@ -1,10 +1,12 @@
 package com.nexo.presentation.viewmodel.library
 
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.ImportEpubBookUseCase
 import com.nexo.presentation.viewmodel.LibraryImportEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -185,6 +187,66 @@ class BookImportStateHolder(
     }
 
     /**
+     * Import a CBZ comic/manga archive from a local file.
+     * Transitions: Extracting → Analyzing → Saving → Idle, then emits success/failure.
+     *
+     * Refuses when no account is active (decision D5): the anonymous/local
+     * session must not write to the DB or the filesystem.
+     */
+    fun importCbzBook(
+        sourcePath: String,
+        fallbackTitle: String?,
+        cbzFile: File,
+    ) {
+        if (activeUser.isAnonymous()) {
+            onImportEvent(LibraryImportEvent.Failure(ANONYMOUS_IMPORT_REFUSED))
+            return
+        }
+
+        _state.update { BookImportState.Extracting(EXTRACTING_PROGRESS) }
+        onStateChanged(_state.value)
+
+        scope.launch(mainDispatcher) {
+            try {
+                delay(STAGE_DELAY_MS)
+                _state.update { BookImportState.Analyzing(ANALYZING_PROGRESS) }
+                onStateChanged(_state.value)
+
+                delay(STAGE_DELAY_MS)
+                _state.update { BookImportState.Saving(SAVING_PROGRESS) }
+                onStateChanged(_state.value)
+
+                val result =
+                    libraryRepository.importBookFromCbz(
+                        userId = activeUser.requireUserId(),
+                        request =
+                            BookImportRequest(
+                                sourcePath = sourcePath,
+                                fallbackTitle = fallbackTitle,
+                            ),
+                        file = cbzFile,
+                    )
+
+                result.fold(
+                    onSuccess = { book ->
+                        onImportEvent(LibraryImportEvent.Success(book.title))
+                    },
+                    onFailure = { error ->
+                        onImportEvent(
+                            LibraryImportEvent.Failure(
+                                error.message ?: "Failed to import CBZ",
+                            ),
+                        )
+                    },
+                )
+            } finally {
+                _state.update { BookImportState.Idle }
+                onStateChanged(_state.value)
+            }
+        }
+    }
+
+    /**
      * Import a local audiobook from one or more `.mp3` / `.m4b` files.
      * Uses the same state transitions and events as the document imports.
      */
@@ -236,6 +298,109 @@ class BookImportStateHolder(
                 onStateChanged(_state.value)
                 onFinished?.invoke()
             }
+        }
+    }
+
+    /**
+     * Runs a multi-file import batch sequentially, never aborting the batch
+     * when an individual file is DRM-protected, a duplicate, or fails. Emits a
+     * single [LibraryImportEvent.BatchSummary] with accumulated counters.
+     */
+    fun importBatch(tasks: List<suspend (BatchImportExecutor) -> BatchImportOutcome>) {
+        if (tasks.isEmpty()) return
+        if (activeUser.isAnonymous()) {
+            onImportEvent(LibraryImportEvent.Failure(ANONYMOUS_IMPORT_REFUSED))
+            return
+        }
+
+        val userId = activeUser.requireUserId()
+        val executor =
+            object : BatchImportExecutor {
+                override suspend fun importEpub(
+                    sourcePath: String,
+                    fallbackTitle: String?,
+                    inputStreamProvider: suspend () -> InputStream?,
+                ): Result<Book> =
+                    importEpubBookUseCase(
+                        userId = userId,
+                        request = BookImportRequest(sourcePath = sourcePath, fallbackTitle = fallbackTitle),
+                        inputStreamProvider = inputStreamProvider,
+                    )
+
+                override suspend fun importPdf(
+                    sourcePath: String,
+                    fallbackTitle: String?,
+                    pdfFile: File,
+                ): Result<Book> =
+                    libraryRepository.importBookFromPdf(
+                        userId = userId,
+                        request = BookImportRequest(sourcePath = sourcePath, fallbackTitle = fallbackTitle),
+                        file = pdfFile,
+                    )
+
+                override suspend fun importCbz(
+                    sourcePath: String,
+                    fallbackTitle: String?,
+                    cbzFile: File,
+                ): Result<Book> =
+                    libraryRepository.importBookFromCbz(
+                        userId = userId,
+                        request = BookImportRequest(sourcePath = sourcePath, fallbackTitle = fallbackTitle),
+                        file = cbzFile,
+                    )
+            }
+
+        _state.update { BookImportState.Extracting(EXTRACTING_PROGRESS) }
+        onStateChanged(_state.value)
+
+        scope.launch(mainDispatcher) {
+            var imported = 0
+            var duplicates = 0
+            var drmSkipped = 0
+            var failed = 0
+            try {
+                val total = tasks.size
+                tasks.forEachIndexed { index, task ->
+                    val progress = ((index + 1).toFloat() / total.toFloat()).coerceIn(EXTRACTING_PROGRESS, SAVING_PROGRESS)
+                    val stage =
+                        when {
+                            index == 0 -> BookImportState.Extracting(progress)
+                            index + 1 < total -> BookImportState.Analyzing(progress)
+                            else -> BookImportState.Saving(progress)
+                        }
+                    _state.update { stage }
+                    onStateChanged(_state.value)
+
+                    val outcome =
+                        try {
+                            task(executor)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            classifyImportError(error)
+                        }
+                    when (outcome) {
+                        BatchImportOutcome.IMPORTED -> imported++
+                        BatchImportOutcome.DUPLICATE -> duplicates++
+                        BatchImportOutcome.DRM_SKIPPED -> drmSkipped++
+                        BatchImportOutcome.FAILED -> failed++
+                    }
+                }
+            } finally {
+                _state.update { BookImportState.Idle }
+                onStateChanged(_state.value)
+            }
+
+            onImportEvent(
+                LibraryImportEvent.BatchSummary(
+                    BatchImportCounters(
+                        imported = imported,
+                        duplicates = duplicates,
+                        drmSkipped = drmSkipped,
+                        failed = failed,
+                    ),
+                ),
+            )
         }
     }
 

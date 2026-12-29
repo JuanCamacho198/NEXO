@@ -186,6 +186,7 @@ fun EditBookMetadataScreen(
                         EditMetadataContent(
                             state = state,
                             onChangeCover = { coverPickerLauncher.launch("image/*") },
+                            onFindCover = if (viewModel.canFindCover) viewModel::findCover else null,
                             onTitleChange = { viewModel.onTitleChange(it.take(MAX_SHORT_FIELD)) },
                             onAuthorChange = { viewModel.onAuthorChange(it.take(MAX_SHORT_FIELD)) },
                             onDescriptionChange = { viewModel.onDescriptionChange(it.take(MAX_SYNOPSIS)) },

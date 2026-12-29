@@ -3,6 +3,15 @@
   import { tick, untrack } from 'svelte';
   import type PdfViewerType from '../viewer-pdf/PdfViewer.svelte';
   import type EpubNativeViewerType from '../viewer-epub/EpubNativeViewer.svelte';
+  import type CbzViewerType from '../viewer-cbz/CbzViewer.svelte';
+  import type { CbzComicInfo } from '$lib/shared/api/cbzApi';
+  import {
+    DEFAULT_CBZ_PREFS,
+    loadCbzPrefs,
+    saveCbzPrefs,
+    type CbzBookPrefs,
+  } from '../viewer-cbz/cbzPrefs';
+  import { findNextVolumeInSeries } from '../viewer-cbz/cbzSeries';
   import SearchPanel from '../panels/SearchPanel.svelte';
   import { createEpubLiveSearch } from '../viewer-epub/search/useEpubLiveSearch.svelte';
   import type { BookSearchHit } from '../viewer-epub/search/epubBookSearch';
@@ -138,6 +147,8 @@
     dictionaryLookupPort?: DictionaryLookupPort;
     linkedAudiobook?: { id: string; title: string } | null;
     onSwitchToAudiobook?: (audiobookId: string) => void;
+    libraryBooks?: LibraryBookDto[];
+    onOpenBook?: (book: LibraryBookDto) => void;
   };
 
   let {
@@ -169,6 +180,8 @@
     dictionaryLookupPort: dictionaryLookupPortProp = undefined,
     linkedAudiobook = null,
     onSwitchToAudiobook = undefined,
+    libraryBooks = [],
+    onOpenBook = undefined,
   }: Props = $props();
 
   // svelte-ignore state_referenced_locally
@@ -197,21 +210,52 @@
 
   let pdfRef: PdfViewerType | null = $state(null);
   let epubRef: EpubNativeViewerType | null = $state(null);
+  let cbzRef: CbzViewerType | null = $state(null);
+
+  let cbzPrefs = $state<CbzBookPrefs>({ ...DEFAULT_CBZ_PREFS });
+  let cbzComicInfo = $state<CbzComicInfo | null>(null);
+  $effect(() => {
+    const bookId = activeReadingBook?.id;
+    cbzComicInfo = null;
+    if (bookId && viewer.kind === 'cbz') {
+      cbzPrefs = loadCbzPrefs(bookId);
+    }
+  });
+
+  function handleCbzPrefsChange(next: CbzBookPrefs): void {
+    cbzPrefs = next;
+    const bookId = activeReadingBook?.id;
+    if (bookId) saveCbzPrefs(bookId, next);
+  }
+
+  function handleCbzPrefsAutoDetected(partial: Partial<CbzBookPrefs>): void {
+    cbzPrefs = { ...cbzPrefs, ...partial };
+  }
 
   type PdfViewerModule = typeof import('../viewer-pdf/PdfViewer.svelte');
   type EpubViewerModule = typeof import('../viewer-epub/EpubNativeViewer.svelte');
+  type CbzViewerModule = typeof import('../viewer-cbz/CbzViewer.svelte');
   let pdfViewerPromise: Promise<PdfViewerModule> | null = null;
   let epubViewerPromise: Promise<EpubViewerModule> | null = null;
+  let cbzViewerPromise: Promise<CbzViewerModule> | null = null;
   const loadPdfViewer = (): Promise<PdfViewerModule> =>
     (pdfViewerPromise ??= import('../viewer-pdf/PdfViewer.svelte'));
   const loadEpubViewer = (): Promise<EpubViewerModule> =>
     (epubViewerPromise ??= import('../viewer-epub/EpubNativeViewer.svelte'));
+  const loadCbzViewer = (): Promise<CbzViewerModule> =>
+    (cbzViewerPromise ??= import('../viewer-cbz/CbzViewer.svelte'));
 
   const viewer = $derived(
     createViewerSelection(
-      () => ({ pdf: pdfRef, epub: epubRef }),
+      () => ({ pdf: pdfRef, epub: epubRef, cbz: cbzRef }),
       () => activeReadingBook,
     ),
+  );
+
+  const nextComicVolume = $derived(
+    viewer.kind === 'cbz' && activeReadingBook
+      ? findNextVolumeInSeries(activeReadingBook, libraryBooks, cbzComicInfo)
+      : null,
   );
 
   const spineResolver = createSpineResolver();
@@ -331,6 +375,7 @@
     getEpubFallbackCfi: () => readerState.cfiLocation,
     getReaderLocatorJson: () => readerState.locatorJson,
     navigatePdf: (page) => void pdfRef?.navigateToPage(page),
+    navigateCbz: (page) => void cbzRef?.navigateToPage(page),
     navigateEpub: (cfi) => {
       jumpTarget = null;
       void tick().then(() => (jumpTarget = cfi));
@@ -1340,6 +1385,44 @@
           {/await}
         </div>
       </div>
+    {:else if viewer.kind === 'cbz'}
+      <div
+        class="flex min-h-0 min-w-0 flex-1"
+        class:px-6={!isFullscreen}
+        class:py-4={!isFullscreen}
+      >
+        <div
+          class="relative flex h-full min-h-0 w-full flex-col overflow-hidden"
+          data-tour="reader-page"
+          class:rounded-xl={!isFullscreen}
+          class:shadow-lg={!isFullscreen}
+        >
+          {#await loadCbzViewer() then { default: CbzViewer }}
+            <CbzViewer
+              bind:this={cbzRef}
+              filePath={activeReadingBook.filePath}
+              bookId={activeReadingBook.id}
+              initialPage={Math.max(1, activeReadingBook.currentPage || 1)}
+              prefs={cbzPrefs}
+              onPrefsAutoDetected={handleCbzPrefsAutoDetected}
+              onComicInfoLoaded={(info) => (cbzComicInfo = info)}
+              nextVolume={nextComicVolume
+                ? { id: nextComicVolume.id, title: nextComicVolume.title }
+                : null}
+              onOpenNextVolume={nextComicVolume && onOpenBook
+                ? () => onOpenBook(nextComicVolume)
+                : undefined}
+              readerSettings={localReaderSettings}
+              onPageChange={nav.handlePdfPageChange}
+              onSessionProgress={onPdfSessionProgress}
+              {isFullscreen}
+              pageBookmarked={bookmarkHere.pageBookmark !== null}
+              bookmarkLabel={t('reader.bookmarkOnPage')}
+              {t}
+            />
+          {/await}
+        </div>
+      </div>
     {:else if viewer.kind === 'epub'}
       <div
         class="relative flex min-h-0 min-w-0 flex-1 transition-colors duration-200"
@@ -1526,7 +1609,8 @@
     canGoNext={!nav.nextDisabled}
     canGoPrev={!nav.prevDisabled}
     onFit={(mode) => {
-      void pdfRef?.applyFit(mode);
+      if (viewer.kind === 'cbz') cbzRef?.applyFit(mode);
+      else void pdfRef?.applyFit(mode);
     }}
     onZoomSelect={zoom.handleHeaderFontSizeChange}
     onToggleBookmarks={toggleBookmarks}
@@ -1563,6 +1647,8 @@
   format={viewer.kind}
   readerSettings={localReaderSettings}
   onSettingsChange={handleTextSettingsChange}
+  {cbzPrefs}
+  onCbzPrefsChange={handleCbzPrefsChange}
   onClose={() => (showTextSettings = false)}
   {t}
 />

@@ -4,6 +4,7 @@
   import { createSettingsData } from '../useSettingsData.svelte';
   import { createTranslationSettings } from '../useTranslationSettings.svelte';
   import SettingsTorrentSection from './SettingsTorrentSection.svelte';
+  import SettingsCustomOpdsSection from './SettingsCustomOpdsSection.svelte';
   import { createSettingsProfile } from '../useSettingsProfile.svelte';
   import SettingsTabs from './SettingsTabs.svelte';
   import SettingsCuentaTab from './SettingsCuentaTab.svelte';
@@ -235,6 +236,7 @@
                 data.handleAnnotationsOnlyWithNoteChange(v)}
             />
             <SettingsTorrentSection {t} />
+            <SettingsCustomOpdsSection {t} />
           </div>
         </div>
       {:else if router.activeTab === 'seleccion'}

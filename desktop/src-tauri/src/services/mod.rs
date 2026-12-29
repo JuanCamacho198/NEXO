@@ -1,11 +1,14 @@
 pub mod audio_metadata;
 pub mod book_metadata;
+pub mod cbz_reader;
 pub mod diagnostics;
 pub mod epub_extractor;
 pub mod epub_packager;
+pub mod fb2_converter;
 pub mod isbn;
 pub mod job_service;
 pub mod m4b_chapters;
+pub mod mobi_converter;
 pub mod rss_feed;
 pub mod storage_stats;
 pub mod tts_models;

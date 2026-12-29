@@ -462,6 +462,7 @@
     <string name="home_today_summary_title">Resumen de hoy</string>
     <string name="home_ver_todo">Ver todo</string>
     <string name="home_version_format">v%1$s \u2022 %2$s \u2022 %3$s</string>
+    <string name="import_drm_protected">Este archivo está protegido con DRM y no se puede importar.</string>
     <string name="import_failed">La importación falló: %1$s</string>
     <!-- Import Overlay -->
     <string name="import_overlay_icon_desc">Importando libro</string>
@@ -496,7 +497,7 @@
     <string name="library_filter_label">Filtrar</string>
     <string name="library_import_book">Importar libro</string>
     <string name="library_import_failure">Error al importar: %1$s</string>
-    <string name="library_import_formats">Formatos soportados: EPUB, PDF, TXT, MD, HTML, MP3, M4B</string>
+    <string name="library_import_formats">Formatos soportados: EPUB, PDF, TXT, MD, HTML, FB2, MOBI, AZW3, MP3, M4B</string>
     <string name="library_import_success">Se importó "%1$s"</string>
     <!-- Library -->
     <string name="library_menu_edit_metadata">Editar metadatos</string>
@@ -1004,6 +1005,20 @@
     <string name="edit_metadata_refresh_running">Actualizando…</string>
     <string name="edit_metadata_refresh_none">No se encontraron metadatos nuevos</string>
     <string name="edit_metadata_refresh_failed">No se pudieron actualizar los metadatos</string>
+    <string name="edit_metadata_find_cover">Buscar portada</string>
+    <string name="edit_metadata_finding_cover">Buscando portada…</string>
+    <string name="edit_metadata_cover_updated">Portada actualizada desde Open Library</string>
+    <string name="edit_metadata_cover_not_found">No se encontró portada en Open Library</string>
+    <string name="edit_metadata_cover_lookup_failed">No se pudo buscar la portada en Open Library</string>
+    <string name="import_batch_summary_imported_one">1 importado</string>
+    <string name="import_batch_summary_imported_other">%1$d importados</string>
+    <string name="import_batch_summary_duplicate_one">1 ya existía</string>
+    <string name="import_batch_summary_duplicate_other">%1$d ya existían</string>
+    <string name="import_batch_summary_drm_one">1 con DRM omitido</string>
+    <string name="import_batch_summary_drm_other">%1$d con DRM omitidos</string>
+    <string name="import_batch_summary_failed_one">1 con error</string>
+    <string name="import_batch_summary_failed_other">%1$d con errores</string>
+    <string name="notifications_event_import_batch">Importación por lotes finalizada: %1$s</string>
     <string name="addon_library_meta_state_granted">Metadatos de biblioteca activados: este complemento puede ver qué libros tienes.</string>
     <string name="addon_library_meta_state_missing">Metadatos de biblioteca desactivados: este complemento no puede ver qué libros tienes.</string>
     <string name="addon_install_title">¿Instalar este complemento?</string>

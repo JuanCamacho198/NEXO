@@ -3,6 +3,8 @@ package com.nexo.data.repository
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import com.nexo.data.cbz.CbzArchive
+import com.nexo.data.epub.EpubMetadata
 import com.nexo.data.epub.EpubParserService
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
@@ -151,12 +153,24 @@ class LibraryRepositoryImpl(
             val bookId = UUID.randomUUID().toString()
 
             // Primary: extract cover via Readium Publication.cover()
-            // Fallback: use existing OPF-based cover bytes from metadata
+            // Fallback: use existing OPF-based cover bytes from metadata.
+            // Auto-generated simple-format fallback covers keep their generated
+            // filename marker so Open Library cover enrichment stays offered.
             val coverBytes =
-                extractReadiumCover(request.sourcePath)
-                    ?: metadata.coverImageBytes
+                if (metadata.isGeneratedCover) {
+                    metadata.coverImageBytes ?: extractReadiumCover(request.sourcePath)
+                } else {
+                    extractReadiumCover(request.sourcePath) ?: metadata.coverImageBytes
+                }
 
-            val coverPath = coverBytes?.let { persistCoverNonBlocking(bookId, it) }
+            val coverPath =
+                coverBytes?.let { bytes ->
+                    if (metadata.isGeneratedCover) {
+                        persistGeneratedCoverNonBlocking(bookId, bytes)
+                    } else {
+                        persistCoverNonBlocking(bookId, bytes)
+                    }
+                }
             val parsedFallback = request.fallbackTitle?.let(FilenameMetadataParser::parse)
             val resolvedTitle =
                 metadata.title
@@ -265,6 +279,73 @@ class LibraryRepositoryImpl(
             queueBookOutboxEntry(bookId, userId)
             enriched
         }.onFailure { logImportFailure(BookFormat.PDF, it) }
+
+    override suspend fun importBookFromCbz(
+        userId: String,
+        request: BookImportRequest,
+        file: File,
+    ): Result<Book> =
+        runCatching {
+            val (pageCount, comicInfo, coverBytes) =
+                withContext(Dispatchers.IO) {
+                    CbzArchive.open(file).use { archive ->
+                        if (archive.pageCount == 0) {
+                            throw IllegalArgumentException("CBZ archive contains no supported images")
+                        }
+                        Triple(archive.pageCount, archive.comicInfo, archive.extractCoverBytes())
+                    }
+                }
+            val now = System.currentTimeMillis()
+            val bookId = UUID.randomUUID().toString()
+
+            val coverPath = coverBytes?.let { persistCoverNonBlocking(bookId, it) }
+            val parsedFallback = request.fallbackTitle?.let(FilenameMetadataParser::parse)
+            val resolvedTitle =
+                comicInfo
+                    ?.displayTitle
+                    ?.trim()
+                    ?.takeIf { !MetadataSanitizer.isJunkTitle(it) }
+                    ?: parsedFallback?.title?.takeIf { it.isNotBlank() }
+                    ?: request.fallbackTitle?.takeIf { it.isNotBlank() }
+                    ?: "Untitled"
+            val resolvedAuthor =
+                MetadataSanitizer.normalizeAuthor(comicInfo?.displayAuthor)
+                    ?: parsedFallback?.author
+            val resolvedIsbn13 =
+                request.isbn13
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { IsbnExtractor.normalize(it) ?: it }
+
+            val book =
+                Book(
+                    id = bookId,
+                    title = resolvedTitle,
+                    author = resolvedAuthor,
+                    description = comicInfo?.summary?.takeIf { it.isNotBlank() },
+                    coverPath = coverPath,
+                    filePath = request.sourcePath,
+                    format = BookFormat.CBZ.id,
+                    totalPages = pageCount,
+                    genre = comicInfo?.genre?.takeIf { it.isNotBlank() },
+                    language = comicInfo?.languageIso?.takeIf { it.isNotBlank() },
+                    publisher = comicInfo?.publisher?.takeIf { it.isNotBlank() },
+                    publishedDate = comicInfo?.year?.toString() ?: parsedFallback?.year,
+                    sourceAddonId = request.sourceAddonId,
+                    sourceItemId = request.sourceItemId,
+                    isbn13 = resolvedIsbn13,
+                    series = comicInfo?.series?.trim()?.takeIf { it.isNotEmpty() },
+                    seriesIndex = comicInfo?.number?.trim()?.toFloatOrNull(),
+                    updatedAtEpochMillis = now,
+                )
+
+            val contentHash = withContext(Dispatchers.IO) { computeSha256(file.absolutePath) }
+            throwIfAlreadyImported(contentHash, userId)
+            bookDao.upsert(book.toEntity(userId).copy(contentHash = contentHash))
+            val enriched = enrichFromMetadataAddons(book, userId)
+            queueBookOutboxEntry(bookId, userId)
+            enriched
+        }.onFailure { logImportFailure(BookFormat.CBZ, it) }
 
     /**
      * Duplicate rule: identical bytes already imported are not imported
@@ -583,26 +664,34 @@ class LibraryRepositoryImpl(
         book: Book,
         userId: String,
     ) {
+        val opfMeta = extractOpfMetadata(book.filePath)
+        val isGenerated = opfMeta?.isGeneratedCover == true
         val bytes =
-            extractReadiumCover(book.filePath)
-                ?: extractOpfCoverBytes(book.filePath)
-                ?: return
-        val coverPath = persistCoverNonBlocking(book.id, bytes) ?: return
+            if (isGenerated) {
+                opfMeta?.coverImageBytes ?: extractReadiumCover(book.filePath)
+            } else {
+                extractReadiumCover(book.filePath) ?: opfMeta?.coverImageBytes
+            } ?: return
+        val coverPath =
+            if (isGenerated) {
+                persistGeneratedCoverNonBlocking(book.id, bytes)
+            } else {
+                persistCoverNonBlocking(book.id, bytes)
+            } ?: return
         bookDao.updateCoverPath(bookId = book.id, userId = userId, coverPath = coverPath)
     }
 
     /**
      * Re-runs the EPUB OPF cover chain ([ZipEpubParserService] — steps 1–4,
-     * mirroring desktop) against a stored EPUB file, returning the bytes of
-     * whatever image the chain resolves. Null when the book truly has no image,
-     * so a cover-less book stays blank instead of receiving a wrong image.
+     * mirroring desktop) against a stored EPUB file, returning the parsed
+     * metadata (cover bytes + whether the cover was auto-generated).
      */
-    private suspend fun extractOpfCoverBytes(filePath: String): ByteArray? =
+    private suspend fun extractOpfMetadata(filePath: String): EpubMetadata? =
         runCatching {
             val file = File(filePath)
             if (!file.exists()) return@runCatching null
             file.inputStream().use { stream ->
-                epubParserService.extractMetadata(stream).getOrNull()?.coverImageBytes
+                epubParserService.extractMetadata(stream).getOrNull()
             }
         }.getOrNull()
 
@@ -668,6 +757,15 @@ class LibraryRepositoryImpl(
         coverBytes: ByteArray,
     ): String? =
         coverStorage.saveCover(bookId = bookId, coverBytes = coverBytes).getOrElse {
+            coverFailureError(correlationId = bookId, bookId = bookId)
+            null
+        }
+
+    private suspend fun persistGeneratedCoverNonBlocking(
+        bookId: String,
+        coverBytes: ByteArray,
+    ): String? =
+        coverStorage.saveGeneratedCover(bookId = bookId, coverBytes = coverBytes).getOrElse {
             coverFailureError(correlationId = bookId, bookId = bookId)
             null
         }

@@ -37,12 +37,15 @@ class AccountStorageLayout(
     /** `epubs/{userId}`: imported EPUB originals. */
     fun epubsDir(userId: String): File = File(File(filesDir, EPUBS_DIR), ownerSegment(userId))
 
+    /** `comics/{userId}`: imported CBZ comic / manga archives. */
+    fun comicsDir(userId: String): File = File(File(filesDir, COMICS_DIR), ownerSegment(userId))
+
     /**
      * Every directory this layout manages for [userId], in sweep order. Used by
      * the orphan sweep so a walk can never escape the active account's subtree.
      */
     fun managedDirs(userId: String): List<File> =
-        listOf(BOOKS_DIR, COVERS_DIR, PDFS_DIR, EPUBS_DIR).map { kind ->
+        listOf(BOOKS_DIR, COVERS_DIR, PDFS_DIR, EPUBS_DIR, COMICS_DIR).map { kind ->
             File(File(filesDir, kind), ownerSegment(userId))
         }
 
@@ -64,11 +67,21 @@ class AccountStorageLayout(
         extension: String,
     ): File = File(booksDir(userId), "$bookId.$extension")
 
-    /** `covers/{userId}/{bookId}.jpg` — the canonical cover path. */
+    /** `covers/{userId}/{bookId}.jpg` — the canonical real cover path. */
     fun coverFile(
         userId: String,
         bookId: String,
     ): File = File(coversDir(userId), "$bookId.jpg")
+
+    /**
+     * `covers/{userId}/{bookId}.generated.png` — auto-generated typographic
+     * placeholder cover path, distinguishable from a real cover so Open Library
+     * cover enrichment stays available.
+     */
+    fun generatedCoverFile(
+        userId: String,
+        bookId: String,
+    ): File = File(coversDir(userId), "$bookId.generated.png")
 
     /**
      * `{kind}/{userId}/{name}` — a file named by the *user's own* source
@@ -90,6 +103,7 @@ class AccountStorageLayout(
             COVERS_DIR -> coversDir(userId)
             PDFS_DIR -> pdfsDir(userId)
             EPUBS_DIR -> epubsDir(userId)
+            COMICS_DIR -> comicsDir(userId)
             else -> File(File(filesDir, kind), ownerSegment(userId))
         }
 
@@ -121,6 +135,7 @@ class AccountStorageLayout(
         const val COVERS_DIR: String = "covers"
         const val PDFS_DIR: String = "pdfs"
         const val EPUBS_DIR: String = "epubs"
+        const val COMICS_DIR: String = "comics"
 
         /** Reserved segment for a caller with no owner; never written in production. */
         const val ANONYMOUS_SEGMENT: String = "_anonymous"

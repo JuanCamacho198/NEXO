@@ -103,6 +103,7 @@ fn each_error_category_keeps_its_code_and_recoverability() {
         (AppError::NotFound("book missing".to_string()), "NOT_FOUND", true),
         (AppError::SyncConflict("remote newer".to_string()), "SYNC_CONFLICT", true),
         (AppError::ImportError("bad epub".to_string()), "IMPORT_ERROR", true),
+        (AppError::DrmProtected("book is encrypted".to_string()), "DRM_PROTECTED", false),
         (AppError::ThumbnailFail("too small".to_string()), "THUMBNAIL_ERROR", true),
         (AppError::DbConstraint("UNIQUE constraint failed".to_string()), "DB_CONSTRAINT", false),
         (AppError::MigrationFail("schema drift".to_string()), "MIGRATION_FAIL", false),

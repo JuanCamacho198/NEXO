@@ -394,4 +394,40 @@
     <string name="addon_library_meta_state_missing">Library metadata off: this addon cannot see which books you own.</string>
     <string name="settings_export_highlights_title">Export highlights &amp; notes</string>
     <string name="settings_export_highlights_empty">You have no highlights to export yet</string>
+
+    <!-- Custom OPDS Catalogs (Komga / Kavita / Calibre-Web) -->
+    <string name="settings_opds_title">OPDS catalogs</string>
+    <string name="settings_opds_subtitle">Connect self-hosted Komga, Kavita, or Calibre-Web servers.</string>
+    <string name="settings_opds_back">Back</string>
+    <string name="settings_opds_add_section">Add OPDS server</string>
+    <string name="settings_opds_name_label">Server name</string>
+    <string name="settings_opds_name_placeholder">Komga, Kavita, Calibre-Web…</string>
+    <string name="settings_opds_url_label">OPDS catalog URL</string>
+    <string name="settings_opds_url_placeholder">https://komga.example.com/opds/v1.2/catalog</string>
+    <string name="settings_opds_username_label">Username (optional)</string>
+    <string name="settings_opds_password_label">Password (optional)</string>
+    <string name="settings_opds_test">Test</string>
+    <string name="settings_opds_testing">Testing…</string>
+    <string name="settings_opds_save">Add server</string>
+    <string name="settings_opds_saved_section">Saved servers</string>
+    <string name="settings_opds_empty">No custom OPDS servers configured yet.</string>
+    <string name="settings_opds_auth_configured">Basic Auth configured</string>
+    <string name="settings_opds_browse">Browse</string>
+    <string name="settings_opds_delete">Remove</string>
+    <string name="settings_opds_delete_confirm_title">Remove OPDS server?</string>
+    <string name="settings_opds_delete_confirm_body">This removes %1$s and its saved credentials from this device.</string>
+    <string name="settings_opds_test_success">Connected: %1$s (%2$d items)</string>
+    <string name="settings_opds_test_success_unnamed">Connected (%1$d items)</string>
+    <string name="settings_opds_test_failed">Connection failed: %1$s</string>
+    <string name="settings_opds_invalid_url">Enter a valid http:// or https:// URL.</string>
+    <string name="settings_opds_search_placeholder">Search catalog…</string>
+    <string name="settings_opds_search_action">Search</string>
+    <string name="settings_opds_loading">Loading catalog…</string>
+    <string name="settings_opds_empty_feed">No items in this catalog section.</string>
+    <string name="settings_opds_download">Download</string>
+    <string name="settings_opds_downloading">Downloading…</string>
+    <string name="settings_opds_download_success">Added to your library: %1$s</string>
+    <string name="settings_opds_download_failed">Download failed: %1$s</string>
+    <string name="settings_opds_next_page">Next page</string>
+    <string name="settings_opds_account_required">Sign in to import books from OPDS catalogs.</string>
 </resources>

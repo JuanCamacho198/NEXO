@@ -79,6 +79,7 @@ class DownloadAndImportBookUseCase(
     private val booksDir: File,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val simpleFormatPackager: SimpleFormatPackager? = null,
+    private val zipFormatDetector: ((File) -> BookFormat?)? = null,
 ) {
     suspend operator fun invoke(
         userId: String,
@@ -140,7 +141,16 @@ class DownloadAndImportBookUseCase(
                     trySend(DownloadImportState.Downloading(bytesSoFar, totalBytes))
                 }
 
-                val magicFormat = withContext(ioDispatcher) { formatOf(partFile) }
+                val hintedSimpleFormat = resolveSimpleFormat(selectedOption, url)
+                val rawMagicFormat = withContext(ioDispatcher) { formatOf(partFile, zipFormatDetector) }
+                // .fb2.zip (and zipped .fb2) starts with ZIP magic "PK", so do not
+                // misclassify it as a native EPUB when the source hints FB2.
+                val magicFormat =
+                    if (rawMagicFormat == BookFormat.EPUB && (hintedSimpleFormat == "fb2.zip" || hintedSimpleFormat == "fb2")) {
+                        null
+                    } else {
+                        rawMagicFormat
+                    }
                 val targetFormat: BookFormat
                 val staged: File
                 val libraryFile: File
@@ -163,7 +173,7 @@ class DownloadAndImportBookUseCase(
                     }
                     send(DownloadImportState.Importing)
                 } else {
-                    val simpleFormat = resolveSimpleFormat(selectedOption, url)
+                    val simpleFormat = hintedSimpleFormat
                     val packager = simpleFormatPackager
                     if (simpleFormat == null || packager == null) {
                         send(DownloadImportState.Failure(error = null, unsupportedFormat = true))
@@ -203,6 +213,7 @@ class DownloadAndImportBookUseCase(
                     when (targetFormat) {
                         BookFormat.EPUB -> importEpubBookUseCase(userId, request) { libraryFile.inputStream() }
                         BookFormat.PDF -> libraryRepository.importBookFromPdf(userId, request, libraryFile)
+                        BookFormat.CBZ -> libraryRepository.importBookFromCbz(userId, request, libraryFile)
                         BookFormat.AUDIOBOOK ->
                             throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "audiobook import is not supported yet")
                     }
@@ -239,10 +250,17 @@ class DownloadAndImportBookUseCase(
     private companion object {
         const val DUPLICATE_MESSAGE = "Book already in the library"
 
-        fun formatOf(file: File): BookFormat? {
+        fun formatOf(
+            file: File,
+            zipFormatDetector: ((File) -> BookFormat?)? = null,
+        ): BookFormat? {
             val header = ByteArray(BookFormat.HEADER_BYTES)
             val read = file.inputStream().use { it.read(header) }.coerceAtLeast(0)
-            return BookFormat.fromHeader(header.copyOf(read))
+            val headerFormat = BookFormat.fromHeader(header.copyOf(read))
+            if (headerFormat == BookFormat.EPUB && zipFormatDetector != null) {
+                return zipFormatDetector(file)
+            }
+            return headerFormat
         }
 
         fun resolveSimpleFormat(
@@ -254,11 +272,21 @@ class DownloadAndImportBookUseCase(
                     "txt" -> "txt"
                     "html", "htm", "xhtml" -> "html"
                     "md", "markdown" -> "md"
+                    "fb2.zip", "fb2+zip" -> "fb2.zip"
+                    "fb2" -> "fb2"
+                    "mobi" -> "mobi"
+                    "azw3", "kf8" -> "azw3"
+                    "prc" -> "prc"
                     else -> null
                 }
             }
             val path = url.substringBefore('?').substringBefore('#').lowercase()
             return when {
+                path.endsWith(".fb2.zip") -> "fb2.zip"
+                path.endsWith(".fb2") -> "fb2"
+                path.endsWith(".mobi") -> "mobi"
+                path.endsWith(".azw3") || path.endsWith(".kf8") -> "azw3"
+                path.endsWith(".prc") -> "prc"
                 path.endsWith(".txt") || path.endsWith(".txt.utf-8") || path.endsWith(".txt.utf8") -> "txt"
                 path.endsWith(".html") ||
                     path.endsWith(".htm") ||

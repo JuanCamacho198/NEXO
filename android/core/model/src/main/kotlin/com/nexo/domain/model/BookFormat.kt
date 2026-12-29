@@ -38,6 +38,17 @@ enum class BookFormat(
                 supportsTextSettings = false,
             ),
     ),
+    CBZ(
+        id = "cbz",
+        extension = "cbz",
+        mimeType = "application/vnd.comicbook+zip",
+        capabilities =
+            BookFormatCapabilities(
+                layout = BookLayout.FIXED,
+                pageCountIsExact = true,
+                supportsTextSettings = false,
+            ),
+    ),
     AUDIOBOOK(
         id = "audiobook",
         extension = "m4b",
@@ -75,7 +86,12 @@ enum class BookFormat(
             return entries.firstOrNull { it.extension.equals(extension, ignoreCase = true) }
         }
 
-        fun fromMimeType(mimeType: String?): BookFormat? = entries.firstOrNull { it.mimeType.equals(mimeType, ignoreCase = true) }
+        fun fromMimeType(mimeType: String?): BookFormat? {
+            if (mimeType == null) return null
+            val normalized = mimeType.substringBefore(';').trim()
+            if (normalized.equals("application/x-cbz", ignoreCase = true)) return CBZ
+            return entries.firstOrNull { it.mimeType.equals(normalized, ignoreCase = true) }
+        }
     }
 }
 

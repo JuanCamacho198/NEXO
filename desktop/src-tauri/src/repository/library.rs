@@ -12,7 +12,8 @@ use crate::models::{
 };
 use crate::services::audio_metadata::extract_audio_metadata;
 use crate::services::book_metadata::{
-    extract_local_book_metadata, is_junk_title, normalize_author_name, DescriptiveMetadata,
+    append_series_tag, extract_local_book_metadata, is_junk_title, normalize_author_name,
+    DescriptiveMetadata,
 };
 use crate::services::m4b_chapters::extract_mp4_chapter_info;
 use crate::services::web_article::{decode_web_article_meta, encode_web_article_source_addon_id};
@@ -104,11 +105,7 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 continue;
             }
 
-            let Some(importable) = entry_path
-                .extension()
-                .and_then(|value| value.to_str())
-                .and_then(ImportableFormat::from_extension)
-            else {
+            let Some(importable) = ImportableFormat::from_path(&entry_path) else {
                 skipped_unsupported_count += 1;
                 continue;
             };
@@ -134,10 +131,9 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
 
             let file_name_lower = file_name.to_ascii_lowercase();
             let packaged_epub_name_lower = if importable.needs_epub_packaging() {
-                entry_path
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .map(|stem| format!("{}.epub", stem).to_ascii_lowercase())
+                let clean_stem = ImportableFormat::strip_extension(&file_name);
+                (!clean_stem.is_empty())
+                    .then(|| format!("{}.epub", clean_stem).to_ascii_lowercase())
             } else {
                 None
             };
@@ -535,50 +531,91 @@ pub fn import_book(
         AppError::InvalidInput(format!("Failed to create books directory: {}", err))
     })?;
 
-    let stem = source_path
-        .file_stem()
+    let raw_file_name = source_path
+        .file_name()
         .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
         .to_string_lossy()
         .to_string();
+    let stripped_stem = ImportableFormat::strip_extension(&raw_file_name);
+    let stem = if stripped_stem.is_empty() {
+        source_path
+            .file_stem()
+            .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
+            .to_string_lossy()
+            .to_string()
+    } else {
+        stripped_stem.to_string()
+    };
 
     let importable = ImportableFormat::from_path(&source_path);
-    let (dest_path, format, packaged_meta) =
-        if let Some(import_fmt) = importable.filter(|f| f.needs_epub_packaging()) {
-            let candidate = books_dir.join(format!("{}.epub", stem));
-            let dest_path = if candidate.exists() {
-                books_dir.join(format!("{}_{}.epub", stem, Uuid::new_v4()))
-            } else {
-                candidate
-            };
-            let packaged = crate::services::epub_packager::package_file_to_epub(
-                &source_path,
-                &dest_path,
-                import_fmt,
-                &stem,
-            )?;
-            (dest_path, BookFormat::Epub.as_str().to_string(), Some(packaged.metadata))
+    let (dest_path, format, packaged_meta) = if let Some(import_fmt) =
+        importable.filter(|f| f.needs_epub_packaging())
+    {
+        let candidate = books_dir.join(format!("{}.epub", stem));
+        let dest_path = if candidate.exists() {
+            books_dir.join(format!("{}_{}.epub", stem, Uuid::new_v4()))
         } else {
-            let file_name = source_path
-                .file_name()
-                .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
-                .to_string_lossy()
-                .to_string();
-            let candidate = books_dir.join(&file_name);
-            let dest_path = if candidate.exists() {
-                let ext = source_path.extension().unwrap_or_default().to_string_lossy().to_string();
-                let unique_name = if ext.is_empty() {
-                    format!("{}_{}", stem, Uuid::new_v4())
-                } else {
-                    format!("{}_{}.{}", stem, Uuid::new_v4(), ext)
-                };
-                books_dir.join(unique_name)
-            } else {
-                candidate
-            };
-            std::fs::copy(&source_path, &dest_path)
-                .map_err(|err| AppError::InvalidInput(format!("Failed to copy file: {}", err)))?;
-            (dest_path, input.format, None)
+            candidate
         };
+        let packaged = crate::services::epub_packager::package_file_to_epub(
+            &source_path,
+            &dest_path,
+            import_fmt,
+            &stem,
+        )?;
+        (dest_path, BookFormat::Epub.as_str().to_string(), Some(packaged.metadata))
+    } else {
+        let file_name = source_path
+            .file_name()
+            .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
+            .to_string_lossy()
+            .to_string();
+        let candidate = books_dir.join(&file_name);
+        let dest_path = if candidate.exists() {
+            let ext = source_path.extension().unwrap_or_default().to_string_lossy().to_string();
+            let unique_name = if ext.is_empty() {
+                format!("{}_{}", stem, Uuid::new_v4())
+            } else {
+                format!("{}_{}.{}", stem, Uuid::new_v4(), ext)
+            };
+            books_dir.join(unique_name)
+        } else {
+            candidate
+        };
+        std::fs::copy(&source_path, &dest_path)
+            .map_err(|err| AppError::InvalidInput(format!("Failed to copy file: {}", err)))?;
+        let resolved_format = if BookFormat::parse(&input.format) == Some(BookFormat::Cbz) {
+            match crate::services::cbz_reader::detect_comic_archive_kind(&dest_path) {
+                crate::services::cbz_reader::ComicArchiveKind::Epub => {
+                    BookFormat::Epub.as_str().to_string()
+                }
+                crate::services::cbz_reader::ComicArchiveKind::Cbz
+                | crate::services::cbz_reader::ComicArchiveKind::Cb7 => {
+                    if let Err(err) = crate::services::cbz_reader::inspect_cbz_path(&dest_path) {
+                        let _ = std::fs::remove_file(&dest_path);
+                        return Err(err);
+                    }
+                    BookFormat::Cbz.as_str().to_string()
+                }
+                crate::services::cbz_reader::ComicArchiveKind::RarUnsupported => {
+                    let _ = std::fs::remove_file(&dest_path);
+                    return Err(AppError::ImportError(format!(
+                        "{}: RAR-compressed .cbr archives are not supported. Convert to .cbz or .cb7.",
+                        crate::services::cbz_reader::ERR_CBR_RAR_UNSUPPORTED
+                    )));
+                }
+                crate::services::cbz_reader::ComicArchiveKind::Unknown => {
+                    let _ = std::fs::remove_file(&dest_path);
+                    return Err(AppError::ImportError(
+                        "Invalid CBZ archive: no supported comic images found".to_string(),
+                    ));
+                }
+            }
+        } else {
+            input.format
+        };
+        (dest_path, resolved_format, None)
+    };
 
     let now = Utc::now().to_rfc3339();
     let original_filename = source_path.file_name().and_then(|n| n.to_str());
@@ -619,16 +656,33 @@ pub fn import_book(
         local_meta.isbn13.clone().or_else(|| packaged_meta.as_ref().and_then(|m| m.isbn13.clone()));
 
     let descriptive = {
-        let desc = local_meta.to_descriptive();
+        let mut desc = local_meta.to_descriptive();
+        if desc.series.is_none() {
+            if let Some(series) = packaged_meta.as_ref().and_then(|m| m.series.clone()) {
+                let series_index = packaged_meta.as_ref().and_then(|m| m.series_index.clone());
+                desc.series = Some(series);
+                desc.series_index = series_index;
+            }
+        }
+        append_series_tag(&mut desc.tags, desc.series.as_deref(), desc.series_index.as_deref());
         if desc.description.is_some()
             || desc.publisher.is_some()
             || !desc.tags.is_empty()
             || desc.chapter_count > 0
+            || desc.series.is_some()
         {
             Some(desc)
         } else {
             None
         }
+    };
+
+    let initial_total_pages = if BookFormat::parse(&format) == Some(BookFormat::Cbz) {
+        crate::services::cbz_reader::inspect_cbz_path(&dest_path)
+            .map(|idx| idx.pages.len() as i32)
+            .unwrap_or(0)
+    } else {
+        0
     };
 
     let book = BookDto {
@@ -639,7 +693,7 @@ pub fn import_book(
         format,
         sync_status: "local".to_string(),
         current_page: 0,
-        total_pages: 0,
+        total_pages: initial_total_pages,
         created_at: now.clone(),
         updated_at: now,
         genre: genre.clone(),
@@ -700,18 +754,36 @@ pub fn import_book(
             false
         };
 
-    // If no sidecar cover and the book is EPUB, extract cover from inside the EPUB
-    if !has_sidecar && BookFormat::parse(&book.format) == Some(BookFormat::Epub) {
-        if let Err(err) = repo.extract_epub_cover(&app, &dest_path, &book.id) {
-            let _ = repo.log_recoverable_cover_error(
-                &app,
-                &format!(
-                    "epub_cover_extract_failed book_id={} path={} error={}",
-                    book.id,
-                    dest_path.display(),
-                    err
-                ),
-            );
+    // If no sidecar cover and the book is EPUB or CBZ, extract cover from inside the archive
+    if !has_sidecar {
+        match BookFormat::parse(&book.format) {
+            Some(BookFormat::Epub) => {
+                if let Err(err) = repo.extract_epub_cover(&app, &dest_path, &book.id) {
+                    let _ = repo.log_recoverable_cover_error(
+                        &app,
+                        &format!(
+                            "epub_cover_extract_failed book_id={} path={} error={}",
+                            book.id,
+                            dest_path.display(),
+                            err
+                        ),
+                    );
+                }
+            }
+            Some(BookFormat::Cbz) => {
+                if let Err(err) = repo.extract_cbz_cover(&app, &dest_path, &book.id) {
+                    let _ = repo.log_recoverable_cover_error(
+                        &app,
+                        &format!(
+                            "cbz_cover_extract_failed book_id={} path={} error={}",
+                            book.id,
+                            dest_path.display(),
+                            err
+                        ),
+                    );
+                }
+            }
+            Some(BookFormat::Pdf) | Some(BookFormat::Audiobook) | None => {}
         }
     }
 

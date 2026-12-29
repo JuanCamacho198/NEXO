@@ -25,6 +25,9 @@ import com.nexo.domain.webarticle.NoOpWebArticleRepository
 import com.nexo.domain.webarticle.RssFeedRepository
 import com.nexo.domain.webarticle.SaveWebArticleUseCase
 import com.nexo.presentation.util.StringResolver
+import com.nexo.presentation.viewmodel.library.BatchImportCounters
+import com.nexo.presentation.viewmodel.library.BatchImportExecutor
+import com.nexo.presentation.viewmodel.library.BatchImportOutcome
 import com.nexo.presentation.viewmodel.library.BookActionStateHolder
 import com.nexo.presentation.viewmodel.library.BookFilterStateHolder
 import com.nexo.presentation.viewmodel.library.BookImportState
@@ -175,6 +178,10 @@ sealed interface LibraryImportEvent {
 
     data class Failure(
         val message: String,
+    ) : LibraryImportEvent
+
+    data class BatchSummary(
+        val counters: BatchImportCounters,
     ) : LibraryImportEvent
 }
 
@@ -606,11 +613,24 @@ class LibraryViewModel
             pdfFile: File,
         ) = bookImportStateHolder.importPdfBook(sourcePath, fallbackTitle, pdfFile)
 
+        fun importCbzBook(
+            sourcePath: String,
+            fallbackTitle: String?,
+            cbzFile: File,
+        ) = bookImportStateHolder.importCbzBook(sourcePath, fallbackTitle, cbzFile)
+
         fun importLocalAudiobook(
             files: List<File>,
             fallbackTitle: String?,
             onFinished: (() -> Unit)? = null,
         ) = bookImportStateHolder.importLocalAudiobook(files, fallbackTitle, onFinished)
+
+        /**
+         * Imports multiple selected files sequentially, accumulating per-file
+         * outcomes without stopping on DRM/duplicate/corrupt items and emitting
+         * a single [LibraryImportEvent.BatchSummary] at the end.
+         */
+        fun importBatch(tasks: List<suspend (BatchImportExecutor) -> BatchImportOutcome>) = bookImportStateHolder.importBatch(tasks)
 
         /**
          * Force-resets the import state to [BookImportState.Idle].

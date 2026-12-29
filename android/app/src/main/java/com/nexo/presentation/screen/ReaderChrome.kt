@@ -228,6 +228,7 @@ fun ReaderHeader(
     isOffline: Boolean = false,
     originalSourceUrl: String? = null,
     onOpenOriginalSource: () -> Unit = {},
+    isComicMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val safeSourceUrl = remember(originalSourceUrl) { safeHttpsUrlOrNull(originalSourceUrl) }
@@ -264,27 +265,29 @@ fun ReaderHeader(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            HeaderActionButton(
-                icon = NexoIcons.ReaderSearch,
-                contentDescription = stringResource(R.string.search_label),
-                onClick = onToggleSearch,
-                buttonSize = buttonSize,
-            )
+            if (!isComicMode) {
+                HeaderActionButton(
+                    icon = NexoIcons.ReaderSearch,
+                    contentDescription = stringResource(R.string.search_label),
+                    onClick = onToggleSearch,
+                    buttonSize = buttonSize,
+                )
 
-            HeaderActionButton(
-                icon = Icons.Rounded.Headphones,
-                contentDescription = stringResource(R.string.reader_read_aloud),
-                onClick = onToggleReadAloud,
-                buttonSize = buttonSize,
-                animatedIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Headphones,
-                        contentDescription = stringResource(R.string.reader_read_aloud),
-                        tint = if (isReadAloudActive) RIBBON_ORANGE else HEADER_FG,
-                        modifier = Modifier.size(HEADER_ICON_SIZE),
-                    )
-                },
-            )
+                HeaderActionButton(
+                    icon = Icons.Rounded.Headphones,
+                    contentDescription = stringResource(R.string.reader_read_aloud),
+                    onClick = onToggleReadAloud,
+                    buttonSize = buttonSize,
+                    animatedIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = stringResource(R.string.reader_read_aloud),
+                            tint = if (isReadAloudActive) RIBBON_ORANGE else HEADER_FG,
+                            modifier = Modifier.size(HEADER_ICON_SIZE),
+                        )
+                    },
+                )
+            }
 
             HeaderActionButton(
                 icon = NexoIcons.ReaderAppearance,
@@ -304,13 +307,15 @@ fun ReaderHeader(
                 )
             }
 
-            HeaderActionButton(
-                icon = NexoIcons.ReaderHighlighter,
-                contentDescription = stringResource(R.string.reader_highlights_button),
-                onClick = onToggleHighlights,
-                buttonSize = buttonSize,
-                modifier = Modifier.tourTarget(TourTargetIds.READER_HIGHLIGHTS),
-            )
+            if (!isComicMode) {
+                HeaderActionButton(
+                    icon = NexoIcons.ReaderHighlighter,
+                    contentDescription = stringResource(R.string.reader_highlights_button),
+                    onClick = onToggleHighlights,
+                    buttonSize = buttonSize,
+                    modifier = Modifier.tourTarget(TourTargetIds.READER_HIGHLIGHTS),
+                )
+            }
 
             // Bookmarks: opens the bookmarks sheet. Filled in the ribbon's
             // orange while the current page has a bookmark.

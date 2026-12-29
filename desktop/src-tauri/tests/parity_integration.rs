@@ -72,6 +72,8 @@ fn delete_book_metadata_soft_deletes_cover_metadata_and_returns_storage_path() {
             source_addon_id: None,
             source_item_id: None,
             isbn13: None,
+            source_url: None,
+            estimated_read_minutes: None,
         })
         .unwrap();
 
@@ -111,6 +113,8 @@ fn restart_roundtrip_preserves_settings_and_stats() {
                 source_addon_id: None,
                 source_item_id: None,
                 isbn13: None,
+                source_url: None,
+                estimated_read_minutes: None,
             })
             .unwrap();
 
@@ -265,6 +269,8 @@ fn reading_stats_activity_command_round_trips_through_repository() {
             source_addon_id: None,
             source_item_id: None,
             isbn13: None,
+            source_url: None,
+            estimated_read_minutes: None,
         })
         .unwrap();
     repository
@@ -285,6 +291,8 @@ fn reading_stats_activity_command_round_trips_through_repository() {
             source_addon_id: None,
             source_item_id: None,
             isbn13: None,
+            source_url: None,
+            estimated_read_minutes: None,
         })
         .unwrap();
     repository
@@ -305,6 +313,8 @@ fn reading_stats_activity_command_round_trips_through_repository() {
             source_addon_id: None,
             source_item_id: None,
             isbn13: None,
+            source_url: None,
+            estimated_read_minutes: None,
         })
         .unwrap();
 
@@ -361,6 +371,8 @@ fn insert_test_book(repository: &LibraryRepository, id: &str) {
             source_addon_id: None,
             source_item_id: None,
             isbn13: None,
+            source_url: None,
+            estimated_read_minutes: None,
         })
         .unwrap();
 }

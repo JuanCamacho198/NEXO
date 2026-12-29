@@ -1,6 +1,8 @@
 package com.nexo.presentation.viewmodel
 
 import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.cover.BookCoverEnricher
+import com.nexo.domain.cover.FindBookCoverResult
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Book
 import com.nexo.domain.repository.LibraryRepository
@@ -417,6 +419,63 @@ class EditBookMetadataViewModelTest {
 
             assertEquals("Could not refresh", (events.lastOrNull() as? UiEvent.ShowSnackbar)?.message)
             assertFalse(viewModel.uiState.value.isRefreshing)
+        }
+
+    // ── Open Library 1-tap cover enrichment ────────────────────────────
+
+    @Test
+    fun `findCover uses draft title and author and emits feedback snackbars`() =
+        runTest {
+            val repository = mockk<LibraryRepository>()
+            val enricher = mockk<BookCoverEnricher>()
+            coEvery { repository.observeBookById("book-1", TEST_USER_ID) } returns flowOf(sampleBook)
+            coEvery {
+                enricher.findAndSaveCover("book-1", TEST_USER_ID, "Dune", "Frank Herbert", null)
+            } returnsMany
+                listOf(
+                    Result.success(FindBookCoverResult.Updated("/covers/book-1.jpg")),
+                    Result.success(FindBookCoverResult.NotFound),
+                    Result.failure(IllegalStateException("timeout")),
+                )
+
+            val events = mutableListOf<UiEvent>()
+            val viewModel =
+                EditBookMetadataViewModel(
+                    bookId = "book-1",
+                    libraryRepository = repository,
+                    coverStorage = mockk(),
+                    savedMessage = "Metadata updated",
+                    saveFailedMessage = "Could not save changes",
+                    coverUpdatedMessage = "Cover updated",
+                    coverNotFoundMessage = "No cover found",
+                    coverLookupFailedMessage = "Cover lookup failed",
+                    bookCoverEnricher = enricher,
+                    activeUser = activeUserProviderFor(),
+                    mainDispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.uiEvent.collect { events.add(it) }
+            }
+            advanceUntilIdle()
+
+            viewModel.onTitleChange("Dune")
+            viewModel.onAuthorChange("Frank Herbert")
+
+            viewModel.findCover()
+            advanceUntilIdle()
+            assertEquals(1, viewModel.uiState.value.coverRefreshKey)
+
+            viewModel.findCover()
+            advanceUntilIdle()
+
+            viewModel.findCover()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.isFindingCover)
+            assertEquals(
+                listOf("Cover updated", "No cover found", "Cover lookup failed"),
+                events.map { (it as UiEvent.ShowSnackbar).message },
+            )
         }
 
     // ── Helpers ────────────────────────────────────────────────────────

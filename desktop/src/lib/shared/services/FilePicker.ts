@@ -11,10 +11,17 @@ export type FolderPickerResult = {
   name: string;
 };
 
+// Native OS file dialogs match single trailing extensions on macOS/GTK, so
+// compound `.fb2.zip` is surfaced via `zip` in the picker filter while
+// `importSourceFormatFromFileName` strictly validates `.fb2.zip` on import.
+const dialogExtensions = Array.from(
+  new Set(IMPORTABLE_BOOK_EXTENSIONS.map((ext) => (ext === 'fb2.zip' ? 'zip' : ext))),
+);
+
 const filters = [
   {
     name: 'Books',
-    extensions: [...IMPORTABLE_BOOK_EXTENSIONS],
+    extensions: dialogExtensions,
   },
 ];
 

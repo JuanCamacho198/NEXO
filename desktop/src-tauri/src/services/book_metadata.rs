@@ -464,9 +464,25 @@ pub fn parse_filename_metadata(filename: &str) -> FilenameMetadata {
     // Extract basename if a path was passed.
     let base = Path::new(filename).file_name().and_then(|n| n.to_str()).unwrap_or(filename).trim();
 
-    // Strip known book extensions (case-insensitive).
+    // Strip known book extensions (case-insensitive, compound `.fb2.zip` first).
     let mut stem = base.to_string();
-    for ext in [".markdown", ".epub", ".html", ".htm", ".pdf", ".txt", ".md"] {
+    for ext in [
+        ".markdown",
+        ".fb2.zip",
+        ".epub",
+        ".html",
+        ".azw3",
+        ".mobi",
+        ".htm",
+        ".pdf",
+        ".cbz",
+        ".cb7",
+        ".cbr",
+        ".txt",
+        ".fb2",
+        ".prc",
+        ".md",
+    ] {
         if stem.len() > ext.len() && stem[stem.len() - ext.len()..].eq_ignore_ascii_case(ext) {
             stem.truncate(stem.len() - ext.len());
             break;
@@ -978,12 +994,16 @@ fn parse_opf_xml(opf_xml: &str) -> OpfExtracted {
     }
 }
 
-fn normalize_series_index(raw: &str) -> String {
+pub(crate) fn normalize_series_index(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(stripped) = trimmed.strip_suffix(".0") {
         if !stripped.is_empty() && stripped.chars().all(|c| c.is_ascii_digit()) {
             return stripped.to_string();
         }
+    }
+    if trimmed.len() > 1 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        let no_zeros = trimmed.trim_start_matches('0');
+        return if no_zeros.is_empty() { "0".to_string() } else { no_zeros.to_string() };
     }
     trimmed.to_string()
 }
@@ -995,7 +1015,11 @@ fn format_series_tag(series: &str, series_index: Option<&str>) -> String {
     }
 }
 
-fn append_series_tag(tags: &mut Vec<String>, series: Option<&str>, series_index: Option<&str>) {
+pub(crate) fn append_series_tag(
+    tags: &mut Vec<String>,
+    series: Option<&str>,
+    series_index: Option<&str>,
+) {
     let Some(series_name) = series.map(str::trim).filter(|s| !s.is_empty()) else {
         return;
     };
@@ -1359,34 +1383,83 @@ pub fn extract_pdf_metadata_from_bytes(bytes: &[u8]) -> Option<LocalBookMetadata
     })
 }
 
+/// Extracts metadata from a CBZ archive's embedded `ComicInfo.xml` if present.
+pub fn extract_cbz_metadata_from_bytes(bytes: &[u8]) -> Option<LocalBookMetadata> {
+    let index = crate::services::cbz_reader::inspect_cbz_reader(
+        Cursor::new(bytes),
+        std::path::PathBuf::new(),
+    )
+    .ok()?;
+    let info = index.comic_info?;
+
+    let title = info
+        .title
+        .filter(|t| !is_junk_title(t))
+        .or_else(|| {
+            info.series.as_deref().map(|series| match info.number.as_deref() {
+                Some(num) => format!("{series} #{num}"),
+                None => series.to_string(),
+            })
+        })
+        .filter(|t| !is_junk_title(t));
+
+    let raw_authors: Vec<&str> =
+        [info.writer.as_deref(), info.penciller.as_deref()].into_iter().flatten().collect();
+    let author = normalize_authors_list(raw_authors);
+
+    let series = info.series;
+    let series_index = info.number.map(|n| normalize_series_index(&n));
+    let mut tags = normalize_tags(info.genre.as_deref());
+    append_series_tag(&mut tags, series.as_deref(), series_index.as_deref());
+    let genre = tags.first().cloned();
+
+    Some(LocalBookMetadata {
+        title,
+        author,
+        genre,
+        language: info.language,
+        publication_date: info.year,
+        isbn13: None,
+        description: info.summary,
+        publisher: info.publisher,
+        tags,
+        series,
+        series_index,
+        chapter_count: 0,
+    })
+}
+
 // ─── Unified Local Book Metadata Extractor ───────────────────────────────────
 
-/// Extracts local metadata from in-memory bytes for EPUB or PDF (used by
+/// Extracts local metadata from in-memory bytes for EPUB, PDF, or CBZ (used by
 /// `repository/files.rs` where bytes are already in memory).
 pub fn extract_metadata_from_bytes(format: &str, bytes: &[u8]) -> Option<LocalBookMetadata> {
     match BookFormat::parse(format) {
         Some(BookFormat::Epub) => extract_epub_metadata_from_bytes(bytes),
         Some(BookFormat::Pdf) => extract_pdf_metadata_from_bytes(bytes),
+        Some(BookFormat::Cbz) => extract_cbz_metadata_from_bytes(bytes),
         Some(BookFormat::Audiobook) | None => None,
     }
 }
 
 /// Authoritative unified local metadata extractor for Desktop (`import_book`).
 ///
-/// Extracts embedded metadata (EPUB 2/3 OPF + first-pages ISBN scan, or PDF
-/// XMP + `/Info` + anti-junk + first-pages ISBN scan), then fills any missing
-/// `title`, `author`, or `publication_date` using the Smart Filename Parser.
+/// Extracts embedded metadata (EPUB 2/3 OPF + first-pages ISBN scan, PDF
+/// XMP + `/Info` + anti-junk + first-pages ISBN scan, or CBZ `ComicInfo.xml`),
+/// then fills any missing `title`, `author`, or `publication_date` using the
+/// Smart Filename Parser.
 pub fn extract_local_book_metadata(
     path: &Path,
     original_filename: Option<&str>,
 ) -> LocalBookMetadata {
-    let format = path.extension().and_then(|e| e.to_str()).and_then(BookFormat::parse);
+    let format = path.extension().and_then(|e| e.to_str()).and_then(BookFormat::from_extension);
 
     let mut meta = std::fs::read(path)
         .ok()
         .and_then(|bytes| match format {
             Some(BookFormat::Epub) => extract_epub_metadata_from_bytes(&bytes),
             Some(BookFormat::Pdf) => extract_pdf_metadata_from_bytes(&bytes),
+            Some(BookFormat::Cbz) => extract_cbz_metadata_from_bytes(&bytes),
             Some(BookFormat::Audiobook) | None => None,
         })
         .unwrap_or_default();

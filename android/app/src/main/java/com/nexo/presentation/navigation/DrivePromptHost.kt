@@ -3,6 +3,7 @@ package com.nexo.presentation.navigation
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,6 +14,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import com.nexo.R
 import com.nexo.data.remote.drive.DriveAuthResult
 import com.nexo.data.remote.drive.DriveConnectPromptGate
@@ -20,6 +22,8 @@ import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.session.DriveConnectPromptPrefs
 import com.nexo.domain.model.AuthSession
 import com.nexo.presentation.viewmodel.LibraryImportEvent
+import com.nexo.presentation.viewmodel.library.BatchImportSummaryLabels
+import com.nexo.presentation.viewmodel.library.formatBatchImportSummary
 import com.nexo.ui.components.atoms.NexoDialog
 import com.nexo.ui.icons.NexoIcons
 import kotlinx.coroutines.flow.SharedFlow
@@ -48,6 +52,37 @@ fun DrivePromptHost(
     val scope = rememberCoroutineScope()
     var showDriveConnectPrompt by rememberSaveable { mutableStateOf(false) }
     var drivePromptAuthInFlight by remember { mutableStateOf(false) }
+
+    val batchImportedOne = stringResource(R.string.import_batch_summary_imported_one)
+    val batchImportedOther = stringResource(R.string.import_batch_summary_imported_other)
+    val batchDuplicateOne = stringResource(R.string.import_batch_summary_duplicate_one)
+    val batchDuplicateOther = stringResource(R.string.import_batch_summary_duplicate_other)
+    val batchDrmOne = stringResource(R.string.import_batch_summary_drm_one)
+    val batchDrmOther = stringResource(R.string.import_batch_summary_drm_other)
+    val batchFailedOne = stringResource(R.string.import_batch_summary_failed_one)
+    val batchFailedOther = stringResource(R.string.import_batch_summary_failed_other)
+    val batchLabels =
+        remember(
+            batchImportedOne,
+            batchImportedOther,
+            batchDuplicateOne,
+            batchDuplicateOther,
+            batchDrmOne,
+            batchDrmOther,
+            batchFailedOne,
+            batchFailedOther,
+        ) {
+            BatchImportSummaryLabels(
+                importedOne = batchImportedOne,
+                importedOther = { count -> String.format(java.util.Locale.getDefault(), batchImportedOther, count) },
+                duplicateOne = batchDuplicateOne,
+                duplicateOther = { count -> String.format(java.util.Locale.getDefault(), batchDuplicateOther, count) },
+                drmOne = batchDrmOne,
+                drmOther = { count -> String.format(java.util.Locale.getDefault(), batchDrmOther, count) },
+                failedOne = batchFailedOne,
+                failedOther = { count -> String.format(java.util.Locale.getDefault(), batchFailedOther, count) },
+            )
+        }
 
     // importEvents → snackbar + sync push + Gate prompt + notification tray
     LaunchedEffect(importEvents) {
@@ -100,6 +135,47 @@ fun DrivePromptHost(
                                     ),
                             ),
                         )
+                    }
+                }
+                is LibraryImportEvent.BatchSummary -> {
+                    val summary = formatBatchImportSummary(counters = event.counters, labels = batchLabels)
+                    if (summary.isNotEmpty()) {
+                        snackbarHostState.showSnackbar(
+                            message = summary,
+                            duration = SnackbarDuration.Long,
+                        )
+                        val severity =
+                            if (event.counters.imported > 0) {
+                                com.nexo.domain.notification.Severity.SUCCESS
+                            } else {
+                                com.nexo.domain.notification.Severity.ERROR
+                            }
+                        scope.launch {
+                            notificationStore.emit(
+                                com.nexo.domain.notification.NotifyDraft(
+                                    source = com.nexo.domain.notification.NotificationSource.IMPORT,
+                                    severity = severity,
+                                    i18nKey = "notifications.event.import.batch",
+                                    i18nParams = mapOf("p1" to summary),
+                                    target =
+                                        com.nexo.domain.notification.NotificationTarget.Route(
+                                            com.nexo.domain.notification.NotificationRouteTarget.LIBRARY,
+                                        ),
+                                ),
+                            )
+                        }
+                    }
+                    if (event.counters.imported > 0) {
+                        syncService.schedulePushInBackground()
+                        val shouldOfferPrompt =
+                            DriveConnectPromptGate.shouldShow(
+                                importSucceeded = true,
+                                driveEnabled = driveAuthHelper.isAuthorized(),
+                                accountEmail = authSession?.email,
+                                declinedForUser = prefs.declinedForUser(),
+                                currentUser = authSession?.userId,
+                            )
+                        if (shouldOfferPrompt) showDriveConnectPrompt = true
                     }
                 }
             }

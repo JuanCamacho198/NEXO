@@ -30,6 +30,48 @@ export interface OpenLibrarySearchResponse {
   docs: OpenLibraryDoc[];
 }
 
+export interface OpenLibraryCoverSearchQuery {
+  title: string;
+  author?: string | null;
+  isbn13?: string | null;
+}
+
+export const OPEN_LIBRARY_COVER_FIELDS = 'key,title,author_name,cover_i,isbn';
+
+function normalizeCoverMatchToken(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function scoreCoverDoc(doc: OpenLibraryDoc, title: string, author: string | null): number {
+  let score = 0;
+  const targetTitle = normalizeCoverMatchToken(title);
+  const docTitle = normalizeCoverMatchToken(doc.title ?? '');
+  if (targetTitle && docTitle) {
+    if (docTitle === targetTitle) score += 100;
+    else if (docTitle.includes(targetTitle) || targetTitle.includes(docTitle)) score += 50;
+  }
+  const targetAuthor = author ? normalizeCoverMatchToken(author) : '';
+  if (targetAuthor && Array.isArray(doc.author_name)) {
+    const authorWords = targetAuthor.split(' ').filter(Boolean);
+    const matched = doc.author_name.some((candidate) => {
+      const norm = normalizeCoverMatchToken(candidate);
+      if (!norm) return false;
+      return (
+        norm === targetAuthor ||
+        norm.includes(targetAuthor) ||
+        authorWords.every((word) => norm.includes(word))
+      );
+    });
+    if (matched) score += 60;
+  }
+  return score;
+}
+
 export class OpenLibraryDataSource {
   private readonly limiter = createRateLimiter(OL_MIN_GAP_MS);
 
@@ -104,5 +146,90 @@ export class OpenLibraryDataSource {
       if (isCatalogError(err)) throw err;
       toCatalogError(err, 'openlibrary request failed');
     }
+  }
+
+  /**
+   * Look up candidate Open Library cover URLs for a book in the user's library
+   * by ISBN and/or title + author. Unlike `search()`, this does not filter by
+   * `ebook_access === 'public'` because copyrighted library books still have
+   * official Open Library covers.
+   */
+  async searchCoverCandidates(query: OpenLibraryCoverSearchQuery): Promise<string[]> {
+    const candidates: string[] = [];
+    const pushUnique = (url: string): void => {
+      if (!candidates.includes(url)) candidates.push(url);
+    };
+
+    const rawIsbn = (query.isbn13 ?? '').replace(/[^0-9Xx]/g, '');
+    if (rawIsbn.length === 13 || rawIsbn.length === 10) {
+      pushUnique(`https://covers.openlibrary.org/b/isbn/${rawIsbn}-L.jpg?default=false`);
+      pushUnique(`https://covers.openlibrary.org/b/isbn/${rawIsbn}-M.jpg?default=false`);
+    }
+
+    const title = query.title.trim();
+    const author = query.author?.trim() || null;
+
+    const querySearch = async (params: URLSearchParams): Promise<OpenLibraryDoc[]> => {
+      await this.limiter.waitForSlot();
+      const res = await fetchWithRetry(
+        `${OPEN_LIBRARY_BASE_URL}/search.json?${params.toString()}`,
+        { headers: { 'User-Agent': this.userAgent, Accept: 'application/json' } },
+        this.fetchFn,
+        SEARCH_DEADLINE_MS,
+      );
+      const data = (await res.json()) as OpenLibrarySearchResponse;
+      return data.docs ?? [];
+    };
+
+    try {
+      let docs: OpenLibraryDoc[] = [];
+      if (title.length > 0) {
+        const params = new URLSearchParams({
+          title,
+          limit: '5',
+          fields: OPEN_LIBRARY_COVER_FIELDS,
+        });
+        if (author) params.set('author', author);
+        docs = await querySearch(params);
+
+        // If title + author yielded no covered doc, broaden to title only.
+        if (author && !docs.some((doc) => typeof doc.cover_i === 'number' && doc.cover_i > 0)) {
+          const titleOnly = new URLSearchParams({
+            title,
+            limit: '5',
+            fields: OPEN_LIBRARY_COVER_FIELDS,
+          });
+          docs = await querySearch(titleOnly);
+        }
+      } else if (rawIsbn.length === 13 || rawIsbn.length === 10) {
+        const isbnParams = new URLSearchParams({
+          q: `isbn:${rawIsbn}`,
+          limit: '3',
+          fields: OPEN_LIBRARY_COVER_FIELDS,
+        });
+        docs = await querySearch(isbnParams);
+      }
+
+      const withCovers = docs
+        .filter((doc): doc is OpenLibraryDoc & { cover_i: number } => {
+          return (
+            typeof doc.cover_i === 'number' && Number.isInteger(doc.cover_i) && doc.cover_i > 0
+          );
+        })
+        .sort((a, b) => scoreCoverDoc(b, title, author) - scoreCoverDoc(a, title, author));
+
+      for (const doc of withCovers.slice(0, 3)) {
+        pushUnique(`https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg?default=false`);
+        pushUnique(`https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg?default=false`);
+      }
+    } catch (err) {
+      // If we already have ISBN cover candidates, let the caller still try them.
+      if (candidates.length === 0) {
+        if (isCatalogError(err)) throw err;
+        toCatalogError(err, 'openlibrary cover search failed');
+      }
+    }
+
+    return candidates;
   }
 }

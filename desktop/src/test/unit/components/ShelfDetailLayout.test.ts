@@ -192,4 +192,26 @@ describe('ShelfDetailModal layout', () => {
     await fireEvent.click(screen.getByRole('button', { name: /shelf\.removeLibrary/ }));
     expect(onRemove).toHaveBeenCalledWith(BOOK);
   });
+
+  it('shows the Find cover button when the book has no real cover and hides it for real raster covers', async () => {
+    const onFindCover = vi.fn(async () => 'updated' as const);
+    const { unmount } = mount(BOOK, { onFindCover });
+    const btn = await screen.findByRole('button', { name: /shelf\.findCover/ });
+    await fireEvent.click(btn);
+    expect(onFindCover).toHaveBeenCalledWith(BOOK);
+    unmount();
+
+    // Auto-generated SVG placeholder still offers Find cover.
+    const { unmount: unmountSvg } = mount(
+      { ...BOOK, coverPath: 'C:/covers/b1.svg' },
+      { onFindCover },
+    );
+    expect(await screen.findByRole('button', { name: /shelf\.findCover/ })).toBeTruthy();
+    unmountSvg();
+
+    // Real raster cover hides the Find cover button.
+    mount({ ...BOOK, coverPath: 'C:/covers/b1.jpg' }, { onFindCover });
+    await screen.findByRole('button', { name: 'shelf.startReading' });
+    expect(screen.queryByRole('button', { name: /shelf\.findCover/ })).toBeNull();
+  });
 });
