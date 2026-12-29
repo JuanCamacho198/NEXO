@@ -96,6 +96,7 @@ object SimpleFormatEpubPackager {
                 seriesIndex = normalizeSeriesIndex(rawDocument.seriesIndex),
             )
         val bookUid = deterministicBookUid(input)
+        val isGeneratedCover = document.cover == null
         val cover =
             document.cover
                 ?: PackagedCover(
@@ -108,7 +109,7 @@ object SimpleFormatEpubPackager {
                             format = format,
                         ),
                 )
-        return assembleEpub(document, format, bookUid, cover)
+        return assembleEpub(document, format, bookUid, cover, isGeneratedCover)
     }
 
     fun packageToFile(
@@ -141,6 +142,7 @@ object SimpleFormatEpubPackager {
         format: SimpleBookFormat,
         bookUid: String,
         cover: PackagedCover,
+        isGeneratedCover: Boolean,
     ): ByteArray {
         val language = document.language?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_LANGUAGE
         val modified = utcTimestamp()
@@ -165,7 +167,7 @@ object SimpleFormatEpubPackager {
             writeDeflatedEntry(
                 zos,
                 OPF_ENTRY,
-                buildOpf(document, format, bookUid, language, modified, chapters, cover),
+                buildOpf(document, format, bookUid, language, modified, chapters, cover, isGeneratedCover),
             )
 
             // 4. OEBPS/nav.xhtml & OEBPS/toc.ncx
@@ -248,6 +250,7 @@ object SimpleFormatEpubPackager {
         modified: String,
         chapters: List<PackagedChapter>,
         cover: PackagedCover,
+        isGeneratedCover: Boolean,
     ): String =
         buildString {
             appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
@@ -274,6 +277,9 @@ object SimpleFormatEpubPackager {
             }
             appendLine("""    <meta property="dcterms:modified">$modified</meta>""")
             appendLine("""    <meta name="nexo:source-format" content="${escapeXmlAttr(format.sourceTag)}"/>""")
+            if (isGeneratedCover) {
+                appendLine("""    <meta name="nexo:generated-cover" content="true"/>""")
+            }
             appendLine("""    <meta name="cover" content="cover-image"/>""")
             appendLine("""  </metadata>""")
             appendLine("""  <manifest>""")

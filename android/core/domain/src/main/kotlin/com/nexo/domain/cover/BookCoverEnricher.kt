@@ -28,11 +28,11 @@ interface BookCoverEnricher {
 
 /**
  * True when [coverPath] points to a real raster cover on disk or remote URL.
- * Books without a cover or with an auto-generated typographic `.svg`
- * placeholder return `false` so the 1-tap "Find cover" action is surfaced.
+ * Books without a cover or with an auto-generated placeholder (`.svg` or
+ * `.generated.png`) return `false` so the 1-tap "Find cover" action is surfaced.
  */
 fun hasRealBookCover(coverPath: String?): Boolean {
     val trimmed = coverPath?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-    val withoutQuery = trimmed.substringBefore('?').substringBefore('#')
-    return !withoutQuery.lowercase(Locale.US).endsWith(".svg")
+    val withoutQuery = trimmed.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+    return !withoutQuery.endsWith(".svg") && !withoutQuery.endsWith(".generated.png")
 }

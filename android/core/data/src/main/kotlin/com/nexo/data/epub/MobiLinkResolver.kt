@@ -22,12 +22,17 @@ internal object MobiLinkResolver {
     private const val BASE32_RADIX = 32
     private const val BYTE_MASK = 0xFF
 
+    private val XML_DECL_REGEX = Regex("""(?is)<\?xml\b[^>]*\?>""")
+    private val DOCTYPE_REGEX = Regex("""(?is)<!DOCTYPE\b[^>]*>""")
+    private val HTML_OPEN_REGEX = Regex("""(?is)<html\b[^>]*>""")
+    private val HTML_CLOSE_REGEX = Regex("""(?is)</html>""")
     private val BODY_OPEN_REGEX = Regex("""(?is)<body\b[^>]*>""")
+    private val BODY_TAG_REGEX = Regex("""(?is)</?body\b[^>]*>""")
     private val HEAD_REGEX = Regex("""(?is)<head\b[^>]*>.*?</head>""")
     private val GUIDE_REGEX = Regex("""(?is)<guide\b[^>]*>.*?</guide>""")
     private val SCRIPT_REGEX = Regex("""(?is)<script\b[^>]*>.*?</script>""")
     private val STYLE_REGEX = Regex("""(?is)<style\b[^>]*>.*?</style>""")
-    private val BODY_INNER_REGEX = Regex("""(?is)<body\b[^>]*>(.*?)</body>""")
+    private val KPOS_MARKER_REGEX = Regex("""<span id="kpos-\d+"></span>""")
     private val MBP_WRAPPER_REGEX =
         Regex("""(?is)</?mbp:(?:nu|frameset|section|slave-frame|master-frame)\b[^>]*>""")
 
@@ -93,18 +98,71 @@ internal object MobiLinkResolver {
     }
 
     fun stripMobiWrapperTags(rawHtml: String): String {
-        val bodyMatch = BODY_INNER_REGEX.find(rawHtml)
-        val inner =
-            if (bodyMatch != null) {
-                bodyMatch.groupValues[1]
-            } else {
-                val noHead = HEAD_REGEX.replace(rawHtml, "")
-                GUIDE_REGEX.replace(noHead, "")
+        val withoutProlog = DOCTYPE_REGEX.replace(XML_DECL_REGEX.replace(rawHtml, ""), "")
+        val withoutHead =
+            HEAD_REGEX.replace(withoutProlog) { match ->
+                extractKposMarkers(match.value)
             }
-        val withoutGuide = GUIDE_REGEX.replace(inner, "")
+        val withoutGuide = GUIDE_REGEX.replace(withoutHead, "")
         val withoutScripts = SCRIPT_REGEX.replace(withoutGuide, "")
         val withoutStyles = STYLE_REGEX.replace(withoutScripts, "")
-        return MBP_WRAPPER_REGEX.replace(withoutStyles, "")
+        val withoutHtmlOpen =
+            HTML_OPEN_REGEX.replace(withoutStyles) { match ->
+                extractIdAnchorSpan(match.value)
+            }
+        val withoutHtml = HTML_CLOSE_REGEX.replace(withoutHtmlOpen, "")
+        val withoutBodies = stripBodyTagsPreservingChapterBreaks(withoutHtml)
+        return MBP_WRAPPER_REGEX.replace(withoutBodies, "")
+    }
+
+    private fun extractKposMarkers(fragment: String): String = KPOS_MARKER_REGEX.findAll(fragment).joinToString("") { it.value }
+
+    private fun extractIdAnchorSpan(tag: String): String {
+        val idVal =
+            ID_ATTR_REGEX
+                .find(tag)
+                ?.let(::firstGroup)
+                ?.let { Parser.unescapeEntities(it, true).trim() }
+                ?.takeIf { it.isNotEmpty() }
+                ?: return ""
+        return """<span id="${escapeXmlAttr(idVal)}"></span>"""
+    }
+
+    private fun stripBodyTagsPreservingChapterBreaks(html: String): String {
+        val matches = BODY_TAG_REGEX.findAll(html).toList()
+        if (matches.isEmpty()) return html
+
+        val openIndices =
+            matches.mapIndexedNotNull { index, match ->
+                if (!match.value.startsWith("</")) index else null
+            }
+        val lastOpenMatchIndex = openIndices.lastOrNull() ?: -1
+
+        val out = StringBuilder(html.length)
+        var cursor = 0
+        var seenBodyOpen = false
+        var emittedBreakAfterClose = false
+
+        matches.forEachIndexed { index, match ->
+            out.append(html, cursor, match.range.first)
+            val tag = match.value
+            if (tag.startsWith("</")) {
+                if (index < lastOpenMatchIndex) {
+                    out.append("<mbp:pagebreak/>")
+                    emittedBreakAfterClose = true
+                }
+            } else {
+                if (seenBodyOpen && !emittedBreakAfterClose) {
+                    out.append("<mbp:pagebreak/>")
+                }
+                out.append(extractIdAnchorSpan(tag))
+                seenBodyOpen = true
+                emittedBreakAfterClose = false
+            }
+            cursor = match.range.last + 1
+        }
+        out.append(html, cursor, html.length)
+        return out.toString()
     }
 
     /**

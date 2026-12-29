@@ -115,6 +115,7 @@ class Fb2MobiPackagerTest {
             assertEquals("A classic novel of the Caucasus.", metadata.description)
             assertEquals("9780140449594", metadata.isbn13)
             assertEquals(3, metadata.chapterCount)
+            assertFalse(metadata.isGeneratedCover)
             assertArrayEquals(coverPng, metadata.coverImageBytes)
         }
 
@@ -171,6 +172,8 @@ class Fb2MobiPackagerTest {
             assertEquals("Фёдор Достоевский", metadata.author)
             assertEquals("ru", metadata.language)
             assertEquals(1, metadata.chapterCount)
+            assertTrue(metadata.isGeneratedCover)
+            assertTrue(entries.getValue("OEBPS/content.opf").contains("""<meta name="nexo:generated-cover" content="true"/>"""))
         }
 
     @Test
@@ -597,6 +600,113 @@ class Fb2MobiPackagerTest {
         }
 
     @Test
+    fun `kf8 multi-body with empty leading cover body preserves all chapters and resolves links`() =
+        runBlocking {
+            val part0 =
+                """<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html>""" +
+                    """<html><head><title>Cover</title><style>.hidden { display:none; }</style></head><body></body></html>"""
+            val part1 =
+                """<html><head><title>TOC</title></head><body>""" +
+                    """<h1>Contents</h1>""" +
+                    """<p><a href="kindle:pos:fid:0001:off:0000000000">Chapter 1</a></p>""" +
+                    """<p><a href="kindle:pos:fid:0002:off:0000000000">Chapter 2</a></p>""" +
+                    """</body></html>"""
+            val part2 =
+                """<html><head><title>Chapter 1</title></head><body aid="0001">""" +
+                    """<h1>Chapter One</h1><p>It is a truth universally acknowledged.</p>""" +
+                    """</body></html>"""
+            val part3 =
+                """<html><head><title>Chapter 2</title></head><body aid="0002">""" +
+                    """<h1>Chapter Two</h1><p>Mr. Bennet was among the earliest.</p>""" +
+                    """</body></html>"""
+            val flow0 = part0 + part1 + part2 + part3
+            val flow0Bytes = flow0.toByteArray(Charsets.UTF_8)
+
+            val ch1ByteOffset = (part0 + part1).toByteArray(Charsets.UTF_8).size
+            val ch2ByteOffset = (part0 + part1 + part2).toByteArray(Charsets.UTF_8).size
+            val (fragPrimary, fragSecondary) = buildKf8FragIndx(listOf(0, ch1ByteOffset, ch2ByteOffset))
+
+            val azw3 =
+                buildSyntheticMobi(
+                    dbName = "MultiBodyKF8",
+                    compression = 1,
+                    encryptionType = 0,
+                    textRecords = listOf(flow0Bytes),
+                    uncompressedTextLen = flow0Bytes.size,
+                    fileVersion = 8,
+                    fullName = "Multi-Body KF8 Novel",
+                    extraRecords = listOf(fragPrimary, fragSecondary),
+                    fragIndex = 2,
+                )
+
+            val epubBytes = SimpleFormatEpubPackager.packageToBytes(azw3, SimpleBookFormat.AZW3, "fallback")
+            assertValidEpub3(epubBytes)
+
+            val entries = readEntries(epubBytes)
+            val ch1 = entries.getValue("OEBPS/ch001.xhtml")
+            val ch2 = entries.getValue("OEBPS/ch002.xhtml")
+            val ch3 = entries.getValue("OEBPS/ch003.xhtml")
+
+            assertTrue(ch1.contains("Contents"))
+            assertTrue("expected ch2 link in TOC, got: $ch1", ch1.contains("""href="ch002.xhtml#kpos-$ch1ByteOffset""""))
+            assertTrue("expected ch3 link in TOC, got: $ch1", ch1.contains("""href="ch003.xhtml#kpos-$ch2ByteOffset""""))
+            assertFalse("residual kindle:pos link found in $ch1", ch1.contains("kindle:pos"))
+            assertTrue(ch2.contains("It is a truth universally acknowledged."))
+            assertTrue(ch2.contains("""id="kpos-$ch1ByteOffset""""))
+            assertTrue(ch2.contains("""id="aid-0001""""))
+            assertTrue(ch3.contains("Mr. Bennet was among the earliest."))
+            assertTrue(ch3.contains("""id="kpos-$ch2ByteOffset""""))
+            assertTrue(ch3.contains("""id="aid-0002""""))
+
+            val metadata = parser.extractMetadata(ByteArrayInputStream(epubBytes)).getOrThrow()
+            assertEquals(3, metadata.chapterCount)
+        }
+
+    @Test
+    fun `kf8 fdst flow table slices flow 0 and excludes trailing css and metadata flows`() =
+        runBlocking {
+            val flow0Html =
+                "<html><head><title>Book</title></head><body><h1>Chapter One</h1><p>Clean KF8 narrative text.</p></body></html>"
+            val flow1Css = "body { font-family: serif; } .secret-css-leak { color: magenta; }"
+            val flow2Meta = """{"generator":"kindlegen-flow2-metadata"}"""
+            val combined = flow0Html + flow1Css + flow2Meta
+            val flow0Bytes = flow0Html.toByteArray(Charsets.UTF_8)
+            val flow1Bytes = flow1Css.toByteArray(Charsets.UTF_8)
+            val combinedBytes = combined.toByteArray(Charsets.UTF_8)
+
+            val fdstRecord =
+                buildKf8FdstRecord(
+                    listOf(
+                        0 to flow0Bytes.size,
+                        flow0Bytes.size to (flow0Bytes.size + flow1Bytes.size),
+                        (flow0Bytes.size + flow1Bytes.size) to combinedBytes.size,
+                    ),
+                )
+
+            val azw3 =
+                buildSyntheticMobi(
+                    dbName = "FdstKF8",
+                    compression = 1,
+                    encryptionType = 0,
+                    textRecords = listOf(combinedBytes),
+                    uncompressedTextLen = combinedBytes.size,
+                    fileVersion = 8,
+                    fullName = "FDST Sliced Book",
+                    extraRecords = listOf(fdstRecord),
+                    fdstIndex = 2,
+                )
+
+            val epubBytes = SimpleFormatEpubPackager.packageToBytes(azw3, SimpleBookFormat.AZW3, "fallback")
+            assertValidEpub3(epubBytes)
+
+            val entries = readEntries(epubBytes)
+            val ch1 = entries.getValue("OEBPS/ch001.xhtml")
+            assertTrue(ch1.contains("Clean KF8 narrative text."))
+            assertFalse("CSS from flow[1] leaked into chapter XHTML: $ch1", ch1.contains("secret-css-leak"))
+            assertFalse("Metadata from flow[2] leaked into chapter XHTML: $ch1", ch1.contains("kindlegen-flow2-metadata"))
+        }
+
+    @Test
     fun `drm encrypted mobi and azw3 throw DrmProtectedBookException`() {
         val drmPrimary =
             buildSyntheticMobi(
@@ -835,6 +945,20 @@ class Fb2MobiPackagerTest {
         return primary to sec
     }
 
+    private fun buildKf8FdstRecord(flows: List<Pair<Int, Int>>): ByteArray {
+        val headerSize = 12
+        val buf = ByteArray(headerSize + flows.size * 8)
+        "FDST".toByteArray(Charsets.US_ASCII).copyInto(buf, 0)
+        writeU32BE(buf, 4, headerSize.toLong())
+        writeU32BE(buf, 8, flows.size.toLong())
+        flows.forEachIndexed { idx, (start, end) ->
+            val off = headerSize + idx * 8
+            writeU32BE(buf, off, start.toLong())
+            writeU32BE(buf, off + 4, end.toLong())
+        }
+        return buf
+    }
+
     @Suppress("LongParameterList")
     private fun buildSyntheticMobi(
         dbName: String,
@@ -849,6 +973,7 @@ class Fb2MobiPackagerTest {
         extraRecords: List<ByteArray> = emptyList(),
         huffRecordOffset: Long = 0xFFFFFFFFL,
         huffRecordCount: Long = 0L,
+        fdstIndex: Long = 0xFFFFFFFFL,
         fragIndex: Long = 0xFFFFFFFFL,
     ): ByteArray {
         val firstImageIndex =
@@ -869,6 +994,7 @@ class Fb2MobiPackagerTest {
                 firstImageIndex = firstImageIndex,
                 huffRecordOffset = huffRecordOffset,
                 huffRecordCount = huffRecordCount,
+                fdstIndex = fdstIndex,
                 fragIndex = fragIndex,
             )
         val allRecords = listOf(rec0) + textRecords + extraRecords + imageRecords
@@ -887,6 +1013,7 @@ class Fb2MobiPackagerTest {
         firstImageIndex: Long,
         huffRecordOffset: Long,
         huffRecordCount: Long,
+        fdstIndex: Long = 0xFFFFFFFFL,
         fragIndex: Long = 0xFFFFFFFFL,
     ): ByteArray {
         val mobiHeaderLen = if (fragIndex != 0xFFFFFFFFL) 248 else 232
@@ -938,6 +1065,9 @@ class Fb2MobiPackagerTest {
         writeU32BE(rec0, 112, huffRecordOffset)
         writeU32BE(rec0, 116, huffRecordCount)
         writeU32BE(rec0, 128, if (exthBytes.isNotEmpty()) 0x40L else 0L)
+        if (fdstIndex != 0xFFFFFFFFL) {
+            writeU32BE(rec0, 192, fdstIndex)
+        }
         if (fragIndex != 0xFFFFFFFFL) {
             writeU32BE(rec0, 248, fragIndex)
         }

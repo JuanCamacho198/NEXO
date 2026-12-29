@@ -64,11 +64,21 @@ class AccountStorageLayout(
         extension: String,
     ): File = File(booksDir(userId), "$bookId.$extension")
 
-    /** `covers/{userId}/{bookId}.jpg` — the canonical cover path. */
+    /** `covers/{userId}/{bookId}.jpg` — the canonical real cover path. */
     fun coverFile(
         userId: String,
         bookId: String,
     ): File = File(coversDir(userId), "$bookId.jpg")
+
+    /**
+     * `covers/{userId}/{bookId}.generated.png` — auto-generated typographic
+     * placeholder cover path, distinguishable from a real cover so Open Library
+     * cover enrichment stays available.
+     */
+    fun generatedCoverFile(
+        userId: String,
+        bookId: String,
+    ): File = File(coversDir(userId), "$bookId.generated.png")
 
     /**
      * `{kind}/{userId}/{name}` — a file named by the *user's own* source

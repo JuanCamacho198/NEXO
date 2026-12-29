@@ -30,12 +30,14 @@ class OpenLibraryCoverEnricherTest {
         )
 
     @Test
-    fun `hasRealBookCover rejects null blank and svg placeholders`() {
+    fun `hasRealBookCover rejects null blank svg and generated png placeholders`() {
         assertFalse(hasRealBookCover(null))
         assertFalse(hasRealBookCover(""))
         assertFalse(hasRealBookCover("   "))
         assertFalse(hasRealBookCover("/covers/book-1.svg"))
         assertFalse(hasRealBookCover("/covers/book-1.SVG?v=2"))
+        assertFalse(hasRealBookCover("/covers/u1/book-1.generated.png"))
+        assertFalse(hasRealBookCover("/covers/u1/book-1.GENERATED.PNG?v=1"))
         assertTrue(hasRealBookCover("/covers/book-1.jpg"))
         assertTrue(hasRealBookCover("https://covers.openlibrary.org/b/id/123-L.jpg"))
     }

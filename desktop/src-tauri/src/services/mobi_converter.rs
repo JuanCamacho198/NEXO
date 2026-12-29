@@ -29,9 +29,9 @@ use crate::services::book_metadata::{
 };
 use crate::services::epub_packager::{
     clean_html_with_ammonia, convert_txt_body_to_chapters, detect_image_media_type, escape_xml,
-    find_top_level_h1_offsets, normalize_html_fragment_to_xhtml, strip_tags_to_plain_text, Chapter,
-    ConvertedDocument, CoverAsset, EmbeddedAsset, PackagedMetadata, TocEntry,
-    MAX_EMBEDDED_IMAGE_BYTES,
+    find_top_level_h1_offsets, find_top_level_heading_offsets, normalize_html_fragment_to_xhtml,
+    strip_tags_to_plain_text, Chapter, ConvertedDocument, CoverAsset, EmbeddedAsset,
+    PackagedMetadata, TocEntry, MAX_EMBEDDED_IMAGE_BYTES,
 };
 use crate::services::isbn::{extract_isbn_from_text, normalize_isbn_candidate};
 
@@ -1596,27 +1596,85 @@ fn looks_like_html(text: &str) -> bool {
         || lower.contains("<img")
 }
 
+fn has_img_with_src(html: &str) -> bool {
+    static IMG_SRC_RE: OnceLock<Regex> = OnceLock::new();
+    let re = IMG_SRC_RE.get_or_init(|| {
+        Regex::new(r#"(?is)<img\b[^>]*\bsrc\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)"#).unwrap()
+    });
+    re.is_match(html)
+}
+
 fn strip_mobi_wrapper_tags(raw: &str) -> String {
+    static XML_DECL_RE: OnceLock<Regex> = OnceLock::new();
+    static DOCTYPE_RE: OnceLock<Regex> = OnceLock::new();
     static HEAD_RE: OnceLock<Regex> = OnceLock::new();
     static GUIDE_RE: OnceLock<Regex> = OnceLock::new();
-    static BODY_RE: OnceLock<Regex> = OnceLock::new();
+    static HTML_TAG_RE: OnceLock<Regex> = OnceLock::new();
+    static BODY_OPEN_RE: OnceLock<Regex> = OnceLock::new();
+    static BODY_CLOSE_RE: OnceLock<Regex> = OnceLock::new();
+    static ID_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    static KPOS_SPAN_RE: OnceLock<Regex> = OnceLock::new();
     static MBP_WRAPPER_RE: OnceLock<Regex> = OnceLock::new();
 
+    let xml_decl_re = XML_DECL_RE.get_or_init(|| Regex::new(r"(?is)<\?xml\b[^>]*\?>").unwrap());
+    let doctype_re = DOCTYPE_RE.get_or_init(|| Regex::new(r"(?is)<!DOCTYPE[^>]*>").unwrap());
     let head_re = HEAD_RE.get_or_init(|| Regex::new(r"(?is)<head\b[^>]*>.*?</head>").unwrap());
     let guide_re = GUIDE_RE.get_or_init(|| Regex::new(r"(?is)<guide\b[^>]*>.*?</guide>").unwrap());
-    let body_re = BODY_RE.get_or_init(|| Regex::new(r"(?is)<body\b[^>]*>(.*?)</body>").unwrap());
+    let html_tag_re = HTML_TAG_RE.get_or_init(|| Regex::new(r"(?is)</?html\b[^>]*>").unwrap());
+    let body_open_re = BODY_OPEN_RE.get_or_init(|| Regex::new(r"(?is)<body\b[^>]*>").unwrap());
+    let body_close_re = BODY_CLOSE_RE.get_or_init(|| Regex::new(r"(?is)</body\s*>").unwrap());
+    let id_attr_re = ID_ATTR_RE
+        .get_or_init(|| Regex::new(r#"(?i)\bid\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap());
+    let kpos_span_re =
+        KPOS_SPAN_RE.get_or_init(|| Regex::new(r#"(?is)<span\s+id="kpos-\d+"></span>"#).unwrap());
     let mbp_re = MBP_WRAPPER_RE.get_or_init(|| {
         Regex::new(r"(?is)</?mbp:(?:nu|frameset|section|slave-frame|master-frame)\b[^>]*>").unwrap()
     });
 
-    let inner = if let Some(cap) = body_re.captures(raw).and_then(|c| c.get(1)) {
-        cap.as_str().to_string()
-    } else {
-        let no_head = head_re.replace_all(raw, "");
-        guide_re.replace_all(&no_head, "").into_owned()
-    };
+    // Strip document-level wrappers (`<?xml?>`, `<!DOCTYPE>`, `<head>`, `<guide>`, `<html>`,
+    // `<body>`) WITHOUT discarding sibling documents or KF8 fragment HTML that follows
+    // `</body></html>` in SKEL+FRAG `flow[0]` streams. Any synthetic `<span id="kpos-...">`
+    // inside stripped `<head>`/`<guide>` blocks and any `id="..."` on `<body>` (including
+    // `aid`-promoted anchors) are preserved intact.
+    let no_xml = xml_decl_re.replace_all(raw, "");
+    let no_doctype = doctype_re.replace_all(&no_xml, "");
+    let no_head = head_re.replace_all(&no_doctype, |caps: &regex::Captures<'_>| {
+        let mut preserved = String::new();
+        for m in kpos_span_re.find_iter(&caps[0]) {
+            preserved.push_str(m.as_str());
+        }
+        preserved
+    });
+    let no_guide = guide_re.replace_all(&no_head, |caps: &regex::Captures<'_>| {
+        let mut preserved = String::new();
+        for m in kpos_span_re.find_iter(&caps[0]) {
+            preserved.push_str(m.as_str());
+        }
+        preserved
+    });
+    let no_html = html_tag_re.replace_all(&no_guide, "");
 
-    mbp_re.replace_all(&inner, "").into_owned()
+    let mut body_index = 0usize;
+    let no_body_open = body_open_re.replace_all(&no_html, |caps: &regex::Captures<'_>| {
+        let tag = &caps[0];
+        let mut replacement = String::new();
+        if body_index > 0 {
+            replacement.push_str("<mbp:pagebreak/>");
+        }
+        body_index += 1;
+        if let Some(id_val) = id_attr_re
+            .captures(tag)
+            .and_then(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)))
+            .map(|m| decode_html_xml_entities(m.as_str()).trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            replacement.push_str(&format!("<span id=\"{}\"></span>", escape_xml(&id_val)));
+        }
+        replacement
+    });
+    let no_body = body_close_re.replace_all(&no_body_open, "");
+
+    mbp_re.replace_all(&no_body, "").into_owned()
 }
 
 fn build_mobi_chapters(
@@ -1638,28 +1696,29 @@ fn build_mobi_chapters(
     let (prepared_html, aid_aliases) = prepare_mobi_internal_links(raw_text, frag_offsets);
     let normalized_html = prepared_html.replace("\r\n", "\n").replace('\r', "\n");
     let body_only = strip_mobi_wrapper_tags(&normalized_html);
-    let raw_segments: Vec<&str> = pb_re.split(&body_only).collect();
+
+    let mut cleaned_segments: Vec<String> = Vec::new();
+    for segment in pb_re.split(&body_only) {
+        let rewritten = rewrite_mobi_image_tags(segment, image_store);
+        let cleaned = clean_html_with_ammonia(&rewritten);
+        let has_text = !strip_tags_to_plain_text(&cleaned).is_empty();
+        if has_text || has_img_with_src(&cleaned) {
+            cleaned_segments.push(cleaned);
+        }
+    }
 
     let mut chapters: Vec<Chapter> = Vec::new();
     let mut toc: Vec<TocEntry> = Vec::new();
     let mut heading_counter = 0usize;
 
-    if raw_segments.len() >= 2 {
-        let mut chapter_num = 0usize;
-        for segment in raw_segments {
-            let rewritten = rewrite_mobi_image_tags(segment, image_store);
-            let cleaned = clean_html_with_ammonia(&rewritten);
-            let has_text = !strip_tags_to_plain_text(&cleaned).is_empty();
-            let has_img = cleaned.to_ascii_lowercase().contains("<img");
-            if !has_text && !has_img {
-                continue;
-            }
-            chapter_num += 1;
+    if cleaned_segments.len() >= 2 {
+        for (idx, cleaned) in cleaned_segments.iter().enumerate() {
+            let chapter_num = idx + 1;
             let id = format!("ch{chapter_num:03}");
             let href = format!("{id}.xhtml");
             let mut ch_toc = Vec::new();
             let body_xhtml = normalize_html_fragment_to_xhtml(
-                &cleaned,
+                cleaned,
                 &href,
                 &mut ch_toc,
                 &mut heading_counter,
@@ -1685,17 +1744,18 @@ fn build_mobi_chapters(
                 },
             });
         }
-    } else {
-        let rewritten = rewrite_mobi_image_tags(&body_only, image_store);
-        let cleaned = clean_html_with_ammonia(&rewritten);
-        let h1_offsets = find_top_level_h1_offsets(&cleaned);
+    } else if let Some(cleaned) = cleaned_segments.first() {
+        let h1_offsets = find_top_level_h1_offsets(cleaned);
+        let heading_offsets = if h1_offsets.len() >= 2 {
+            h1_offsets
+        } else {
+            find_top_level_heading_offsets(cleaned, "h2")
+        };
 
-        if h1_offsets.len() >= 2 {
+        if heading_offsets.len() >= 2 {
             let mut chapter_num = 0usize;
-            let preamble = &cleaned[..h1_offsets[0]];
-            if !strip_tags_to_plain_text(preamble).is_empty()
-                || preamble.to_ascii_lowercase().contains("<img")
-            {
+            let preamble = &cleaned[..heading_offsets[0]];
+            if !strip_tags_to_plain_text(preamble).is_empty() || has_img_with_src(preamble) {
                 chapter_num += 1;
                 let id = format!("ch{chapter_num:03}");
                 let href = format!("{id}.xhtml");
@@ -1719,8 +1779,8 @@ fn build_mobi_chapters(
                 chapters.push(Chapter { id, href, title: book_title.to_string(), body_xhtml });
             }
 
-            for (idx, &start) in h1_offsets.iter().enumerate() {
-                let end = h1_offsets.get(idx + 1).copied().unwrap_or(cleaned.len());
+            for (idx, &start) in heading_offsets.iter().enumerate() {
+                let end = heading_offsets.get(idx + 1).copied().unwrap_or(cleaned.len());
                 let slice = &cleaned[start..end];
                 chapter_num += 1;
                 let id = format!("ch{chapter_num:03}");
@@ -1747,7 +1807,7 @@ fn build_mobi_chapters(
         } else {
             let mut ch_toc = Vec::new();
             let body_xhtml = normalize_html_fragment_to_xhtml(
-                &cleaned,
+                cleaned,
                 "ch001.xhtml",
                 &mut ch_toc,
                 &mut heading_counter,
@@ -2369,5 +2429,153 @@ mod tests {
         let conv_exth = convert_mobi_bytes(&pdb_exth, "fallback").unwrap();
         assert_eq!(conv_exth.metadata.series.as_deref(), Some("Foundation Cycle"));
         assert_eq!(conv_exth.metadata.series_index.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn converts_kf8_multi_body_with_empty_cover_and_skel_frag_preserving_links() {
+        // Case A: Concatenated multi-<body> KF8 starting with an empty coverpage <body>,
+        // followed by chapter <body> blocks and cross-chapter `aid` links.
+        let html_concat = concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<html><head><title>Cover</title></head>",
+            "<body class=\"x-ebookmaker-coverpage\" aid=\"0\">\n  </body></html>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<html><head><title>TOC</title></head>",
+            "<body aid=\"0001\"><h2>Contents</h2>",
+            "<p><a href=\"kindle:pos:fid:0002:off:0000000000\">Chapter I</a></p>",
+            "<p><a href=\"kindle:pos:fid:0003:off:0000000000\">Chapter II</a></p>",
+            "</body></html>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<html><head><title>Ch 1</title></head>",
+            "<body aid=\"0002\"><h2>Chapter I</h2><p>It is a truth universally acknowledged.</p></body></html>",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<html><head><title>Ch 2</title></head>",
+            "<body aid=\"0003\"><h2>Chapter II</h2><p>Mr. Bennet was among the earliest.</p></body></html>"
+        );
+        let rec0_concat = build_mobi_rec0(
+            COMPRESSION_NONE,
+            0,
+            html_concat.len() as u32,
+            1,
+            65001,
+            8,
+            NO_INDEX,
+            NO_INDEX,
+            0,
+            0,
+            "Multi Body Concat",
+            &[],
+        );
+        let pdb_concat = build_pdb(
+            "MultiBody",
+            b"BOOK",
+            b"MOBI",
+            &[rec0_concat, html_concat.as_bytes().to_vec()],
+        );
+        let conv_concat = convert_mobi_bytes(&pdb_concat, "fallback").unwrap();
+
+        assert_eq!(conv_concat.chapters.len(), 3, "empty cover skipped, 3 real chapters kept");
+        assert_eq!(conv_concat.chapters[0].title, "Contents");
+        assert_eq!(conv_concat.chapters[1].title, "Chapter I");
+        assert_eq!(conv_concat.chapters[2].title, "Chapter II");
+        assert!(conv_concat.chapters[1].body_xhtml.contains("universally acknowledged"));
+        assert!(conv_concat.chapters[2].body_xhtml.contains("Mr. Bennet"));
+        assert!(
+            conv_concat.chapters[0].body_xhtml.contains("href=\"ch002.xhtml#aid-0002\""),
+            "link to ch2 body aid must resolve: {}",
+            conv_concat.chapters[0].body_xhtml
+        );
+        assert!(
+            conv_concat.chapters[0].body_xhtml.contains("href=\"ch003.xhtml#aid-0003\""),
+            "link to ch3 body aid must resolve: {}",
+            conv_concat.chapters[0].body_xhtml
+        );
+        assert!(conv_concat.chapters.iter().all(|c| !c.body_xhtml.contains("kindle:pos")));
+
+        // Case B: Real Calibre/Gutenberg KF8 SKEL+FRAG layout where each <body></body></html>
+        // skeleton is empty and chapter HTML follows immediately after </html>, with FRAG INDX offsets.
+        let cover_skel = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html><head><title>Cover</title></head><body class=\"x-ebookmaker-coverpage\" aid=\"0\">\n  </body></html>\n<div><img src=\"kindle:flow:0004?mime=image/svg+xml\"/></div>\n";
+        let toc_skel = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html><head><title>TOC</title></head><body aid=\"10\">\n</body></html>\n<h2>Table of Contents</h2><p><a href=\"kindle:pos:fid:0001:off:0000000004\">Chapter I</a></p>\n";
+        let ch1_skel = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html><head><title>Ch1</title></head><body aid=\"20\">\n</body></html>\n";
+        let ch1_frag = "<h2>Chapter I.</h2><p>Opening paragraph of chapter one.</p>\n";
+        let ch2_skel = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html><head><title>Ch2</title></head><body aid=\"30\">\n</body></html>\n";
+        let ch2_frag = "<h2>Chapter II.</h2><p>Opening paragraph of chapter two.</p>\n";
+
+        let html_skel = format!("{cover_skel}{toc_skel}{ch1_skel}{ch1_frag}{ch2_skel}{ch2_frag}");
+        let frag0 = cover_skel.len();
+        let frag1 = cover_skel.len() + toc_skel.len() + ch1_skel.len() - 4; // frag1 + 4 == start of ch1_frag
+        let (frag_primary, frag_sec) = build_kf8_frag_indx(&[frag0, frag1]);
+
+        let mut rec0_skel = vec![0u8; 16 + 248];
+        rec0_skel[0..2].copy_from_slice(&COMPRESSION_NONE.to_be_bytes());
+        rec0_skel[4..8].copy_from_slice(&(html_skel.len() as u32).to_be_bytes());
+        rec0_skel[8..10].copy_from_slice(&1u16.to_be_bytes());
+        rec0_skel[16..20].copy_from_slice(b"MOBI");
+        rec0_skel[20..24].copy_from_slice(&248u32.to_be_bytes());
+        rec0_skel[28..32].copy_from_slice(&65001u32.to_be_bytes());
+        rec0_skel[36..40].copy_from_slice(&8u32.to_be_bytes());
+        rec0_skel[108..112].copy_from_slice(&NO_INDEX.to_be_bytes());
+        rec0_skel[112..116].copy_from_slice(&NO_INDEX.to_be_bytes());
+        rec0_skel[192..196].copy_from_slice(&NO_INDEX.to_be_bytes());
+        rec0_skel[248..252].copy_from_slice(&2u32.to_be_bytes());
+
+        let pdb_skel = build_pdb(
+            "KF8SkelFrag",
+            b"BOOK",
+            b"MOBI",
+            &[rec0_skel, html_skel.as_bytes().to_vec(), frag_primary, frag_sec],
+        );
+        let conv_skel = convert_mobi_bytes(&pdb_skel, "fallback").unwrap();
+
+        assert_eq!(conv_skel.chapters.len(), 3);
+        assert_eq!(conv_skel.chapters[0].title, "Table of Contents");
+        assert_eq!(conv_skel.chapters[1].title, "Chapter I.");
+        assert_eq!(conv_skel.chapters[2].title, "Chapter II.");
+        let expected_pos = frag1 + 4;
+        assert!(
+            conv_skel.chapters[0]
+                .body_xhtml
+                .contains(&format!("href=\"ch002.xhtml#kpos-{expected_pos}\"")),
+            "expected resolved FRAG link to ch002, got: {}",
+            conv_skel.chapters[0].body_xhtml
+        );
+        assert!(conv_skel.chapters[1].body_xhtml.contains(&format!("id=\"kpos-{expected_pos}\"")));
+        assert!(conv_skel.chapters[2].body_xhtml.contains("Opening paragraph of chapter two."));
+        assert!(conv_skel.chapters.iter().all(|c| !c.body_xhtml.contains("kindle:pos")));
+    }
+
+    #[test]
+    fn splits_single_body_kf8_on_h2_when_no_pagebreaks_and_single_h1() {
+        let html = concat!(
+            "<html><head><title>Cover</title></head><body class=\"cover\"></body></html>",
+            "<html><head><title>Novel</title></head><body>",
+            "<h1>Pride and Prejudice</h1><p>By Jane Austen</p>",
+            "<h2>Chapter I</h2><p>First chapter text.</p>",
+            "<h2>Chapter II</h2><p>Second chapter text.</p>",
+            "<h2>Chapter III</h2><p>Third chapter text.</p>",
+            "</body></html>"
+        );
+        let rec0 = build_mobi_rec0(
+            COMPRESSION_NONE,
+            0,
+            html.len() as u32,
+            1,
+            65001,
+            8,
+            NO_INDEX,
+            NO_INDEX,
+            0,
+            0,
+            "H2 Split Novel",
+            &[],
+        );
+        let pdb = build_pdb("H2Split", b"BOOK", b"MOBI", &[rec0, html.as_bytes().to_vec()]);
+        let conv = convert_mobi_bytes(&pdb, "fallback").unwrap();
+
+        assert_eq!(conv.chapters.len(), 4, "preamble + 3 h2 chapters");
+        assert_eq!(conv.chapters[1].title, "Chapter I");
+        assert_eq!(conv.chapters[2].title, "Chapter II");
+        assert_eq!(conv.chapters[3].title, "Chapter III");
+        assert!(conv.chapters[3].body_xhtml.contains("Third chapter text."));
     }
 }

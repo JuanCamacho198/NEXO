@@ -186,10 +186,69 @@ internal object MobiConverter {
 
         val allBytes = out.toByteArray()
         val declaredLen = header.textLength
-        return if (declaredLen in 1L..allBytes.size.toLong()) {
-            allBytes.copyOf(declaredLen.toInt())
+        val textBytes =
+            if (declaredLen in 1L..allBytes.size.toLong()) {
+                allBytes.copyOf(declaredLen.toInt())
+            } else {
+                allBytes
+            }
+        return sliceKf8FlowZero(pdb, header, baseRecordIndex, textBytes)
+    }
+
+    private fun sliceKf8FlowZero(
+        pdb: PalmDbContainer,
+        header: MobiHeaderInfo,
+        baseRecordIndex: Int,
+        decompressed: ByteArray,
+    ): ByteArray {
+        if (header.fileVersion < KF8_FILE_VERSION) return decompressed
+        val fdstRel = header.fdstIndex ?: return decompressed
+        val fdstRecord = resolveFdstRecord(pdb, baseRecordIndex, fdstRel) ?: return decompressed
+        val (start, end) = parseFdstFlowZeroRange(fdstRecord) ?: return decompressed
+        return if (start in 0 until end && end <= decompressed.size) {
+            decompressed.copyOfRange(start, end)
         } else {
-            allBytes
+            decompressed
+        }
+    }
+
+    private fun resolveFdstRecord(
+        pdb: PalmDbContainer,
+        baseRecordIndex: Int,
+        fdstRel: Int,
+    ): ByteArray? {
+        val relativeIdx = baseRecordIndex + fdstRel
+        if (relativeIdx in 0 until pdb.recordCount) {
+            val rec = pdb.record(relativeIdx)
+            if (isFdstRecord(rec)) return rec
+        }
+        if (baseRecordIndex != 0 && fdstRel in 0 until pdb.recordCount) {
+            val rec = pdb.record(fdstRel)
+            if (isFdstRecord(rec)) return rec
+        }
+        return null
+    }
+
+    private fun isFdstRecord(rec: ByteArray): Boolean =
+        rec.size >= FDST_MIN_RECORD_SIZE &&
+            String(rec, 0, FDST_MAGIC_LEN, Charsets.ISO_8859_1) == "FDST"
+
+    internal fun parseFdstFlowZeroRange(rec: ByteArray): Pair<Int, Int>? {
+        if (!isFdstRecord(rec)) return null
+        val tableOffset = readUInt32BE(rec, FDST_TABLE_OFFSET_POS)
+        val numFlows = readUInt32BE(rec, FDST_NUM_FLOWS_POS)
+        val validTable =
+            numFlows > 0L &&
+                tableOffset >= FDST_HEADER_MIN_LEN &&
+                tableOffset + FDST_ENTRY_SIZE <= rec.size.toLong()
+        if (!validTable) return null
+        val offsetInt = tableOffset.toInt()
+        val start = readUInt32BE(rec, offsetInt)
+        val end = readUInt32BE(rec, offsetInt + FDST_FLOW_END_OFFSET)
+        return if (start <= Int.MAX_VALUE.toLong() && end <= Int.MAX_VALUE.toLong()) {
+            start.toInt() to end.toInt()
+        } else {
+            null
         }
     }
 
@@ -356,6 +415,13 @@ internal object MobiConverter {
         }
 
     private const val KF8_FILE_VERSION = 8
+    private const val FDST_MIN_RECORD_SIZE = 20
+    private const val FDST_MAGIC_LEN = 4
+    private const val FDST_TABLE_OFFSET_POS = 4
+    private const val FDST_NUM_FLOWS_POS = 8
+    private const val FDST_HEADER_MIN_LEN = 12L
+    private const val FDST_ENTRY_SIZE = 8L
+    private const val FDST_FLOW_END_OFFSET = 4
     private const val BYTE_MASK = 0xFF
     private const val VARINT_DATA_MASK = 0x7F
     private const val VARINT_STOP_BIT = 0x80
@@ -446,6 +512,7 @@ private data class MobiHeaderInfo(
     val huffRecordOffset: Long?,
     val huffRecordCount: Long?,
     val extraRecordDataFlags: Int,
+    val fdstIndex: Int?,
     val fragIndex: Int?,
     val exth: ExthMetadata,
 ) {
@@ -462,6 +529,8 @@ private data class MobiHeaderInfo(
         private const val HUFF_OFFSET_FIELD = 112
         private const val HUFF_COUNT_FIELD = 116
         private const val EXTH_FLAGS_OFFSET = 128
+        private const val FDST_INDEX_OFFSET = 192
+        private const val FDST_MIN_HEADER_LEN = 184
         private const val EXTRA_DATA_FLAGS_OFFSET = 240
         private const val EXTRA_DATA_MIN_HEADER_LEN = 228
         private const val FRAG_INDEX_OFFSET = 248
@@ -530,6 +599,7 @@ private data class MobiHeaderInfo(
                     huffRecordOffset = null,
                     huffRecordCount = null,
                     extraRecordDataFlags = 0,
+                    fdstIndex = null,
                     fragIndex = null,
                     exth = ExthMetadata(),
                 )
@@ -556,6 +626,17 @@ private data class MobiHeaderInfo(
                     readUInt32BE(record, EXTRA_DATA_FLAGS_OFFSET).toInt()
                 } else {
                     0
+                }
+            val fdstIndex =
+                if (fileVersion >= KF8_FILE_VERSION &&
+                    mobiHeaderLen >= FDST_MIN_HEADER_LEN &&
+                    record.size >= FDST_INDEX_OFFSET + 4
+                ) {
+                    readUInt32BE(record, FDST_INDEX_OFFSET)
+                        .takeIf { it != NO_INDEX && it > 0L }
+                        ?.toInt()
+                } else {
+                    null
                 }
             val fragIndex =
                 if (fileVersion >= KF8_FILE_VERSION &&
@@ -590,6 +671,7 @@ private data class MobiHeaderInfo(
                 huffRecordOffset = huffOffset,
                 huffRecordCount = huffCount,
                 extraRecordDataFlags = extraFlags,
+                fdstIndex = fdstIndex,
                 fragIndex = fragIndex,
                 exth = exth,
             )

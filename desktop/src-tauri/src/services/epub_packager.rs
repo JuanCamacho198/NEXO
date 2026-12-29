@@ -1539,6 +1539,11 @@ fn extract_leading_markdown_image(body: &str) -> Option<String> {
 
 /// Locate byte offsets of all top-level (`depth == 0`) `<h1>` opening tags in sanitized HTML.
 pub(crate) fn find_top_level_h1_offsets(html: &str) -> Vec<usize> {
+    find_top_level_heading_offsets(html, "h1")
+}
+
+/// Locate byte offsets of all top-level (`depth == 0`) `<{target_tag}>` opening tags in sanitized HTML.
+pub(crate) fn find_top_level_heading_offsets(html: &str, target_tag: &str) -> Vec<usize> {
     let mut offsets = Vec::new();
     let bytes = html.as_bytes();
     let len = bytes.len();
@@ -1577,7 +1582,7 @@ pub(crate) fn find_top_level_h1_offsets(html: &str) -> Vec<usize> {
                     continue;
                 }
                 let is_void = VOID_HTML_TAGS.contains(&tag_name.as_str()) || explicit_self_close;
-                if depth == 0 && tag_name == "h1" && !is_void {
+                if depth == 0 && tag_name == target_tag && !is_void {
                     offsets.push(tag_start);
                 }
                 if !is_void {

@@ -70,6 +70,7 @@ class ZipEpubParserService : EpubParserService {
                 isbn13 = isbn13,
                 series = parsed.series,
                 seriesIndex = parsed.seriesIndex,
+                isGeneratedCover = parsed.isGeneratedCover,
             )
         }
 
@@ -119,6 +120,7 @@ class ZipEpubParserService : EpubParserService {
         var coverItemId: String? = null
         var coverItemHref: String? = null
         var coverImageHref: String? = null
+        var isGeneratedCover = false
         val guideCoverHrefs = mutableListOf<String>()
         val imageHrefs = mutableListOf<String>()
         val spineItemRefs = mutableListOf<String>()
@@ -139,6 +141,12 @@ class ZipEpubParserService : EpubParserService {
                                 coverItemHref = content
                             }
                         }
+                    }
+                    // NEXO simple-format packager marker for auto-generated fallback covers.
+                    if (node.getAttribute("name") == "nexo:generated-cover" &&
+                        node.getAttribute("content").trim().equals("true", ignoreCase = true)
+                    ) {
+                        isGeneratedCover = true
                     }
                     // EPUB3: <meta property="cover"> (rare legacy variant).
                     if (node.getAttribute("property") == "cover" && coverItemId == null) {
@@ -199,6 +207,7 @@ class ZipEpubParserService : EpubParserService {
             series = series,
             seriesIndex = seriesIndex,
             coverHref = coverHref,
+            isGeneratedCover = isGeneratedCover,
             spineItemCount = spineItemRefs.size,
             spineItemRefs = spineItemRefs,
             manifestById = manifestById,
@@ -521,6 +530,7 @@ class ZipEpubParserService : EpubParserService {
         val series: String? = null,
         val seriesIndex: String? = null,
         val coverHref: String?,
+        val isGeneratedCover: Boolean = false,
         val spineItemCount: Int = 0,
         val spineItemRefs: List<String> = emptyList(),
         val manifestById: Map<String, String> = emptyMap(),
