@@ -1602,6 +1602,9 @@ export const messagesEs: Record<MessageKey, string> = {
   'shelf.statusAutomatic': 'Automático',
   'shelf.filterAll': 'Todos',
   'shelf.filterFavorites': 'Favoritos',
+  'shelf.filterArticles': 'Artículos',
+  'shelf.articleReadTime': '~{{minutes}} min',
+  'shelf.webArticleBadge': 'Artículo',
   'rating.label': 'Calificación',
   'rating.valueText': '{{n}} de 5 estrellas',
   'finish.prompt': '¿Lo terminaste? Califícalo',
@@ -2515,6 +2518,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'highlightsExport.bookCountMany': '{{count}} libros',
   'highlightsExport.noteLabel': 'Nota',
   'highlightsExport.pagePrefix': 'Pág.',
+  'highlightsExport.sourceLabel': 'Fuente',
   'highlightsExport.exportDocumentTitle': 'Subrayados y notas',
   'highlightsExport.empty': 'No hay subrayados disponibles para exportar.',
   'highlightsExport.loading': 'Cargando subrayados…',
@@ -2530,6 +2534,65 @@ export const messagesEs: Record<MessageKey, string> = {
   'highlightsExport.settingsCardDescription':
     'Guarda o copia tus subrayados en Markdown o texto plano con notas, colores y etiquetas.',
   'highlightsExport.settingsCardButton': 'Exportar',
+
+  // Guardar artículo web ("Read Later")
+  'shelf.saveWebArticle': 'Guardar artículo web',
+  'library.webArticle.title': 'Guardar artículo web',
+  'library.webArticle.description':
+    'Descarga un artículo web como libro EPUB para leer sin distracciones ni conexión.',
+  'library.webArticle.urlLabel': 'URL del artículo',
+  'library.webArticle.urlPlaceholder': 'https://ejemplo.com/articulo',
+  'library.webArticle.urlHint': 'Solo se admiten páginas web públicas por HTTPS.',
+  'library.webArticle.includeImages': 'Incluir imágenes para lectura sin conexión',
+  'library.webArticle.includeImagesHint':
+    'Descarga hasta 25 imágenes (máx. 10 MB en total) dentro del EPUB.',
+  'library.webArticle.save': 'Guardar artículo',
+  'library.webArticle.saving': 'Guardando artículo…',
+  'library.webArticle.cancel': 'Cancelar',
+  'library.webArticle.error.empty': 'Escribe la URL de un artículo.',
+  'library.webArticle.error.invalidUrl':
+    'Escribe una dirección web válida (ej. https://ejemplo.com/articulo).',
+  'library.webArticle.error.httpsRequired': 'Solo se permiten enlaces HTTPS por seguridad.',
+  'library.webArticle.error.blockedAddress':
+    'No se puede acceder a direcciones locales o de red privada.',
+  'library.webArticle.error.tooLarge':
+    'Esta página web es demasiado grande para guardarla (máximo 5 MB).',
+  'library.webArticle.error.unsupportedContentType':
+    'Este enlace no apunta a una página web legible (HTML).',
+  'library.webArticle.error.emptyContent':
+    'No se pudo extraer contenido de lectura de esta página.',
+  'library.webArticle.error.httpStatus': 'El sitio web devolvió un error (HTTP {{status}}).',
+  'library.webArticle.error.network':
+    'No se pudo descargar el artículo. Revisa tu conexión e inténtalo de nuevo.',
+  'library.webArticle.error.generic': 'No se pudo guardar el artículo web. Inténtalo de nuevo.',
+  'library.webArticle.savedToast': '«{{title}}» guardado en tu biblioteca',
+  'library.webArticle.tabUrl': 'URL directa',
+  'library.webArticle.tabRss': 'Feeds RSS',
+  'library.webArticle.rss.urlLabel': 'URL del blog o feed RSS / Atom',
+  'library.webArticle.rss.urlPlaceholder': 'https://ejemplo.substack.com/feed',
+  'library.webArticle.rss.urlHint':
+    'Compatible con RSS 2.0, Atom 1.0 y enlaces de blogs o Substacks por HTTPS.',
+  'library.webArticle.rss.addFeed': 'Añadir feed',
+  'library.webArticle.rss.addingFeed': 'Cargando…',
+  'library.webArticle.rss.subscribedHeading': 'Feeds suscritos',
+  'library.webArticle.rss.emptyFeeds':
+    'Aún no tienes feeds suscritos. Añade un blog o Substack arriba para ver sus artículos recientes.',
+  'library.webArticle.rss.refreshFeed': 'Actualizar feed',
+  'library.webArticle.rss.removeFeed': 'Eliminar feed',
+  'library.webArticle.rss.loadingEntries': 'Cargando artículos recientes…',
+  'library.webArticle.rss.noEntries': 'No se encontraron artículos recientes en este feed.',
+  'library.webArticle.rss.saveEntry': 'Guardar',
+  'library.webArticle.rss.savingEntry': 'Guardando…',
+  'library.webArticle.rss.savedEntry': 'Guardado',
+  'library.webArticle.rss.error.tooLarge':
+    'Este feed es demasiado grande para cargarlo (máximo 2 MB).',
+  'library.webArticle.rss.error.parseError':
+    'No se encontró un feed RSS o Atom válido en este enlace.',
+  'library.webArticle.rss.error.network':
+    'No se pudo cargar el feed. Revisa tu conexión e inténtalo de nuevo.',
+  'library.webArticle.rss.error.generic': 'No se pudo cargar el feed RSS. Inténtalo de nuevo.',
+  'reader.openOriginalSource': 'Abrir fuente original',
+  'reader.openOriginalSourceFailed': 'No se pudo abrir el enlace de origen.',
 
   // Lector nativo de Cómics / Manga (CBZ)
   'reader.cbz.section': 'Cómic y Manga',

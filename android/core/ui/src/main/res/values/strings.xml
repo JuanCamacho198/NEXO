@@ -31,6 +31,7 @@
     <string name="export_highlights_empty">No highlights to export</string>
     <string name="export_highlights_default_title">Highlights</string>
     <string name="export_highlights_note_label">Note</string>
+    <string name="export_highlights_source_label">Source</string>
     <string name="export_highlights_default_filename">highlights</string>
     <string name="export_highlights_color_yellow">Yellow</string>
     <string name="export_highlights_color_green">Green</string>

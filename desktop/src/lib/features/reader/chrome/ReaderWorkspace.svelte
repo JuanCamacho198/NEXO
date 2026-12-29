@@ -78,6 +78,11 @@
   import { createBookmarkHere } from './useBookmarkHere.svelte';
   import { createViewerSelection, type ViewerSelection } from '../viewer-shared/Viewer';
   import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
+  import {
+    getWebArticleSourceDomain,
+    getWebArticleSourceUrl,
+    openOriginalSourceUrl,
+  } from '$lib/shared/books/webArticleMeta';
   import type { SelectionData } from '../highlight/SelectionToolbar.svelte';
   import {
     closeMenu,
@@ -1223,6 +1228,21 @@
     highlightsState.persistedHighlights.filter((h) => Boolean(h.text && h.text.trim().length > 0)),
   );
 
+  const activeSourceUrl = $derived(getWebArticleSourceUrl(activeReadingBook));
+  const activeSourceDomain = $derived(getWebArticleSourceDomain(activeSourceUrl));
+
+  async function handleOpenOriginalSource(): Promise<void> {
+    if (!activeSourceUrl) return;
+    try {
+      const opened = await openOriginalSourceUrl(activeSourceUrl);
+      if (!opened) {
+        pushToast('error', t('reader.openOriginalSourceFailed'));
+      }
+    } catch {
+      pushToast('error', t('reader.openOriginalSourceFailed'));
+    }
+  }
+
   const exportableReaderBooks = $derived.by<ExportableBookHighlights[]>(() => {
     if (!activeReadingBook || exportableReaderItems.length === 0) return [];
     return [
@@ -1230,6 +1250,7 @@
         bookId: activeReadingBook.id,
         bookTitle: activeReadingBook.title,
         author: activeReadingBook.author || null,
+        ...(activeSourceUrl ? { sourceUrl: activeSourceUrl } : {}),
         highlights: exportableReaderItems.map((h) => ({
           text: h.text ?? '',
           note: h.note ?? null,
@@ -1295,6 +1316,8 @@
     isOffline={connectionStatus.offline}
     highlightCount={exportableReaderItems.length}
     readAloudActive={readAloud.active}
+    sourceUrl={activeSourceUrl}
+    sourceDomain={activeSourceDomain}
     {t}
     {onBackToHome}
     onToggleToc={toggleTocPanel}
@@ -1303,6 +1326,7 @@
     onToggleFullscreen={toggleFullscreen}
     onExportHighlights={() => void handleOpenExportHighlights()}
     onToggleReadAloud={() => readAloud.toggleReadAloud()}
+    onOpenSourceUrl={activeSourceUrl ? () => void handleOpenOriginalSource() : undefined}
   />
   {#if linkedAudiobook}
     <div class="flex shrink-0 justify-center px-4 pt-2" data-testid="reader-linked-audiobook-badge">

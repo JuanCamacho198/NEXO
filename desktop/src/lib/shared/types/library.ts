@@ -93,6 +93,10 @@ export type LibraryBookDto = {
   /** Addon-namespaced item id (e.g. `gutenberg:1342`); frozen after protocol 3.0.0. */
   sourceItemId?: string | null;
   isbn13?: string | null;
+  /** Canonical HTTPS source URL for books saved as web articles. */
+  sourceUrl?: string | null;
+  /** Estimated reading time in minutes (~200 words/min) for saved web articles. */
+  estimatedReadMinutes?: number | null;
 };
 
 export type CollectionDto = {

@@ -56,6 +56,7 @@ fun LibraryHeader(
     onSearchQueryChange: (String) -> Unit,
     onFilterToggle: () -> Unit,
     identity: TopBarIdentity = TopBarIdentity(),
+    onSaveWebArticle: (() -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         NexoTopAppBar(
@@ -75,6 +76,15 @@ fun LibraryHeader(
                 stringResource(R.string.notifications_badge_content_description),
             streakContentDescription = identity.streakContentDescription,
             actions = {
+                if (onSaveWebArticle != null) {
+                    NexoIconButton(
+                        icon = NexoIcons.Language,
+                        contentDescription = stringResource(R.string.web_article_button_label),
+                        onClick = onSaveWebArticle,
+                        size = NexoDimens.topBarActionTarget,
+                        iconSize = NexoDimens.topBarActionIcon,
+                    )
+                }
                 NexoIconButton(
                     icon = NexoIcons.Search,
                     contentDescription = stringResource(R.string.library_search_placeholder),

@@ -16,6 +16,7 @@ use crate::services::book_metadata::{
     DescriptiveMetadata,
 };
 use crate::services::m4b_chapters::extract_mp4_chapter_info;
+use crate::services::web_article::{decode_web_article_meta, encode_web_article_source_addon_id};
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use std::fs;
@@ -340,6 +341,8 @@ fn import_audiobook_book(
             source_addon_id: None,
             source_item_id: None,
             isbn13: None,
+            source_url: None,
+            estimated_read_minutes: None,
         };
         repo.connection.execute(
             "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, genre, language, publication_date, source_addon_id, source_item_id, isbn13)
@@ -699,6 +702,8 @@ pub fn import_book(
         source_addon_id: None,
         source_item_id: None,
         isbn13,
+        source_url: None,
+        estimated_read_minutes: None,
     };
 
     repo.connection.execute(
@@ -787,6 +792,115 @@ pub fn import_book(
     Ok(book)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn register_web_article_book(
+    repo: &LibraryRepository,
+    app: &tauri::AppHandle,
+    dest_path: &Path,
+    format: BookFormat,
+    title: &str,
+    author: Option<&str>,
+    language: Option<&str>,
+    description: Option<&str>,
+    publisher: Option<&str>,
+    publication_date: Option<&str>,
+    source_url: &str,
+    estimated_read_minutes: Option<i32>,
+    total_pages: i32,
+) -> AppResult<BookDto> {
+    let now = Utc::now().to_rfc3339();
+    let book_id = Uuid::new_v4().to_string();
+    let clean_title = {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            "Untitled Article".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let clean_author = author.and_then(normalize_author_name).unwrap_or_default();
+    let clean_lang = language.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let clean_pub_date = publication_date
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.split('T').next().unwrap_or(s).to_string());
+    let clean_source_url = source_url.trim();
+    let source_addon_id = Some(encode_web_article_source_addon_id(estimated_read_minutes));
+    let source_item_id =
+        if clean_source_url.is_empty() { None } else { Some(clean_source_url.to_string()) };
+    let (decoded_url, decoded_minutes) =
+        decode_web_article_meta(source_addon_id.as_deref(), source_item_id.as_deref());
+
+    let book = BookDto {
+        id: book_id.clone(),
+        title: clean_title,
+        author: clean_author,
+        file_path: dest_path.to_string_lossy().to_string(),
+        format: format.as_str().to_string(),
+        sync_status: "local".to_string(),
+        current_page: 0,
+        total_pages: total_pages.max(0),
+        created_at: now.clone(),
+        updated_at: now,
+        genre: None,
+        language: clean_lang.clone(),
+        publication_date: clean_pub_date.clone(),
+        source_addon_id: source_addon_id.clone(),
+        source_item_id: source_item_id.clone(),
+        isbn13: None,
+        source_url: decoded_url,
+        estimated_read_minutes: decoded_minutes,
+    };
+
+    repo.connection.execute(
+        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, genre, language, publication_date, source_addon_id, source_item_id, isbn13)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, NULL, ?11, ?12, ?13, ?14, NULL)",
+        params![
+            book.id,
+            book.title,
+            book.author,
+            book.file_path,
+            book.format,
+            book.sync_status,
+            book.current_page,
+            book.total_pages,
+            book.created_at,
+            book.updated_at,
+            clean_lang,
+            clean_pub_date,
+            source_addon_id,
+            source_item_id,
+        ],
+    )?;
+
+    let descriptive = DescriptiveMetadata {
+        description: description.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        publisher: publisher.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        tags: Vec::new(),
+        chapter_count: if format == BookFormat::Epub { 1 } else { 0 },
+        series: None,
+        series_index: None,
+    };
+    let _ = super::book_descriptive::store_scanned_metadata(repo, &book.id, &descriptive);
+
+    if format == BookFormat::Epub {
+        if let Err(err) = repo.extract_epub_cover(app, dest_path, &book.id) {
+            let _ = repo.log_recoverable_cover_error(
+                app,
+                &format!(
+                    "epub_cover_extract_failed book_id={} path={} error={}",
+                    book.id,
+                    dest_path.display(),
+                    err
+                ),
+            );
+        }
+    }
+
+    let _ = repo.run_deferred_cover_cleanup(app);
+    Ok(book)
+}
+
 pub fn delete_book(
     repo: &mut LibraryRepository,
     app: tauri::AppHandle,
@@ -830,6 +944,10 @@ pub fn list_books(repo: &LibraryRepository) -> AppResult<Vec<BookDto>> {
     )?;
 
     let rows = statement.query_map([], |row| {
+        let source_addon_id = sql_text::text_opt(row, 13)?;
+        let source_item_id = sql_text::text_opt(row, 14)?;
+        let (source_url, estimated_read_minutes) =
+            decode_web_article_meta(source_addon_id.as_deref(), source_item_id.as_deref());
         Ok(BookDto {
             id: row.get(0)?,
             // A legacy row can hold bytes that are not valid UTF-8; SQLite then
@@ -848,9 +966,11 @@ pub fn list_books(repo: &LibraryRepository) -> AppResult<Vec<BookDto>> {
             genre: sql_text::text_opt(row, 10)?,
             language: sql_text::text_opt(row, 11)?,
             publication_date: sql_text::text_opt(row, 12)?,
-            source_addon_id: sql_text::text_opt(row, 13)?,
-            source_item_id: sql_text::text_opt(row, 14)?,
+            source_addon_id,
+            source_item_id,
             isbn13: sql_text::text_opt(row, 15)?,
+            source_url,
+            estimated_read_minutes,
         })
     })?;
 
@@ -991,6 +1111,10 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
         let collection_ids: Vec<i64> = collection_ids_str
             .map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect())
             .unwrap_or_default();
+        let source_addon_id = sql_text::text_opt(row, 24)?;
+        let source_item_id = sql_text::text_opt(row, 25)?;
+        let (source_url, estimated_read_minutes) =
+            decode_web_article_meta(source_addon_id.as_deref(), source_item_id.as_deref());
         Ok(LibraryBookDto {
             id: row.get(0)?,
             // Same tolerance as `list_books`: the shelf must render even when a
@@ -1018,9 +1142,11 @@ pub fn list_library_books(repo: &LibraryRepository) -> AppResult<Vec<LibraryBook
             tags: super::book_descriptive::parse_tags(&sql_text::text(row, 21)?),
             chapter_count: row.get(22)?,
             current_chapter: row.get(23)?,
-            source_addon_id: sql_text::text_opt(row, 24)?,
-            source_item_id: sql_text::text_opt(row, 25)?,
+            source_addon_id,
+            source_item_id,
             isbn13: sql_text::text_opt(row, 26)?,
+            source_url,
+            estimated_read_minutes,
         })
     })?;
 
@@ -1203,6 +1329,8 @@ mod tests {
                 source_addon_id: Some("org.example.gutendex".to_string()),
                 source_item_id: Some("gutenberg:1342".to_string()),
                 isbn13: Some("9780141439518".to_string()),
+                source_url: None,
+                estimated_read_minutes: None,
             },
         )
         .unwrap();
@@ -1259,6 +1387,8 @@ mod tests {
                 source_addon_id: Some("org.example.gutendex".to_string()),
                 source_item_id: Some("gutenberg:1342".to_string()),
                 isbn13: Some("9780141439518".to_string()),
+                source_url: None,
+                estimated_read_minutes: None,
             },
         )
         .unwrap();
@@ -1282,6 +1412,8 @@ mod tests {
                 source_addon_id: None,
                 source_item_id: None,
                 isbn13: None,
+                source_url: None,
+                estimated_read_minutes: None,
             },
         )
         .unwrap();

@@ -1764,6 +1764,9 @@ export const messagesEn = {
   'shelf.statusAutomatic': 'Automatic',
   'shelf.filterAll': 'All',
   'shelf.filterFavorites': 'Favorites',
+  'shelf.filterArticles': 'Articles',
+  'shelf.articleReadTime': '~{{minutes}} min',
+  'shelf.webArticleBadge': 'Article',
   'rating.label': 'Rating',
   'rating.valueText': '{{n}} of 5 stars',
   'finish.prompt': 'Finished it? Rate it',
@@ -2477,6 +2480,7 @@ export const messagesEn = {
   'highlightsExport.bookCountMany': '{{count}} books',
   'highlightsExport.noteLabel': 'Note',
   'highlightsExport.pagePrefix': 'Page',
+  'highlightsExport.sourceLabel': 'Source',
   'highlightsExport.exportDocumentTitle': 'Highlights & Notes',
   'highlightsExport.empty': 'No highlights available to export.',
   'highlightsExport.loading': 'Loading highlights…',
@@ -2492,6 +2496,63 @@ export const messagesEn = {
   'highlightsExport.settingsCardDescription':
     'Save or copy highlights in Markdown or plain text with notes, colors, and tags.',
   'highlightsExport.settingsCardButton': 'Export',
+
+  // Save web article ("Read Later")
+  'shelf.saveWebArticle': 'Save web article',
+  'library.webArticle.title': 'Save web article',
+  'library.webArticle.description':
+    'Download a web article as an EPUB book for distraction-free offline reading.',
+  'library.webArticle.urlLabel': 'Article URL',
+  'library.webArticle.urlPlaceholder': 'https://example.com/article',
+  'library.webArticle.urlHint': 'Only public HTTPS web pages are supported.',
+  'library.webArticle.includeImages': 'Include images for offline reading',
+  'library.webArticle.includeImagesHint':
+    'Downloads up to 25 images (max 10 MB total) into the EPUB.',
+  'library.webArticle.save': 'Save article',
+  'library.webArticle.saving': 'Saving article…',
+  'library.webArticle.cancel': 'Cancel',
+  'library.webArticle.error.empty': 'Enter an article URL.',
+  'library.webArticle.error.invalidUrl':
+    'Enter a valid web address (e.g. https://example.com/article).',
+  'library.webArticle.error.httpsRequired': 'Only HTTPS links are allowed for security.',
+  'library.webArticle.error.blockedAddress':
+    'Local and private network addresses cannot be accessed.',
+  'library.webArticle.error.tooLarge': 'This web page is too large to save (maximum 5 MB).',
+  'library.webArticle.error.unsupportedContentType':
+    'This link does not point to a readable web page (HTML).',
+  'library.webArticle.error.emptyContent':
+    'No readable article content could be extracted from this page.',
+  'library.webArticle.error.httpStatus': 'The website returned an error (HTTP {{status}}).',
+  'library.webArticle.error.network':
+    'Could not download the article. Check your connection and try again.',
+  'library.webArticle.error.generic': 'Could not save the web article. Try again.',
+  'library.webArticle.savedToast': 'Saved «{{title}}» to your library',
+  'library.webArticle.tabUrl': 'Direct URL',
+  'library.webArticle.tabRss': 'RSS Feeds',
+  'library.webArticle.rss.urlLabel': 'Blog or RSS / Atom feed URL',
+  'library.webArticle.rss.urlPlaceholder': 'https://example.substack.com/feed',
+  'library.webArticle.rss.urlHint':
+    'Supports RSS 2.0, Atom 1.0, and Substack/blog links over HTTPS.',
+  'library.webArticle.rss.addFeed': 'Add feed',
+  'library.webArticle.rss.addingFeed': 'Loading…',
+  'library.webArticle.rss.subscribedHeading': 'Subscribed feeds',
+  'library.webArticle.rss.emptyFeeds':
+    'No feeds subscribed yet. Add a blog or Substack feed above to browse recent posts.',
+  'library.webArticle.rss.refreshFeed': 'Refresh feed',
+  'library.webArticle.rss.removeFeed': 'Remove feed',
+  'library.webArticle.rss.loadingEntries': 'Loading recent articles…',
+  'library.webArticle.rss.noEntries': 'No recent articles found in this feed.',
+  'library.webArticle.rss.saveEntry': 'Save',
+  'library.webArticle.rss.savingEntry': 'Saving…',
+  'library.webArticle.rss.savedEntry': 'Saved',
+  'library.webArticle.rss.error.tooLarge': 'This feed is too large to load (maximum 2 MB).',
+  'library.webArticle.rss.error.parseError':
+    'Could not read a valid RSS or Atom feed at this link.',
+  'library.webArticle.rss.error.network':
+    'Could not load the feed. Check your connection and try again.',
+  'library.webArticle.rss.error.generic': 'Could not load the RSS feed. Try again.',
+  'reader.openOriginalSource': 'Open original source',
+  'reader.openOriginalSourceFailed': 'Could not open the original source link.',
 
   // Comic / Manga (CBZ) native reader
   'reader.cbz.section': 'Comic & Manga',

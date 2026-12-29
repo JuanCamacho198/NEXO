@@ -1,5 +1,8 @@
 package com.nexo.presentation.screen
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -15,6 +18,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,13 +30,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,11 +50,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.nexo.R
 import com.nexo.debug.DebugPrefs
+import com.nexo.domain.model.extractSourceDomain
+import com.nexo.domain.model.safeHttpsUrlOrNull
 import com.nexo.presentation.viewmodel.reader.BookChapter
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
@@ -170,9 +183,30 @@ fun ReaderChrome(
 
 /** Touch target of every header action; 44dp keeps six actions inside a 360dp phone. */
 private val HEADER_BUTTON_SIZE = 44.dp
+private val COMPACT_HEADER_BUTTON_SIZE = 40.dp
 
-/** Glyph size inside [HEADER_BUTTON_SIZE]: large enough that the 1.8 outline stroke stays crisp. */
+/** Glyph size inside [HEADER_BUTTON_SIZE]: large enough that the 1.8 outline stroke stroke stays crisp. */
 private val HEADER_ICON_SIZE = 22.dp
+
+/**
+ * Opens an article's original source URL in the system browser strictly after
+ * validating that it is a safe `https://` URL. Returns `false` if the URL is
+ * rejected or no browser activity can handle it.
+ */
+internal fun openOriginalSourceInBrowser(
+    context: Context,
+    rawUrl: String?,
+): Boolean {
+    val safeUrl = safeHttpsUrlOrNull(rawUrl) ?: return false
+    return runCatching {
+        val intent =
+            Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+}
 
 /** The offline mark is a quiet status, not an action: smaller and dimmer than the buttons. */
 private val OFFLINE_ICON_SIZE = 18.dp
@@ -192,9 +226,16 @@ fun ReaderHeader(
     isReadAloudActive: Boolean = false,
     onToggleDebugPanel: () -> Unit = {},
     isOffline: Boolean = false,
+    originalSourceUrl: String? = null,
+    onOpenOriginalSource: () -> Unit = {},
     isComicMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val safeSourceUrl = remember(originalSourceUrl) { safeHttpsUrlOrNull(originalSourceUrl) }
+    val sourceDomain = remember(safeSourceUrl) { extractSourceDomain(safeSourceUrl) }
+    val buttonSize = if (safeSourceUrl != null) COMPACT_HEADER_BUTTON_SIZE else HEADER_BUTTON_SIZE
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
     Row(
         modifier =
             modifier
@@ -210,6 +251,7 @@ fun ReaderHeader(
                 icon = NexoIcons.ReaderBack,
                 contentDescription = stringResource(R.string.reader_back),
                 onClick = onNavigateBack,
+                buttonSize = buttonSize,
             )
             // Lives inside the header, so it hides with the chrome and never sits over the page.
             if (isOffline) {
@@ -228,12 +270,14 @@ fun ReaderHeader(
                     icon = NexoIcons.ReaderSearch,
                     contentDescription = stringResource(R.string.search_label),
                     onClick = onToggleSearch,
+                    buttonSize = buttonSize,
                 )
 
                 HeaderActionButton(
                     icon = Icons.Rounded.Headphones,
                     contentDescription = stringResource(R.string.reader_read_aloud),
                     onClick = onToggleReadAloud,
+                    buttonSize = buttonSize,
                     animatedIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Headphones,
@@ -249,6 +293,7 @@ fun ReaderHeader(
                 icon = NexoIcons.ReaderAppearance,
                 contentDescription = stringResource(R.string.reader_appearance_title),
                 onClick = onToggleSplitSettings,
+                buttonSize = buttonSize,
                 modifier = Modifier.tourTarget(TourTargetIds.READER_APPEARANCE),
             )
 
@@ -258,6 +303,7 @@ fun ReaderHeader(
                     icon = NexoIcons.ReaderContents,
                     contentDescription = stringResource(R.string.reader_toc),
                     onClick = onToggleToc,
+                    buttonSize = buttonSize,
                 )
             }
 
@@ -266,6 +312,7 @@ fun ReaderHeader(
                     icon = NexoIcons.ReaderHighlighter,
                     contentDescription = stringResource(R.string.reader_highlights_button),
                     onClick = onToggleHighlights,
+                    buttonSize = buttonSize,
                     modifier = Modifier.tourTarget(TourTargetIds.READER_HIGHLIGHTS),
                 )
             }
@@ -276,6 +323,7 @@ fun ReaderHeader(
                 icon = NexoIcons.ReaderBookmark,
                 contentDescription = stringResource(R.string.reader_bookmarks_title),
                 onClick = onOpenBookmarks,
+                buttonSize = buttonSize,
                 modifier = Modifier.tourTarget(TourTargetIds.READER_BOOKMARK),
                 animatedIcon = {
                     AnimatedContent(
@@ -296,6 +344,52 @@ fun ReaderHeader(
                 },
             )
 
+            if (safeSourceUrl != null) {
+                Box {
+                    HeaderActionButton(
+                        icon = NexoIcons.MoreVert,
+                        contentDescription = stringResource(R.string.reader_more_options),
+                        onClick = { showOverflowMenu = true },
+                        buttonSize = buttonSize,
+                    )
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = NexoIcons.Language,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            text = {
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.reader_open_original_source),
+                                        maxLines = 1,
+                                    )
+                                    if (!sourceDomain.isNullOrBlank()) {
+                                        Text(
+                                            text = sourceDomain,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenOriginalSource()
+                            },
+                        )
+                    }
+                }
+            }
+
             // Debug panel toggle — gated on runtime DebugPrefs so it works
             // in release builds when the debug toggle is enabled in Settings.
             if (DebugPrefs.isEnabled(LocalContext.current)) {
@@ -303,6 +397,7 @@ fun ReaderHeader(
                     icon = NexoIcons.BugReport,
                     contentDescription = stringResource(R.string.debug_panel_title),
                     onClick = onToggleDebugPanel,
+                    buttonSize = buttonSize,
                 )
             }
         }
@@ -317,13 +412,14 @@ fun HeaderActionButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    buttonSize: Dp = HEADER_BUTTON_SIZE,
     animatedIcon: (@Composable () -> Unit)? = null,
 ) {
     IconButton(
         onClick = onClick,
         modifier =
             modifier
-                .size(HEADER_BUTTON_SIZE)
+                .size(buttonSize)
                 .clip(CircleShape),
     ) {
         if (animatedIcon != null) {

@@ -1,9 +1,16 @@
 <script lang="ts">
   import Skeleton from '$lib/shared/ui/feedback/Skeleton.svelte';
   import BookOpen from 'lucide-svelte/icons/book-open';
+  import Clock from 'lucide-svelte/icons/clock';
+  import Globe from 'lucide-svelte/icons/globe';
   import Headphones from 'lucide-svelte/icons/headphones';
   import Play from 'lucide-svelte/icons/play';
   import { audiobookBadgeKey, isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
+  import {
+    getEstimatedReadMinutes,
+    getWebArticleSourceDomain,
+    isWebArticleBook,
+  } from '$lib/shared/books/webArticleMeta';
   import SafeCover from './SafeCover.svelte';
   import ShelfBookActions from './ShelfBookActions.svelte';
   import {
@@ -64,6 +71,9 @@
     {#each books as book}
       {@const progress = getSafeProgressPercentage(book)}
       {@const isAudiobook = isAudiobookFormat(book.format)}
+      {@const isArticle = isWebArticleBook(book)}
+      {@const articleReadMinutes = isArticle ? getEstimatedReadMinutes(book) : null}
+      {@const articleDomain = isArticle ? getWebArticleSourceDomain(book) : null}
       <li class="flex flex-col content-auto [contain-intrinsic-size:auto_360px]">
         <article class="group/book flex flex-1 flex-col">
           <div
@@ -155,6 +165,24 @@
                     count: book.chapterCount ?? 0,
                   })}</span
                 >
+              </p>
+            {:else if isArticle}
+              <p
+                data-testid="library-card-article-read-time"
+                class="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-(--color-brand-text) tabular-nums"
+              >
+                {#if articleReadMinutes !== null}
+                  <Clock size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{t('shelf.articleReadTime', { minutes: articleReadMinutes })}</span>
+                {:else}
+                  <Globe size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{t('shelf.webArticleBadge')}</span>
+                {/if}
+                {#if articleDomain}
+                  <span aria-hidden="true" class="text-(--color-text-muted)">·</span>
+                  <span class="truncate text-(--color-text-muted) font-normal">{articleDomain}</span
+                  >
+                {/if}
               </p>
             {/if}
             <p class="mt-1.5 text-xs text-(--color-text-muted) tabular-nums">

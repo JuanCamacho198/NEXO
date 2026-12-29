@@ -91,6 +91,7 @@ import com.nexo.presentation.feature.audiobook.AudiobookPlayerController
 import com.nexo.presentation.feature.audiobook.AudiobookPlayerScreen
 import com.nexo.presentation.feature.audiobook.MiniAudiobookPlayer
 import com.nexo.presentation.feature.highlights.HighlightsScreen
+import com.nexo.presentation.feature.library.SaveWebArticleDialogHost
 import com.nexo.presentation.feature.streak.StreakSheet
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import com.nexo.presentation.navigation.feature.authGraph
@@ -398,6 +399,14 @@ fun NexoNavHost(
     // ── Addon collection deep-link dialog (nexo://collection) ───────────
     AddonCollectionInstallDialogHost(controller = collectionInstallController)
 
+    // ── Save web article ("Read Later") dialog & reader launch ──────────
+    SaveWebArticleDialogHost(libraryViewModel = libraryViewModel)
+    LaunchedEffect(libraryViewModel) {
+        libraryViewModel.openWebArticleEvents.collect { book ->
+            openBookInReader(book)
+        }
+    }
+
     // ── App-update self-check (SDD app-auto-update) ────────────────────
     // Single shared instance: the startup check fires once here, the About
     // manual row (settings graph) drives the same state. The dialog host
@@ -538,6 +547,16 @@ fun NexoNavHost(
         OpenBookRequests.pending.filterNotNull().collect {
             val bookId = OpenBookRequests.consume() ?: return@collect
             libraryRepository.getBookById(bookId, userId)?.let(openBookInReader)
+        }
+    }
+
+    // Android Share Sheet ("Share -> NEXO"): open the Save Web Article dialog
+    // pre-filled with the shared URL once the authenticated session is ready.
+    LaunchedEffect(isAuthenticated, isCheckingSession, activeUserId) {
+        if (!isAuthenticated || isCheckingSession || activeUserId == null) return@LaunchedEffect
+        SharedArticleRequests.pending.filterNotNull().collect {
+            val sharedUrl = SharedArticleRequests.consume() ?: return@collect
+            libraryViewModel.openSaveWebArticleDialog(initialUrl = sharedUrl)
         }
     }
 

@@ -44,6 +44,7 @@ epub = "2.1"
 lofty = "0.22"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 ammonia = "4"
+dom_smoothie = "0.20"
 quick-xml = "0.41"
 encoding_rs = "0.8"
 lopdf = "0.44.0"

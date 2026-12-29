@@ -1889,3 +1889,32 @@ export const clearActiveUser = async (): Promise<void> => {
     return attachCommandError(error);
   }
 };
+
+export const importWebArticle = async (input: {
+  url: string;
+  includeImages?: boolean;
+}): Promise<BookDto> => {
+  try {
+    return await invoke<BookDto>('importWebArticle', {
+      input: {
+        url: input.url,
+        includeImages: input.includeImages ?? true,
+      },
+    });
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};
+
+export const fetchRssFeed = async (
+  url: string,
+): Promise<import('$lib/shared/services/rss/RssFeedsStore').RssFeedDto> => {
+  try {
+    return await invoke<import('$lib/shared/services/rss/RssFeedsStore').RssFeedDto>(
+      'fetchRssFeed',
+      { url },
+    );
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};

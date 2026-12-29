@@ -51,6 +51,7 @@ import com.nexo.debug.DebugPrefs
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.shouldShowFinishPrompt
+import com.nexo.domain.model.webArticleSourceUrl
 import com.nexo.presentation.screen.reader.BookmarkSpots
 import com.nexo.presentation.screen.reader.FinishRatingPrompt
 import com.nexo.presentation.screen.reader.ReaderScreenContentHost
@@ -118,6 +119,12 @@ fun ReaderScreen(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var debugPanelVisible by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
+    var originalSourceUrl by remember(selectedBookId) { mutableStateOf<String?>(null) }
+    val openSourceErrorMessage = stringResource(R.string.reader_open_original_source_error)
+
+    LaunchedEffect(sessionUiState.selectedBookId, selectedBookId) {
+        originalSourceUrl = viewModel.loadQuoteBook()?.webArticleSourceUrl()
+    }
 
     var controlsVisible by remember(chromeUiState.isFullscreen) { mutableStateOf(true) }
     var lastInteractionAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -333,6 +340,12 @@ fun ReaderScreen(
                     isReadAloudActive = readAloudUiState.isBarVisible,
                     onToggleDebugPanel = { debugPanelVisible = !debugPanelVisible },
                     isOffline = isOffline,
+                    originalSourceUrl = originalSourceUrl,
+                    onOpenOriginalSource = {
+                        if (!openOriginalSourceInBrowser(context, originalSourceUrl)) {
+                            Toast.makeText(context, openSourceErrorMessage, Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     isComicMode = isComicMode,
                 )
             },

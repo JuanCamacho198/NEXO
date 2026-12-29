@@ -1485,6 +1485,7 @@ fn assemble_fb2_document(parsed: ParsedFb2, fallback_title: &str) -> AppResult<C
         language,
         description,
         isbn13,
+        source_url: None,
         series: parsed.series,
         series_index: parsed.series_index,
     };

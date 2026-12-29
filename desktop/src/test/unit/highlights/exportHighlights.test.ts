@@ -150,6 +150,78 @@ describe('formatHighlightsForExport — Markdown', () => {
     expect(allOff).toContain('*Pág. 42*');
   });
 
+  it('includes source URL and domain in Markdown and plain text export for web articles', () => {
+    const articleBook: ExportableBookHighlights = {
+      bookId: 'art-1',
+      bookTitle: 'The Craft of Quiet Reading',
+      author: 'Elena Vance',
+      sourceUrl: 'https://www.ledger.example.com/essays/quiet-reading',
+      highlights: [
+        {
+          text: 'A quiet page is an invitation to think slowly.',
+          note: 'Great thesis line.',
+          colorLabel: 'Amarillo',
+          tags: ['reading'],
+          pageNumber: 1,
+        },
+      ],
+    };
+
+    const md = formatHighlightsForExport([articleBook], ALL_ON, {
+      ...FIXED_STRINGS,
+      sourceLabel: 'Fuente',
+    });
+    expect(md).toContain(
+      '**Fuente:** [ledger.example.com](https://www.ledger.example.com/essays/quiet-reading)',
+    );
+
+    const multiMd = formatHighlightsForExport([articleBook, secondBook], ALL_ON, {
+      ...FIXED_STRINGS,
+      sourceLabel: 'Source',
+    });
+    expect(multiMd).toContain(
+      '## The Craft of Quiet Reading\n\n*Elena Vance*\n\n**Source:** [ledger.example.com](https://www.ledger.example.com/essays/quiet-reading)',
+    );
+
+    const txt = formatHighlightsForExport(
+      [articleBook],
+      { ...ALL_ON, format: 'plain_text' },
+      { ...FIXED_STRINGS, sourceLabel: 'Fuente' },
+    );
+    expect(txt).toContain(
+      'Fuente: https://www.ledger.example.com/essays/quiet-reading (ledger.example.com)',
+    );
+  });
+
+  it('attaches sourceUrl in groupHighlightsByBook for web articles only', () => {
+    const t = (key: MessageKey) => key;
+    const books = [
+      {
+        id: 'art-1',
+        title: 'Quiet Reading',
+        author: 'Elena Vance',
+        sourceAddonId: 'web-article:5',
+        sourceItemId: 'https://ledger.example.com/quiet-reading',
+      },
+    ] as unknown as LibraryBookDto[];
+    const highlights: HighlightDto[] = [
+      {
+        id: 'h-art',
+        bookId: 'art-1',
+        text: 'Quoted line',
+        note: null,
+        color: '#FACC15',
+        pageNumber: 1,
+        cfi: null,
+        rectJson: '[]',
+        createdAt: '2026-12-20T10:00:00Z',
+        updatedAt: '2026-12-20T10:00:00Z',
+      },
+    ];
+    const grouped = groupHighlightsByBook(highlights, books, new Map(), t);
+    expect(grouped[0].sourceUrl).toBe('https://ledger.example.com/quiet-reading');
+  });
+
   it('returns empty string when there are no non-empty highlights', () => {
     expect(formatHighlightsForExport([], ALL_ON, FIXED_STRINGS)).toBe('');
     expect(

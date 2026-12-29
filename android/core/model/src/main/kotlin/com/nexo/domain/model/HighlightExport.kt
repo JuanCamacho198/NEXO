@@ -48,6 +48,7 @@ data class ExportableBookHighlights(
     val bookTitle: String,
     val author: String?,
     val highlights: List<ExportableHighlightItem>,
+    val sourceUrl: String? = null,
 )
 
 /**
@@ -58,6 +59,7 @@ data class ExportableBookHighlights(
 data class HighlightExportLabels(
     val exportTitle: String = "Subrayados",
     val noteLabel: String = "Nota",
+    val sourceLabel: String = "Fuente",
     val highlightCountLabel: (Int) -> String = { count ->
         if (count == 1) "1 subrayado" else "$count subrayados"
     },
@@ -164,7 +166,15 @@ object HighlightExporter {
                     add(labels.highlightCountLabel(book.highlights.size))
                     exportDate.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
                 }
-            sb.append(headerParts.joinToString(" · ")).append("\n\n---\n\n")
+            sb.append(headerParts.joinToString(" · "))
+            formatMarkdownSourceLink(book.sourceUrl)?.let { sourceLink ->
+                sb
+                    .append("\n\n")
+                    .append(labels.sourceLabel)
+                    .append(": ")
+                    .append(sourceLink)
+            }
+            sb.append("\n\n---\n\n")
             sb.append(
                 book.highlights.joinToString("\n\n---\n\n") { item ->
                     formatMarkdownItem(item, options, labels)
@@ -186,6 +196,9 @@ object HighlightExporter {
                         append("## ").append(book.bookTitle.trim())
                         book.author?.trim()?.takeIf { it.isNotEmpty() }?.let { author ->
                             append("\n\n*").append(author).append("*")
+                        }
+                        formatMarkdownSourceLink(book.sourceUrl)?.let { sourceLink ->
+                            append("\n\n").append(labels.sourceLabel).append(": ").append(sourceLink)
                         }
                         append("\n\n")
                         append(
@@ -242,7 +255,15 @@ object HighlightExporter {
                     add(labels.highlightCountLabel(book.highlights.size))
                     exportDate.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
                 }
-            sb.append(headerParts.joinToString(" · ")).append("\n\n")
+            sb.append(headerParts.joinToString(" · "))
+            safeHttpsUrlOrNull(book.sourceUrl)?.let { safeUrl ->
+                sb
+                    .append('\n')
+                    .append(labels.sourceLabel)
+                    .append(": ")
+                    .append(safeUrl)
+            }
+            sb.append("\n\n")
             sb.append(
                 book.highlights.joinToString("\n\n---\n\n") { item ->
                     formatPlainTextItem(item, options, labels)
@@ -271,7 +292,11 @@ object HighlightExporter {
                                 }
                             }
                         append(bookHeading).append('\n')
-                        append("=".repeat(bookHeading.length.coerceIn(3, 60))).append("\n\n")
+                        append("=".repeat(bookHeading.length.coerceIn(3, 60)))
+                        safeHttpsUrlOrNull(book.sourceUrl)?.let { safeUrl ->
+                            append('\n').append(labels.sourceLabel).append(": ").append(safeUrl)
+                        }
+                        append("\n\n")
                         append(
                             book.highlights.joinToString("\n\n---\n\n") { item ->
                                 formatPlainTextItem(item, options, labels)
@@ -326,6 +351,12 @@ object HighlightExporter {
                 }
             }
         }
+
+    private fun formatMarkdownSourceLink(sourceUrl: String?): String? {
+        val safeUrl = safeHttpsUrlOrNull(sourceUrl) ?: return null
+        val domain = extractSourceDomain(safeUrl) ?: safeUrl
+        return "[$domain]($safeUrl)"
+    }
 
     private fun normalizeTextLines(raw: String): List<String> =
         raw

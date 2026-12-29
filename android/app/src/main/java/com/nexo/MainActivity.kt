@@ -84,6 +84,8 @@ import com.nexo.presentation.navigation.InstallDeepLinkParser
 import com.nexo.presentation.navigation.NexoNavHost
 import com.nexo.presentation.navigation.OpenAudiobookPlayerRequests
 import com.nexo.presentation.navigation.OpenBookRequests
+import com.nexo.presentation.navigation.SharedArticleRequests
+import com.nexo.presentation.navigation.SharedUrlParser
 import com.nexo.presentation.notification.NotificationToastBus
 import com.nexo.presentation.notification.UpdatePromptRequests
 import com.nexo.presentation.notification.UpdatesScreenRequests
@@ -215,7 +217,10 @@ class MainActivity : AppCompatActivity() {
         installReadiumDummyFragmentFactories()
 
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) routeNotificationTap(intent)
+        if (savedInstanceState == null) {
+            routeNotificationTap(intent)
+            routeSharedArticleIntent(intent)
+        }
 
         // Any navigator fragment restored from saved state is a Readium
         // placeholder that must leave the screen before onResume.
@@ -436,6 +441,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         routeNotificationTap(intent)
+        routeSharedArticleIntent(intent)
         // Install host check FIRST (spec REQ warm-start routing order):
         // install URIs go to the controller and never reach handleDeeplinks.
         val uri = intent.data
@@ -468,6 +474,10 @@ class MainActivity : AppCompatActivity() {
         if (intent?.getBooleanExtra(UpdateDownloadWorker.EXTRA_OPEN_UPDATES, false) == true) UpdatesScreenRequests.request()
         if (OpenAudiobookPlayerRequests.isOpenPlayerIntent(intent)) OpenAudiobookPlayerRequests.request()
         OpenBookRequests.request(intent?.getStringExtra(OpenBookRequests.EXTRA_BOOK_ID))
+    }
+
+    private fun routeSharedArticleIntent(intent: Intent?) {
+        SharedUrlParser.extractFromIntent(intent)?.let(SharedArticleRequests::request)
     }
 
     /**

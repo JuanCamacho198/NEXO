@@ -995,6 +995,7 @@ pub(crate) fn convert_mobi_bytes(
         language,
         description,
         isbn13: final_isbn,
+        source_url: None,
         series,
         series_index,
     };

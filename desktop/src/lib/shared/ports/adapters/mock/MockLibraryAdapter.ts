@@ -1,4 +1,9 @@
-import type { LibraryPort, UpsertBookInput, PerBookSize } from '$lib/shared/ports/LibraryPort';
+import type {
+  ImportWebArticleInput,
+  LibraryPort,
+  UpsertBookInput,
+  PerBookSize,
+} from '$lib/shared/ports/LibraryPort';
 import type {
   BookDto,
   CollectionDto,
@@ -9,6 +14,7 @@ import type {
   ScanFolderResult,
   CommandErrorDto,
 } from '$lib/shared/types';
+import type { RssFeedDto } from '$lib/shared/services/rss/RssFeedsStore';
 
 type Err = Error & { commandError?: CommandErrorDto };
 const err = (c: string, m: string, r: boolean): Err => {
@@ -58,6 +64,62 @@ export class MockLibraryAdapter implements LibraryPort {
   }
   async scanFolder(): Promise<ScanFolderResult> {
     return { files: [], skippedUnsupportedCount: 0, skippedUnreadableCount: 0 };
+  }
+  async importWebArticle(input: ImportWebArticleInput): Promise<BookDto> {
+    const now = new Date().toISOString();
+    const id = `web-${this.#nextId++}`;
+    const title = (() => {
+      try {
+        return new URL(input.url).hostname;
+      } catch {
+        return 'Web Article';
+      }
+    })();
+    const book: BookDto = {
+      id,
+      title,
+      author: '',
+      filePath: `/mock/books/${id}.epub`,
+      format: 'epub',
+      syncStatus: 'local',
+      currentPage: 0,
+      totalPages: 0,
+      createdAt: now,
+      updatedAt: now,
+      genre: null,
+    };
+    this.#books.set(id, {
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      format: book.format,
+      currentPage: 0,
+      totalPages: 0,
+      progressPercentage: 0,
+      coverPath: null,
+      minutesRead: 0,
+      updatedAt: now,
+      createdAt: now,
+      genre: null,
+      filePath: book.filePath,
+    });
+    return book;
+  }
+  async fetchRssFeed(url: string): Promise<RssFeedDto> {
+    const host = (() => {
+      try {
+        return new URL(url).hostname;
+      } catch {
+        return 'Mock Feed';
+      }
+    })();
+    return {
+      feedUrl: url,
+      title: host,
+      siteUrl: url,
+      description: null,
+      entries: [],
+    };
   }
   async upsertBook(b: UpsertBookInput): Promise<void> {
     this.#books.set(b.id, toLib(b));

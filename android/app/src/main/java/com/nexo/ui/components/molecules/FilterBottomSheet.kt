@@ -23,6 +23,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.LIBRARY_FORMAT_FILTER_ARTICLES
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.theme.nexoColors
 
@@ -106,6 +107,11 @@ fun FilterBottomSheet(
                         onClick = { onFormatSelected(format.id) },
                     )
                 }
+                FormatChip(
+                    label = stringResource(R.string.library_filter_format_articles),
+                    isSelected = selectedFormat == LIBRARY_FORMAT_FILTER_ARTICLES,
+                    onClick = { onFormatSelected(LIBRARY_FORMAT_FILTER_ARTICLES) },
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))

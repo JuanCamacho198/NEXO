@@ -13,7 +13,8 @@ import kotlin.math.abs
 
 /**
  * Generates a deterministic, tasteful portrait PNG cover for simple-format
- * books (`.txt`, `.md`, `.html`) that do not carry their own cover image.
+ * books (`.txt`, `.md`, `.html`, and saved web articles) that do not carry
+ * their own cover image.
  *
  * Uses Android's [Bitmap]/[Canvas]/[Paint] at runtime (600x900 PNG) and
  * transparently falls back to a pure-JVM PNG encoder when Android graphics

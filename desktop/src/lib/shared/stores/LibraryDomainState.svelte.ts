@@ -1,4 +1,4 @@
-import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
+import type { ImportWebArticleInput, LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { recordMetric } from '$lib/shared/logger/MetricsStore';
 import { METRIC_NAMES } from '$lib/shared/logger/metricTypes';
@@ -17,6 +17,7 @@ import {
 } from './libraryCoverStrategy';
 import { handleRemoveBookFromDrive as removeFlow } from './libraryRemoveFlow';
 import type { BookDto, CollectionDto, LibraryBookDto, ReaderBook } from '$lib/shared/types';
+import type { RssFeedDto } from '$lib/shared/services/rss/RssFeedsStore';
 import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import { enqueueBookMetadataPush } from '$lib/shared/sync/bookMetadataPush';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
@@ -38,6 +39,7 @@ class LibraryDomainState {
   readerError = $state<string | null>(null);
   editingBook = $state<ReaderBook | null>(null);
   pendingRemoveBook = $state<ReaderBook | null>(null);
+  isSaveWebArticleOpen = $state(false);
   thumbnailGenerationInFlight = new Set<string>();
   thumbnailGenerationAttempted = new Set<string>();
   // ─── derived 5 ───
@@ -200,6 +202,20 @@ class LibraryDomainState {
   }
   handleEditBook(book: ReaderBook): void {
     this.editingBook = book;
+  }
+  openSaveWebArticleModal(): void {
+    this.isSaveWebArticleOpen = true;
+  }
+  closeSaveWebArticleModal(): void {
+    this.isSaveWebArticleOpen = false;
+  }
+  async importWebArticle(input: ImportWebArticleInput): Promise<BookDto> {
+    const book = await this.libraryPort.importWebArticle(input);
+    await this.loadLibrary();
+    return book;
+  }
+  async fetchRssFeed(url: string): Promise<RssFeedDto> {
+    return this.libraryPort.fetchRssFeed(url);
   }
   async handleDeleteCover(book: Pick<LibraryBookDto, 'id'>): Promise<void> {
     await this.libraryPort.deleteBookCover(book.id);

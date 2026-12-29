@@ -71,6 +71,7 @@ pub mod outbox;
 pub mod progress;
 pub mod reading_stats;
 pub mod reading_status;
+pub mod rss_feed;
 pub mod search;
 pub mod secrets;
 pub mod session;
@@ -84,6 +85,7 @@ pub mod translate;
 pub mod translation;
 pub mod tts;
 pub mod update_feed;
+pub mod web_article;
 pub mod wiktionary;
 
 #[allow(unused_imports)]
@@ -146,6 +148,8 @@ pub use progress::*;
 pub use reading_stats::*;
 pub use reading_status::*;
 #[allow(unused_imports)]
+pub use rss_feed::*;
+#[allow(unused_imports)]
 pub use search::*;
 #[allow(unused_imports)]
 pub use secrets::*;
@@ -170,6 +174,8 @@ pub use translation::*;
 pub use tts::*;
 #[allow(unused_imports)]
 pub use update_feed::*;
+#[allow(unused_imports)]
+pub use web_article::*;
 #[allow(unused_imports)]
 pub use wiktionary::*;
 

@@ -1,4 +1,9 @@
-import type { LibraryPort, UpsertBookInput, PerBookSize } from '$lib/shared/ports/LibraryPort';
+import type {
+  ImportWebArticleInput,
+  LibraryPort,
+  UpsertBookInput,
+  PerBookSize,
+} from '$lib/shared/ports/LibraryPort';
 import type {
   BookDto,
   CollectionDto,
@@ -9,6 +14,7 @@ import type {
   UpsertBookCoverInput,
   ScanFolderResult,
 } from '$lib/shared/types';
+import type { RssFeedDto } from '$lib/shared/services/rss/RssFeedsStore';
 import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import * as tauriClient from '$lib/shared/api/tauriClient';
 
@@ -23,6 +29,14 @@ export class TauriLibraryAdapter implements LibraryPort {
 
   scanFolder(path: string): Promise<ScanFolderResult> {
     return tauriClient.scanFolder(path);
+  }
+
+  importWebArticle(input: ImportWebArticleInput): Promise<BookDto> {
+    return tauriClient.importWebArticle(input);
+  }
+
+  fetchRssFeed(url: string): Promise<RssFeedDto> {
+    return tauriClient.fetchRssFeed(url);
   }
 
   upsertBook(book: UpsertBookInput): Promise<void> {

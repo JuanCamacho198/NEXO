@@ -31,6 +31,7 @@ enum class SimpleBookFormat(
     TXT(sourceTag = "txt", badgeLabel = "TXT"),
     MARKDOWN(sourceTag = "md", badgeLabel = "MD"),
     HTML(sourceTag = "html", badgeLabel = "HTML"),
+    WEB(sourceTag = "web", badgeLabel = "WEB"),
     FB2(sourceTag = "fb2", badgeLabel = "FB2"),
     FB2_ZIP(sourceTag = "fb2", badgeLabel = "FB2"),
     MOBI(sourceTag = "mobi", badgeLabel = "MOBI"),
@@ -74,7 +75,9 @@ object SimpleFormatEpubPackager {
             when (format) {
                 SimpleBookFormat.TXT -> TxtConverter.convert(decodeTextWithFallback(input), safeFallback)
                 SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(decodeTextWithFallback(input), safeFallback, baseDir)
-                SimpleBookFormat.HTML -> HtmlConverter.convert(decodeTextWithFallback(input), safeFallback, baseDir)
+                SimpleBookFormat.HTML,
+                SimpleBookFormat.WEB,
+                -> HtmlConverter.convert(decodeTextWithFallback(input), safeFallback, baseDir)
                 SimpleBookFormat.FB2 -> Fb2Converter.convert(input, isZip = false, fallbackTitle = safeFallback)
                 SimpleBookFormat.FB2_ZIP -> Fb2Converter.convert(input, isZip = true, fallbackTitle = safeFallback)
                 SimpleBookFormat.MOBI,
@@ -123,6 +126,28 @@ object SimpleFormatEpubPackager {
         val epubBytes = packageToBytes(inputBytes, format, fallbackTitle, baseDir)
         outputFile.parentFile?.mkdirs()
         outputFile.writeBytes(epubBytes)
+    }
+
+    internal fun packageDocumentToBytes(
+        document: PackagedDocument,
+        format: SimpleBookFormat,
+        uidSeed: ByteArray,
+    ): ByteArray {
+        val bookUid = deterministicBookUid(uidSeed)
+        val isGeneratedCover = document.cover == null
+        val cover =
+            document.cover
+                ?: PackagedCover(
+                    extension = "png",
+                    mediaType = "image/png",
+                    bytes =
+                        SimpleFormatCoverGenerator.generatePngCover(
+                            title = document.title,
+                            author = document.author ?: document.publisher,
+                            format = format,
+                        ),
+                )
+        return assembleEpub(document, format, bookUid, cover, isGeneratedCover)
     }
 
     internal fun deterministicBookUid(input: ByteArray): String {
@@ -267,6 +292,18 @@ object SimpleFormatEpubPackager {
             appendLine("""    <dc:language>${escapeXml(language)}</dc:language>""")
             document.description?.trim()?.takeIf { it.isNotEmpty() }?.let { description ->
                 appendLine("""    <dc:description>${escapeXml(description)}</dc:description>""")
+            }
+            document.publisher?.trim()?.takeIf { it.isNotEmpty() }?.let { publisher ->
+                appendLine("""    <dc:publisher>${escapeXml(publisher)}</dc:publisher>""")
+            }
+            document.publishedDate?.trim()?.takeIf { it.isNotEmpty() }?.let { date ->
+                appendLine("""    <dc:date>${escapeXml(date)}</dc:date>""")
+            }
+            document.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { source ->
+                appendLine("""    <dc:source>${escapeXml(source)}</dc:source>""")
+            }
+            if (format == SimpleBookFormat.WEB) {
+                appendLine("""    <dc:subject>web-article</dc:subject>""")
             }
             document.series?.trim()?.takeIf { it.isNotEmpty() }?.let { series ->
                 appendLine("""    <meta property="belongs-to-collection" id="collection-1">${escapeXml(series)}</meta>""")
@@ -460,6 +497,9 @@ internal data class PackagedDocument(
     val language: String? = null,
     val description: String? = null,
     val isbn13: String? = null,
+    val publisher: String? = null,
+    val publishedDate: String? = null,
+    val sourceUrl: String? = null,
     val series: String? = null,
     val seriesIndex: String? = null,
     val chapters: List<PackagedChapter>,

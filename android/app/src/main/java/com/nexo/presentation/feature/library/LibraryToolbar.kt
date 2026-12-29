@@ -33,6 +33,7 @@ fun LibraryToolbar(
     isSyncing: Boolean = false,
     syncChip: SyncChipState? = null,
     onSyncChipClick: () -> Unit = {},
+    onSaveWebArticle: (() -> Unit)? = null,
 ) {
     Column {
         LibraryHeader(
@@ -42,6 +43,7 @@ fun LibraryToolbar(
             onSearchQueryChange = onSearchQueryChange,
             onFilterToggle = onFilterToggle,
             identity = identity,
+            onSaveWebArticle = onSaveWebArticle,
         )
 
         StatusChipRow(
