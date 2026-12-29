@@ -2471,6 +2471,37 @@ export const messagesEn = {
   'highlightsExport.settingsCardDescription':
     'Save or copy highlights in Markdown or plain text with notes, colors, and tags.',
   'highlightsExport.settingsCardButton': 'Export',
+
+  // Save web article ("Read Later")
+  'shelf.saveWebArticle': 'Save web article',
+  'library.webArticle.title': 'Save web article',
+  'library.webArticle.description':
+    'Download a web article as an EPUB book for distraction-free offline reading.',
+  'library.webArticle.urlLabel': 'Article URL',
+  'library.webArticle.urlPlaceholder': 'https://example.com/article',
+  'library.webArticle.urlHint': 'Only public HTTPS web pages are supported.',
+  'library.webArticle.includeImages': 'Include images for offline reading',
+  'library.webArticle.includeImagesHint':
+    'Downloads up to 25 images (max 10 MB total) into the EPUB.',
+  'library.webArticle.save': 'Save article',
+  'library.webArticle.saving': 'Saving article…',
+  'library.webArticle.cancel': 'Cancel',
+  'library.webArticle.error.empty': 'Enter an article URL.',
+  'library.webArticle.error.invalidUrl':
+    'Enter a valid web address (e.g. https://example.com/article).',
+  'library.webArticle.error.httpsRequired': 'Only HTTPS links are allowed for security.',
+  'library.webArticle.error.blockedAddress':
+    'Local and private network addresses cannot be accessed.',
+  'library.webArticle.error.tooLarge': 'This web page is too large to save (maximum 5 MB).',
+  'library.webArticle.error.unsupportedContentType':
+    'This link does not point to a readable web page (HTML).',
+  'library.webArticle.error.emptyContent':
+    'No readable article content could be extracted from this page.',
+  'library.webArticle.error.httpStatus': 'The website returned an error (HTTP {{status}}).',
+  'library.webArticle.error.network':
+    'Could not download the article. Check your connection and try again.',
+  'library.webArticle.error.generic': 'Could not save the web article. Try again.',
+  'library.webArticle.savedToast': 'Saved «{{title}}» to your library',
 } as const;
 
 export type MessageKey = keyof typeof messagesEn;

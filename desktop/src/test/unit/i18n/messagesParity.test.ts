@@ -334,4 +334,37 @@ describe('i18n es/en parity (REQ-X-Cross-2)', () => {
     expect(messagesEn['addons.readSheet.empty.title']).toBe('No reading access');
     expect(messagesEs['addons.readSheet.empty.title']).toBe('Sin acceso de lectura');
   });
+
+  it('includes the save web article keys in both locales', () => {
+    const webArticleKeys = [
+      'shelf.saveWebArticle',
+      'library.webArticle.title',
+      'library.webArticle.description',
+      'library.webArticle.urlLabel',
+      'library.webArticle.urlPlaceholder',
+      'library.webArticle.urlHint',
+      'library.webArticle.includeImages',
+      'library.webArticle.includeImagesHint',
+      'library.webArticle.save',
+      'library.webArticle.saving',
+      'library.webArticle.cancel',
+      'library.webArticle.error.empty',
+      'library.webArticle.error.invalidUrl',
+      'library.webArticle.error.httpsRequired',
+      'library.webArticle.error.blockedAddress',
+      'library.webArticle.error.tooLarge',
+      'library.webArticle.error.unsupportedContentType',
+      'library.webArticle.error.emptyContent',
+      'library.webArticle.error.httpStatus',
+      'library.webArticle.error.network',
+      'library.webArticle.error.generic',
+      'library.webArticle.savedToast',
+    ] as const;
+
+    for (const key of webArticleKeys) {
+      expect(messagesEn[key]).toBeDefined();
+      expect(messagesEs[key]).toBeDefined();
+      expect(messagesEs[key]).not.toBe(messagesEn[key]);
+    }
+  });
 });

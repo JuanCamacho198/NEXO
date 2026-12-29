@@ -1167,4 +1167,23 @@
     <string name="settings_transcription_plugin_failed">No se pudo descargar el motor de transcripción. Comprueba tu conexión e inténtalo de nuevo.</string>
     <string name="settings_transcription_retry">Reintentar</string>
     <string name="settings_transcription_desktop_only">Solo Desktop</string>
+    <!-- Guardar artículo web ("Read Later") -->
+    <string name="web_article_button_label">Guardar artículo web</string>
+    <string name="web_article_dialog_title">Guardar artículo web</string>
+    <string name="web_article_dialog_subtitle">Convierte cualquier artículo web en un EPUB sin conexión en tu biblioteca.</string>
+    <string name="web_article_url_label">URL del artículo</string>
+    <string name="web_article_url_placeholder">https://ejemplo.com/articulo</string>
+    <string name="web_article_include_images_label">Incluir imágenes sin conexión</string>
+    <string name="web_article_include_images_hint">Descarga hasta 25 imágenes para leer el artículo completo sin conexión.</string>
+    <string name="web_article_save_action">Guardar</string>
+    <string name="web_article_saving_status">Descargando y empaquetando artículo…</string>
+    <string name="web_article_error_invalid_url">Introduce una dirección web válida que empiece con https:// o http://.</string>
+    <string name="web_article_error_blocked_address">No se puede acceder a esta dirección por motivos de seguridad.</string>
+    <string name="web_article_error_network">No se pudo descargar el artículo. Revisa la URL y tu conexión.</string>
+    <string name="web_article_error_not_html">Este enlace no apunta a una página web legible.</string>
+    <string name="web_article_error_too_large">Esta página web es demasiado grande para guardarla.</string>
+    <string name="web_article_error_no_content">No se encontró contenido de artículo legible en esta página.</string>
+    <string name="web_article_error_already_saved">Este artículo ya está en tu biblioteca.</string>
+    <string name="web_article_error_import_failed">No se pudo guardar el artículo en tu biblioteca. Inténtalo de nuevo.</string>
+    <string name="web_article_error_sign_in_required">Inicia sesión para guardar artículos web en tu biblioteca.</string>
 </resources>

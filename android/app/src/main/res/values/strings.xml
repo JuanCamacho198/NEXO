@@ -1163,4 +1163,23 @@
     <string name="settings_transcription_plugin_failed">Could not download the transcription engine. Check your connection and try again.</string>
     <string name="settings_transcription_retry">Retry</string>
     <string name="settings_transcription_desktop_only">Desktop only</string>
+    <!-- Save web article ("Read Later") -->
+    <string name="web_article_button_label">Save web article</string>
+    <string name="web_article_dialog_title">Save web article</string>
+    <string name="web_article_dialog_subtitle">Turn any web article into an offline EPUB in your library.</string>
+    <string name="web_article_url_label">Article URL</string>
+    <string name="web_article_url_placeholder">https://example.com/article</string>
+    <string name="web_article_include_images_label">Include images offline</string>
+    <string name="web_article_include_images_hint">Downloads up to 25 images so the article reads completely offline.</string>
+    <string name="web_article_save_action">Save</string>
+    <string name="web_article_saving_status">Downloading and packaging article…</string>
+    <string name="web_article_error_invalid_url">Enter a valid web address starting with https:// or http://.</string>
+    <string name="web_article_error_blocked_address">This address cannot be accessed for security reasons.</string>
+    <string name="web_article_error_network">Could not download the article. Check the URL and your connection.</string>
+    <string name="web_article_error_not_html">This link does not point to a readable web page.</string>
+    <string name="web_article_error_too_large">This web page is too large to save.</string>
+    <string name="web_article_error_no_content">Could not find readable article content on this page.</string>
+    <string name="web_article_error_already_saved">This article is already in your library.</string>
+    <string name="web_article_error_import_failed">Could not save the article to your library. Try again.</string>
+    <string name="web_article_error_sign_in_required">Sign in to save web articles to your library.</string>
 </resources>

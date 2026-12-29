@@ -1,4 +1,9 @@
-import type { LibraryPort, UpsertBookInput, PerBookSize } from '$lib/shared/ports/LibraryPort';
+import type {
+  ImportWebArticleInput,
+  LibraryPort,
+  UpsertBookInput,
+  PerBookSize,
+} from '$lib/shared/ports/LibraryPort';
 import type {
   BookDto,
   CollectionDto,
@@ -23,6 +28,10 @@ export class TauriLibraryAdapter implements LibraryPort {
 
   scanFolder(path: string): Promise<ScanFolderResult> {
     return tauriClient.scanFolder(path);
+  }
+
+  importWebArticle(input: ImportWebArticleInput): Promise<BookDto> {
+    return tauriClient.importWebArticle(input);
   }
 
   upsertBook(book: UpsertBookInput): Promise<void> {

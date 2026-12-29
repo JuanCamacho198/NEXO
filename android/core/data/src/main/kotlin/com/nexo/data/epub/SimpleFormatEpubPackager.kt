@@ -31,6 +31,7 @@ enum class SimpleBookFormat(
     TXT(sourceTag = "txt", badgeLabel = "TXT"),
     MARKDOWN(sourceTag = "md", badgeLabel = "MD"),
     HTML(sourceTag = "html", badgeLabel = "HTML"),
+    WEB(sourceTag = "web", badgeLabel = "WEB"),
 }
 
 /**
@@ -69,7 +70,9 @@ object SimpleFormatEpubPackager {
             when (format) {
                 SimpleBookFormat.TXT -> TxtConverter.convert(text, safeFallback)
                 SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(text, safeFallback, baseDir)
-                SimpleBookFormat.HTML -> HtmlConverter.convert(text, safeFallback, baseDir)
+                SimpleBookFormat.HTML,
+                SimpleBookFormat.WEB,
+                -> HtmlConverter.convert(text, safeFallback, baseDir)
             }
         val document =
             rawDocument.copy(
@@ -109,6 +112,27 @@ object SimpleFormatEpubPackager {
         val epubBytes = packageToBytes(inputBytes, format, fallbackTitle, baseDir)
         outputFile.parentFile?.mkdirs()
         outputFile.writeBytes(epubBytes)
+    }
+
+    internal fun packageDocumentToBytes(
+        document: PackagedDocument,
+        format: SimpleBookFormat,
+        uidSeed: ByteArray,
+    ): ByteArray {
+        val bookUid = deterministicBookUid(uidSeed)
+        val cover =
+            document.cover
+                ?: PackagedCover(
+                    extension = "png",
+                    mediaType = "image/png",
+                    bytes =
+                        SimpleFormatCoverGenerator.generatePngCover(
+                            title = document.title,
+                            author = document.author ?: document.publisher,
+                            format = format,
+                        ),
+                )
+        return assembleEpub(document, format, bookUid, cover)
     }
 
     internal fun deterministicBookUid(input: ByteArray): String {
@@ -251,6 +275,15 @@ object SimpleFormatEpubPackager {
             appendLine("""    <dc:language>${escapeXml(language)}</dc:language>""")
             document.description?.trim()?.takeIf { it.isNotEmpty() }?.let { description ->
                 appendLine("""    <dc:description>${escapeXml(description)}</dc:description>""")
+            }
+            document.publisher?.trim()?.takeIf { it.isNotEmpty() }?.let { publisher ->
+                appendLine("""    <dc:publisher>${escapeXml(publisher)}</dc:publisher>""")
+            }
+            document.publishedDate?.trim()?.takeIf { it.isNotEmpty() }?.let { date ->
+                appendLine("""    <dc:date>${escapeXml(date)}</dc:date>""")
+            }
+            document.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { source ->
+                appendLine("""    <dc:source>${escapeXml(source)}</dc:source>""")
             }
             appendLine("""    <meta property="dcterms:modified">$modified</meta>""")
             appendLine("""    <meta name="nexo:source-format" content="${escapeXmlAttr(format.sourceTag)}"/>""")
@@ -420,6 +453,9 @@ internal data class PackagedDocument(
     val language: String? = null,
     val description: String? = null,
     val isbn13: String? = null,
+    val publisher: String? = null,
+    val publishedDate: String? = null,
+    val sourceUrl: String? = null,
     val chapters: List<PackagedChapter>,
     val tocEntries: List<TocEntry>,
     val assets: List<PackagedAsset> = emptyList(),

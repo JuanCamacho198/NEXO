@@ -2,7 +2,13 @@
   import { appState } from '$lib/shared/stores/AppState.svelte';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import { bulkImportState } from '$lib/shared/stores/BulkImportDomainState.svelte';
-  import { EditMetadataModal, BulkImportModal, RemoveBookModal } from '$lib/features/library';
+  import {
+    EditMetadataModal,
+    BulkImportModal,
+    RemoveBookModal,
+    SaveWebArticleModal,
+  } from '$lib/features/library';
+  import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import ShelfDetailModal from '$lib/features/library/ShelfDetailModal.svelte';
   import { navigationState } from '$lib/shared/stores/NavigationDomainState.svelte';
   import type { ReaderBook } from '$lib/shared/types';
@@ -219,6 +225,22 @@
   open={libraryState.pendingRemoveBook !== null}
   onClose={() => {
     libraryState.pendingRemoveBook = null;
+  }}
+  t={appState.t}
+/>
+
+<SaveWebArticleModal
+  open={libraryState.isSaveWebArticleOpen}
+  onClose={() => libraryState.closeSaveWebArticleModal()}
+  onSave={(input) => libraryState.importWebArticle(input)}
+  onImported={async (book) => {
+    libraryState.closeSaveWebArticleModal();
+    await appState.loadLibrary();
+    pushToast('success', appState.t('library.webArticle.savedToast', { title: book.title }));
+    const loaded = libraryState.getBookById(book.id);
+    if (loaded) {
+      void appState.startReading(loaded);
+    }
   }}
   t={appState.t}
 />

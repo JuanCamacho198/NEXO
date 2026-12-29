@@ -60,4 +60,14 @@ describe('tauri command wiring compatibility', () => {
     // 3. Re-exported through the outbox feature module.
     expect(outboxRs.includes(symbol)).toBe(true);
   });
+
+  it('registers importWebArticle end-to-end', () => {
+    const mainRs = readFileSync(resolve(root, 'main.rs'), 'utf8');
+    const commandMod = readFileSync(resolve(root, 'commands/mod.rs'), 'utf8');
+    const webArticleRs = readFileSync(resolve(root, 'commands/web_article.rs'), 'utf8');
+    const symbol = 'importWebArticle';
+    expect(mainRs.includes(`commands::${symbol}`)).toBe(true);
+    expect(webArticleRs.includes(`pub async fn ${symbol}`)).toBe(true);
+    expect(commandMod.includes('pub use web_article::*;')).toBe(true);
+  });
 });

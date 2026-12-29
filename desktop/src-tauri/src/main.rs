@@ -299,6 +299,7 @@ fn main() {
             commands::searchBookText,
             commands::hasBookTextIndex,
             commands::importBook,
+            commands::importWebArticle,
             commands::deleteBook,
             commands::saveAudiobookTracks,
             commands::getAudiobookTracks,

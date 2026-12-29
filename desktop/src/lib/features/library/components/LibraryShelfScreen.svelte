@@ -7,6 +7,7 @@
   import EmptyState from '$lib/shared/ui/feedback/EmptyState.svelte';
   import LayoutGrid from 'lucide-svelte/icons/layout-grid';
   import List from 'lucide-svelte/icons/list';
+  import Globe from 'lucide-svelte/icons/globe';
   import ShelfGrid from './ShelfGrid.svelte';
   import ShelfList from './ShelfList.svelte';
   import ShelfDownloadsSection from './ShelfDownloadsSection.svelte';
@@ -33,6 +34,7 @@
     isLoading?: boolean;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onImportBook?: () => void;
+    onSaveWebArticle?: () => void;
     onOpenBook?: (book: ShelfBook) => void;
     onContinueReading?: (book: ShelfBook) => void;
     onToggleFavorite?: (book: ShelfBook) => void;
@@ -50,6 +52,7 @@
     isLoading: isLoadingProp,
     t,
     onImportBook,
+    onSaveWebArticle,
     onOpenBook,
     onContinueReading,
     onToggleFavorite,
@@ -143,6 +146,16 @@
     </div>
     <div class="flex items-center gap-3">
       <SyncStatusChip {t} {onOpenSyncStatus} />
+      {#if onSaveWebArticle}
+        <button
+          type="button"
+          class="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-(--color-edge) bg-(--color-home-card) px-4 text-sm font-semibold text-(--color-primary) transition-colors duration-(--duration-fast) ease-(--ease-smooth) hover:border-(--color-brand)/50 hover:bg-(--color-brand-soft) hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) active:scale-96"
+          onclick={onSaveWebArticle}
+        >
+          <Globe size={15} strokeWidth={1.8} aria-hidden="true" />
+          {t('shelf.saveWebArticle')}
+        </button>
+      {/if}
       {@render importAction('h-11 px-5 text-sm', t('shelf.importBook'), 'library-import')}
     </div>
   </header>

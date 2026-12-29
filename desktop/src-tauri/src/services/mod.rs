@@ -9,3 +9,4 @@ pub mod m4b_chapters;
 pub mod storage_stats;
 pub mod tts_models;
 pub mod tts_runtime;
+pub mod web_article;

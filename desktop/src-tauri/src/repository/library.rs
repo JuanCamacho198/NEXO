@@ -715,6 +715,99 @@ pub fn import_book(
     Ok(book)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn register_web_article_book(
+    repo: &LibraryRepository,
+    app: &tauri::AppHandle,
+    dest_path: &Path,
+    title: &str,
+    author: Option<&str>,
+    language: Option<&str>,
+    description: Option<&str>,
+    publisher: Option<&str>,
+    publication_date: Option<&str>,
+) -> AppResult<BookDto> {
+    let now = Utc::now().to_rfc3339();
+    let book_id = Uuid::new_v4().to_string();
+    let clean_title = {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            "Untitled Article".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let clean_author = author.and_then(normalize_author_name).unwrap_or_default();
+    let clean_lang = language.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let clean_pub_date = publication_date
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.split('T').next().unwrap_or(s).to_string());
+
+    let book = BookDto {
+        id: book_id.clone(),
+        title: clean_title,
+        author: clean_author,
+        file_path: dest_path.to_string_lossy().to_string(),
+        format: BookFormat::Epub.as_str().to_string(),
+        sync_status: "local".to_string(),
+        current_page: 0,
+        total_pages: 0,
+        created_at: now.clone(),
+        updated_at: now,
+        genre: None,
+        language: clean_lang.clone(),
+        publication_date: clean_pub_date.clone(),
+        source_addon_id: None,
+        source_item_id: None,
+        isbn13: None,
+    };
+
+    repo.connection.execute(
+        "INSERT INTO books (id, title, author, file_path, format, sync_status, current_page, total_pages, created_at, updated_at, version, genre, language, publication_date, source_addon_id, source_item_id, isbn13)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, NULL, ?11, ?12, NULL, NULL, NULL)",
+        params![
+            book.id,
+            book.title,
+            book.author,
+            book.file_path,
+            book.format,
+            book.sync_status,
+            book.current_page,
+            book.total_pages,
+            book.created_at,
+            book.updated_at,
+            clean_lang,
+            clean_pub_date,
+        ],
+    )?;
+
+    let descriptive = DescriptiveMetadata {
+        description: description.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        publisher: publisher.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        tags: Vec::new(),
+        chapter_count: 1,
+        series: None,
+        series_index: None,
+    };
+    let _ = super::book_descriptive::store_scanned_metadata(repo, &book.id, &descriptive);
+
+    if let Err(err) = repo.extract_epub_cover(app, dest_path, &book.id) {
+        let _ = repo.log_recoverable_cover_error(
+            app,
+            &format!(
+                "epub_cover_extract_failed book_id={} path={} error={}",
+                book.id,
+                dest_path.display(),
+                err
+            ),
+        );
+    }
+
+    let _ = repo.run_deferred_cover_cleanup(app);
+    Ok(book)
+}
+
 pub fn delete_book(
     repo: &mut LibraryRepository,
     app: tauri::AppHandle,

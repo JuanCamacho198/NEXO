@@ -18,12 +18,16 @@ import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.GetBookProgressUseCase
 import com.nexo.domain.usecase.ImportEpubBookUseCase
+import com.nexo.domain.webarticle.NoOpWebArticleRepository
+import com.nexo.domain.webarticle.SaveWebArticleUseCase
 import com.nexo.presentation.util.StringResolver
 import com.nexo.presentation.viewmodel.library.BookActionStateHolder
 import com.nexo.presentation.viewmodel.library.BookFilterStateHolder
 import com.nexo.presentation.viewmodel.library.BookImportState
 import com.nexo.presentation.viewmodel.library.BookImportStateHolder
 import com.nexo.presentation.viewmodel.library.CatalogPollingHolder
+import com.nexo.presentation.viewmodel.library.SaveWebArticleUiState
+import com.nexo.presentation.viewmodel.library.WebArticleSaveStateHolder
 import com.nexo.presentation.viewmodel.library.isImporting
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
@@ -211,6 +215,7 @@ class LibraryViewModel
         private val readerRepository: ReaderRepository,
         private val getBookProgressUseCase: GetBookProgressUseCase,
         private val activeUser: ActiveUserProvider,
+        private val saveWebArticleUseCase: SaveWebArticleUseCase = SaveWebArticleUseCase(NoOpWebArticleRepository),
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(LibraryUiState())
 
@@ -287,6 +292,14 @@ class LibraryViewModel
          */
         val uiEvent: SharedFlow<UiEvent> = _uiEvent.asSharedFlow()
 
+        private val mutableOpenWebArticleEvents = MutableSharedFlow<Book>(extraBufferCapacity = 1)
+
+        /**
+         * One-shot event emitted when a saved web article finishes importing so
+         * the navigation host can open it directly in the reader.
+         */
+        val openWebArticleEvents: SharedFlow<Book> = mutableOpenWebArticleEvents.asSharedFlow()
+
         // ── Holders ────────────────────────────────────────────────────────
 
         private val bookFilterStateHolder =
@@ -330,6 +343,21 @@ class LibraryViewModel
          * **Initial value**: [BookImportState.Idle].
          */
         val importState: StateFlow<BookImportState> = bookImportStateHolder.state
+
+        private val webArticleSaveStateHolder =
+            WebArticleSaveStateHolder(
+                saveWebArticleUseCase = saveWebArticleUseCase,
+                activeUser = activeUser,
+                scope = viewModelScope,
+                onArticleSaved = { book ->
+                    mutableImportEvents.tryEmit(LibraryImportEvent.Success(book.title))
+                    mutableOpenWebArticleEvents.tryEmit(book)
+                },
+                mainDispatcher = mainDispatcher,
+            )
+
+        /** UI state driving the "Save web article" dialog. */
+        val webArticleState: StateFlow<SaveWebArticleUiState> = webArticleSaveStateHolder.state
 
         private val bookActionStateHolder =
             BookActionStateHolder(
@@ -569,6 +597,18 @@ class LibraryViewModel
          * indefinitely.
          */
         fun resetImportState() = bookImportStateHolder.resetImportState()
+
+        // ── Delegation: Save Web Article ("Read Later") ───────────────────
+
+        fun openSaveWebArticleDialog(initialUrl: String = "") = webArticleSaveStateHolder.open(initialUrl)
+
+        fun dismissSaveWebArticleDialog() = webArticleSaveStateHolder.dismiss()
+
+        fun onWebArticleUrlChanged(url: String) = webArticleSaveStateHolder.onUrlChanged(url)
+
+        fun onWebArticleIncludeImagesChanged(includeImages: Boolean) = webArticleSaveStateHolder.onIncludeImagesChanged(includeImages)
+
+        fun submitSaveWebArticle() = webArticleSaveStateHolder.submit()
 
         // ── Delegation: Actions (Delete / Edit / Share / Status) ──────────
 

@@ -1,4 +1,9 @@
-import type { LibraryPort, UpsertBookInput, PerBookSize } from '$lib/shared/ports/LibraryPort';
+import type {
+  ImportWebArticleInput,
+  LibraryPort,
+  UpsertBookInput,
+  PerBookSize,
+} from '$lib/shared/ports/LibraryPort';
 import type {
   BookDto,
   CollectionDto,
@@ -58,6 +63,46 @@ export class MockLibraryAdapter implements LibraryPort {
   }
   async scanFolder(): Promise<ScanFolderResult> {
     return { files: [], skippedUnsupportedCount: 0, skippedUnreadableCount: 0 };
+  }
+  async importWebArticle(input: ImportWebArticleInput): Promise<BookDto> {
+    const now = new Date().toISOString();
+    const id = `web-${this.#nextId++}`;
+    const title = (() => {
+      try {
+        return new URL(input.url).hostname;
+      } catch {
+        return 'Web Article';
+      }
+    })();
+    const book: BookDto = {
+      id,
+      title,
+      author: '',
+      filePath: `/mock/books/${id}.epub`,
+      format: 'epub',
+      syncStatus: 'local',
+      currentPage: 0,
+      totalPages: 0,
+      createdAt: now,
+      updatedAt: now,
+      genre: null,
+    };
+    this.#books.set(id, {
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      format: book.format,
+      currentPage: 0,
+      totalPages: 0,
+      progressPercentage: 0,
+      coverPath: null,
+      minutesRead: 0,
+      updatedAt: now,
+      createdAt: now,
+      genre: null,
+      filePath: book.filePath,
+    });
+    return book;
   }
   async upsertBook(b: UpsertBookInput): Promise<void> {
     this.#books.set(b.id, toLib(b));

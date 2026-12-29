@@ -339,6 +339,7 @@
                   t={appState.t}
                   onOpenSyncStatus={() => navigationState.navigateToSync()}
                   onImportBook={() => bulkImportState.handleImportFile()}
+                  onSaveWebArticle={() => libraryState.openSaveWebArticleModal()}
                   onOpenBook={(book: Parameters<typeof appState.startReading>[0]) => {
                     void appState.startReading(book);
                   }}

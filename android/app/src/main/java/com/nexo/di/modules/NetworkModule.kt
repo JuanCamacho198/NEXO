@@ -99,6 +99,9 @@ import com.nexo.data.storage.CoverStorage
 import com.nexo.data.sync.DictionarySyncService
 import com.nexo.data.update.AndroidUpdateNetworkGate
 import com.nexo.data.update.UpdateFeedService
+import com.nexo.data.webarticle.KtorWebArticleFetcher
+import com.nexo.data.webarticle.WebArticleFetcher
+import com.nexo.data.webarticle.WebArticleRepositoryImpl
 import com.nexo.di.createInstallDeepLinkController
 import com.nexo.domain.access.LegalAccess
 import com.nexo.domain.connectivity.ConnectivityObserver
@@ -110,6 +113,9 @@ import com.nexo.domain.repository.AuthRepository
 import com.nexo.domain.repository.EmailCodeAuth
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.sync.OutboxDrainScheduler
+import com.nexo.domain.usecase.ImportEpubBookUseCase
+import com.nexo.domain.webarticle.SaveWebArticleUseCase
+import com.nexo.domain.webarticle.WebArticleRepository
 import com.nexo.presentation.navigation.CollectionInstallController
 import com.nexo.presentation.navigation.InstallDeepLinkController
 import dagger.Module
@@ -160,6 +166,7 @@ object NetworkModule {
     const val UPDATE_DOWNLOAD_HTTP_CLIENT = "updateDownloadHttpClient"
     const val TRANSLATION_HTTP_CLIENT = "translationHttpClient"
     const val WIKTIONARY_HTTP_CLIENT = "wiktionaryHttpClient"
+    const val WEB_ARTICLE_HTTP_CLIENT = "webArticleHttpClient"
 
     // ── Session / Drive ─────────────────────────────────────────────────
 
@@ -1185,4 +1192,55 @@ object NetworkModule {
             registry = addonRegistry,
             transport = transport,
         )
+
+    // ── Web Articles ("Read Later") ─────────────────────────────────────
+
+    /**
+     * Dedicated web-article HTTP client with strict anti-SSRF DNS pinning
+     * (`allowLocal = false`), manual redirect handling, and no cookie jar.
+     */
+    @Provides
+    @Singleton
+    @Named(WEB_ARTICLE_HTTP_CLIENT)
+    fun provideWebArticleHttpClient(): HttpClient =
+        HttpClient(OkHttp) {
+            followRedirects = false
+            install(HttpTimeout) {
+                requestTimeoutMillis = REQUEST_TIMEOUT_MILLIS
+                connectTimeoutMillis = CONNECT_TIMEOUT_MILLIS
+                socketTimeoutMillis = SOCKET_TIMEOUT_MILLIS
+            }
+            engine {
+                config {
+                    followRedirects(false)
+                    followSslRedirects(false)
+                    dns(AddonGuardedDns(allowLocal = { false }))
+                }
+            }
+        }
+
+    @Provides
+    @Singleton
+    fun provideWebArticleFetcher(
+        @Named(WEB_ARTICLE_HTTP_CLIENT) client: HttpClient,
+    ): WebArticleFetcher = KtorWebArticleFetcher(client = client)
+
+    @Provides
+    @Singleton
+    fun provideWebArticleRepository(
+        @ApplicationContext context: Context,
+        fetcher: WebArticleFetcher,
+        importEpubBookUseCase: ImportEpubBookUseCase,
+    ): WebArticleRepository =
+        WebArticleRepositoryImpl(
+            fetcher = fetcher,
+            importEpubBookUseCase = importEpubBookUseCase,
+            booksDir = java.io.File(context.filesDir, "books"),
+        )
+
+    @Provides
+    @Singleton
+    fun provideSaveWebArticleUseCase(
+        webArticleRepository: WebArticleRepository,
+    ): SaveWebArticleUseCase = SaveWebArticleUseCase(webArticleRepository = webArticleRepository)
 }

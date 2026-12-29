@@ -58,6 +58,7 @@
     "src/test/unit/components/ReaderWorkspace.test.ts",
     "src/test/unit/components/ReadingStatsPanel.test.ts",
     "src/test/unit/components/SafeCover.test.ts",
+    "src/test/unit/components/SaveWebArticleModal.test.ts",
     "src/test/unit/components/SearchBar.test.ts",
     "src/test/unit/components/SearchPanel.test.ts",
     "src/test/unit/components/SearchPanelLive.test.ts",

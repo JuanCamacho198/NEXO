@@ -83,6 +83,7 @@ pub mod translate;
 pub mod translation;
 pub mod tts;
 pub mod update_feed;
+pub mod web_article;
 pub mod wiktionary;
 
 #[allow(unused_imports)]
@@ -167,6 +168,8 @@ pub use translation::*;
 pub use tts::*;
 #[allow(unused_imports)]
 pub use update_feed::*;
+#[allow(unused_imports)]
+pub use web_article::*;
 #[allow(unused_imports)]
 pub use wiktionary::*;
 

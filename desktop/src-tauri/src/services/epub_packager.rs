@@ -31,6 +31,29 @@ pub struct PackagedMetadata {
     pub language: String,
     pub description: Option<String>,
     pub isbn13: Option<String>,
+    pub source_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WebArticleImage {
+    pub original_url: String,
+    pub media_type: String,
+    pub ext: String,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WebArticleInput {
+    pub source_url: String,
+    pub title: String,
+    pub author: Option<String>,
+    pub site_name: Option<String>,
+    pub language: Option<String>,
+    pub description: Option<String>,
+    pub published_time: Option<String>,
+    pub body_html: String,
+    pub images: Vec<WebArticleImage>,
+    pub cover: Option<WebArticleImage>,
 }
 
 #[derive(Debug, Clone)]
@@ -315,6 +338,167 @@ pub fn package_file_to_epub(
     )?;
 
     Ok(PackagedEpubResult { metadata })
+}
+
+fn prepare_web_article_package(
+    input: &WebArticleInput,
+) -> (String, PackagedMetadata, Vec<Chapter>, Vec<TocEntry>, Vec<EmbeddedAsset>, CoverAsset) {
+    let resolved_title = {
+        let trimmed = input.title.trim();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            url::Url::parse(&input.source_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| "Untitled Article".to_string())
+        }
+    };
+
+    let author = input.author.as_deref().and_then(normalize_author_name).or_else(|| {
+        input.site_name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    });
+
+    let language = input
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "en".to_string());
+
+    let description =
+        input.description.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+
+    let source_url = input.source_url.trim().to_string();
+
+    let cleaned_body = clean_html_with_ammonia(&input.body_html);
+    let mut toc: Vec<TocEntry> = Vec::new();
+    let mut heading_counter = 0usize;
+    let mut assets = AssetCollector::with_remote_images(&input.images);
+
+    let mut body_xhtml = normalize_to_strict_xhtml_for_chapter(
+        &cleaned_body,
+        "ch001.xhtml",
+        &mut toc,
+        &mut heading_counter,
+        &mut assets,
+        false,
+    );
+
+    // Prepend a clean article header with title (when not already the leading H1)
+    // and provenance meta (author, site, date, original link).
+    let mut header_xhtml = String::new();
+    let leading_h1 = extract_first_h1_text(&cleaned_body);
+    let has_matching_h1 =
+        leading_h1.as_deref().is_some_and(|h| h.trim().eq_ignore_ascii_case(resolved_title.trim()));
+    if !has_matching_h1 {
+        header_xhtml.push_str(&format!("<h1>{}</h1>\n", escape_xml(&resolved_title)));
+    }
+    let mut meta_parts: Vec<String> = Vec::new();
+    if let Some(ref a) = author {
+        meta_parts.push(escape_xml(a));
+    }
+    if let Some(site) = input.site_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if author.as_deref().is_none_or(|a| !a.eq_ignore_ascii_case(site)) {
+            meta_parts.push(escape_xml(site));
+        }
+    }
+    if let Some(pub_date) = input.published_time.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    {
+        let date_short = pub_date.split('T').next().unwrap_or(pub_date);
+        meta_parts.push(escape_xml(date_short));
+    }
+    if !meta_parts.is_empty() || !source_url.is_empty() {
+        header_xhtml.push_str("<p class=\"article-meta\">");
+        if !meta_parts.is_empty() {
+            header_xhtml.push_str(&meta_parts.join(" · "));
+            if !source_url.is_empty() {
+                header_xhtml.push_str("<br/>");
+            }
+        }
+        if !source_url.is_empty() {
+            let escaped_url = escape_xml(&source_url);
+            header_xhtml.push_str(&format!("<a href=\"{escaped_url}\">{escaped_url}</a>"));
+        }
+        header_xhtml.push_str("</p>\n<hr/>\n");
+    }
+
+    if !header_xhtml.is_empty() {
+        body_xhtml = format!("{header_xhtml}{body_xhtml}");
+    }
+
+    if toc.is_empty() {
+        toc.push(TocEntry {
+            level: 1,
+            title: resolved_title.clone(),
+            href: "ch001.xhtml".to_string(),
+        });
+    }
+
+    let chapter = Chapter {
+        id: "ch001".to_string(),
+        href: "ch001.xhtml".to_string(),
+        title: resolved_title.clone(),
+        body_xhtml: if body_xhtml.trim().is_empty() { "<p></p>\n".to_string() } else { body_xhtml },
+    };
+
+    let cover = match &input.cover {
+        Some(img) if !img.data.is_empty() => CoverAsset {
+            href: format!("images/cover.{}", img.ext),
+            media_type: img.media_type.clone(),
+            data: img.data.clone(),
+        },
+        _ => generate_typographic_svg_cover_with_badge(&resolved_title, author.as_deref(), "WEB"),
+    };
+
+    let mut id_seed = Vec::with_capacity(source_url.len() + chapter.body_xhtml.len() + 1);
+    id_seed.extend_from_slice(source_url.as_bytes());
+    id_seed.push(b'\n');
+    id_seed.extend_from_slice(chapter.body_xhtml.as_bytes());
+    let book_uuid = deterministic_book_uuid(&id_seed);
+
+    let metadata = PackagedMetadata {
+        title: resolved_title,
+        author,
+        language,
+        description,
+        isbn13: None,
+        source_url: if source_url.is_empty() { None } else { Some(source_url) },
+    };
+
+    (book_uuid, metadata, vec![chapter], toc, assets.into_assets(), cover)
+}
+
+/// Package an extracted web article into a canonical EPUB 3 archive at `dest_path`.
+/// Sets `nexo:source-format="web"`, `<dc:source>`, and uses the downloaded `og:image`
+/// cover when present or a typographic `"WEB"` SVG cover otherwise.
+pub fn package_web_article_to_epub(
+    input: &WebArticleInput,
+    dest_path: &Path,
+) -> AppResult<PackagedEpubResult> {
+    let (book_uuid, metadata, chapters, toc, assets, cover) = prepare_web_article_package(input);
+    write_epub3_archive(dest_path, &book_uuid, "web", &metadata, &chapters, &toc, &assets, &cover)?;
+    Ok(PackagedEpubResult { metadata })
+}
+
+/// Package an extracted web article into an in-memory EPUB 3 archive.
+pub fn package_web_article_to_epub_bytes(
+    input: &WebArticleInput,
+) -> AppResult<(Vec<u8>, PackagedMetadata)> {
+    let (book_uuid, metadata, chapters, toc, assets, cover) = prepare_web_article_package(input);
+    let cursor = write_epub3_archive_to_writer(
+        std::io::Cursor::new(Vec::new()),
+        &book_uuid,
+        "web",
+        &metadata,
+        &chapters,
+        &toc,
+        &assets,
+        &cover,
+    )?;
+    Ok((cursor.into_inner(), metadata))
 }
 
 /// Decode UTF-8 (stripping UTF-8 BOM) with Windows-1252 / ISO-8859-1 fallback,
@@ -1233,6 +1417,7 @@ fn convert_txt(
         language: resolved_language,
         description: None,
         isbn13,
+        source_url: None,
     };
 
     (metadata, chapters, toc)
@@ -1664,6 +1849,7 @@ fn convert_markdown(
         language,
         description: fm.description.filter(|s| !s.is_empty()),
         isbn13,
+        source_url: None,
     };
 
     (metadata, chapters, toc, assets.into_assets(), extracted_cover)
@@ -2104,8 +2290,14 @@ fn convert_html(
         extract_isbn_from_text(&head)
     });
 
-    let metadata =
-        PackagedMetadata { title: resolved_title, author, language, description, isbn13 };
+    let metadata = PackagedMetadata {
+        title: resolved_title,
+        author,
+        language,
+        description,
+        isbn13,
+        source_url: None,
+    };
 
     (metadata, vec![chapter], toc, assets.into_assets(), extracted_cover)
 }
@@ -2363,23 +2555,72 @@ enum ImageResolveOutcome {
     Unresolved,
 }
 
+struct PreloadedRemoteImage {
+    media_type: String,
+    ext: String,
+    data: Vec<u8>,
+}
+
 struct AssetCollector<'a> {
     base_dir: Option<&'a Path>,
     canonical_base: Option<PathBuf>,
     assets: Vec<EmbeddedAsset>,
     dedup: HashMap<String, String>,
+    remote_images: HashMap<String, PreloadedRemoteImage>,
+    drop_unresolved_remote_imgs: bool,
 }
 
 impl<'a> AssetCollector<'a> {
     fn new(base_dir: Option<&'a Path>) -> Self {
         let canonical_base = base_dir.and_then(|d| d.canonicalize().ok());
-        Self { base_dir, canonical_base, assets: Vec::new(), dedup: HashMap::new() }
+        Self {
+            base_dir,
+            canonical_base,
+            assets: Vec::new(),
+            dedup: HashMap::new(),
+            remote_images: HashMap::new(),
+            drop_unresolved_remote_imgs: false,
+        }
+    }
+
+    fn with_remote_images(images: &[WebArticleImage]) -> Self {
+        let mut remote_images = HashMap::with_capacity(images.len());
+        for img in images {
+            if !img.original_url.is_empty() && !img.data.is_empty() {
+                remote_images.insert(
+                    img.original_url.clone(),
+                    PreloadedRemoteImage {
+                        media_type: img.media_type.clone(),
+                        ext: img.ext.clone(),
+                        data: img.data.clone(),
+                    },
+                );
+            }
+        }
+        Self {
+            base_dir: None,
+            canonical_base: None,
+            assets: Vec::new(),
+            dedup: HashMap::new(),
+            remote_images,
+            drop_unresolved_remote_imgs: true,
+        }
     }
 
     fn resolve_and_register(&mut self, raw_src: &str) -> ImageResolveOutcome {
         let trimmed = raw_src.trim();
         if trimmed.is_empty() {
             return ImageResolveOutcome::Unresolved;
+        }
+        if let Some(preloaded) = self.remote_images.get(trimmed) {
+            let digest = Sha256::digest(&preloaded.data);
+            let key = format!("remote:{}:{:x}", preloaded.ext, digest);
+            let media_type = preloaded.media_type.clone();
+            let ext = preloaded.ext.clone();
+            let data = preloaded.data.clone();
+            return ImageResolveOutcome::Embedded(
+                self.register_unique_owned(key, media_type, ext, data),
+            );
         }
         if strip_data_uri_prefix(trimmed).is_some() {
             let Some((media_type, ext, data)) = parse_data_image_uri(trimmed) else {
@@ -2391,6 +2632,9 @@ impl<'a> AssetCollector<'a> {
         }
         let (Some(base), Some(canonical_base)) = (self.base_dir, self.canonical_base.as_ref())
         else {
+            if self.drop_unresolved_remote_imgs {
+                return ImageResolveOutcome::RejectedUnsafe;
+            }
             if lexically_escapes_base(trimmed) {
                 return ImageResolveOutcome::RejectedUnsafe;
             }
@@ -2417,18 +2661,23 @@ impl<'a> AssetCollector<'a> {
         ext: &'static str,
         data: Vec<u8>,
     ) -> String {
+        self.register_unique_owned(key, media_type.to_string(), ext.to_string(), data)
+    }
+
+    fn register_unique_owned(
+        &mut self,
+        key: String,
+        media_type: String,
+        ext: String,
+        data: Vec<u8>,
+    ) -> String {
         if let Some(existing_href) = self.dedup.get(&key) {
             return existing_href.clone();
         }
         let index = self.assets.len() + 1;
         let id = format!("img-{:03}", index);
         let href = format!("images/{}.{}", id, ext);
-        self.assets.push(EmbeddedAsset {
-            id,
-            href: href.clone(),
-            media_type: media_type.to_string(),
-            data,
-        });
+        self.assets.push(EmbeddedAsset { id, href: href.clone(), media_type, data });
         self.dedup.insert(key, href.clone());
         href
     }
@@ -2492,6 +2741,14 @@ fn generate_typographic_svg_cover(
     title: &str,
     author: Option<&str>,
     format: ImportableFormat,
+) -> CoverAsset {
+    generate_typographic_svg_cover_with_badge(title, author, source_format_badge(format))
+}
+
+fn generate_typographic_svg_cover_with_badge(
+    title: &str,
+    author: Option<&str>,
+    badge: &str,
 ) -> CoverAsset {
     struct Palette {
         bg_top: &'static str,
@@ -2581,7 +2838,6 @@ fn generate_typographic_svg_cover(
         (32usize, 42usize, 23usize)
     };
     let title_lines = wrap_cover_text(clean_title, max_chars, 5);
-    let badge = source_format_badge(format);
 
     let title_block_height = title_lines.len() * line_height;
     let title_start_y = 330usize.saturating_sub(title_block_height / 3);
@@ -2775,14 +3031,16 @@ fn normalize_to_strict_xhtml_for_chapter(
                     }
                 }
 
-                // Rewrite embedded local / data: URI images on <img> tags.
+                // Rewrite embedded local / data: URI / preloaded remote images on <img> tags.
                 if tag_name == "img" {
                     let mut drop_src = false;
+                    let mut has_embedded_src = false;
                     if let Some((_, src_val)) = dedup_attrs.iter_mut().find(|(k, _)| k == "src") {
                         let decoded_src = decode_entities_to_plain_text(src_val);
                         match assets.resolve_and_register(&decoded_src) {
                             ImageResolveOutcome::Embedded(new_href) => {
                                 *src_val = new_href;
+                                has_embedded_src = true;
                             }
                             ImageResolveOutcome::RejectedUnsafe => {
                                 drop_src = true;
@@ -2791,6 +3049,11 @@ fn normalize_to_strict_xhtml_for_chapter(
                         }
                     }
                     if drop_src {
+                        if assets.drop_unresolved_remote_imgs && !has_embedded_src {
+                            // Omit unresolved remote <img> tags in offline web-article EPUBs so
+                            // reading never triggers external requests or renders broken image icons.
+                            continue;
+                        }
                         dedup_attrs.retain(|(k, _)| k != "src");
                     }
                 }
@@ -3103,6 +3366,9 @@ fn build_content_opf(
             "    <dc:description>{}</dc:description>\n",
             escape_xml(description)
         ));
+    }
+    if let Some(source_url) = &metadata.source_url {
+        xml.push_str(&format!("    <dc:source>{}</dc:source>\n", escape_xml(source_url)));
     }
     xml.push_str(&format!("    <meta property=\"dcterms:modified\">{}</meta>\n", modified));
     xml.push_str("    <meta name=\"cover\" content=\"cover-image\"/>\n");

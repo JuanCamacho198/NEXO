@@ -33,10 +33,16 @@ export type UpsertBookInput = {
   sourceItemId?: string | null;
 };
 
+export type ImportWebArticleInput = {
+  url: string;
+  includeImages?: boolean;
+};
+
 export interface LibraryPort {
   listLibraryBooks(responseVersion?: number): Promise<LibraryBookDto[]>;
   listBooks(): Promise<BookDto[]>;
   scanFolder(path: string): Promise<ScanFolderResult>;
+  importWebArticle(input: ImportWebArticleInput): Promise<BookDto>;
   upsertBook(book: UpsertBookInput): Promise<void>;
   hideBook(bookId: string): Promise<void>;
   updateBookDescriptiveMetadata(

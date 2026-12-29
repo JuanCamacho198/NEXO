@@ -2509,4 +2509,36 @@ export const messagesEs: Record<MessageKey, string> = {
   'highlightsExport.settingsCardDescription':
     'Guarda o copia tus subrayados en Markdown o texto plano con notas, colores y etiquetas.',
   'highlightsExport.settingsCardButton': 'Exportar',
+
+  // Guardar artículo web ("Read Later")
+  'shelf.saveWebArticle': 'Guardar artículo web',
+  'library.webArticle.title': 'Guardar artículo web',
+  'library.webArticle.description':
+    'Descarga un artículo web como libro EPUB para leer sin distracciones ni conexión.',
+  'library.webArticle.urlLabel': 'URL del artículo',
+  'library.webArticle.urlPlaceholder': 'https://ejemplo.com/articulo',
+  'library.webArticle.urlHint': 'Solo se admiten páginas web públicas por HTTPS.',
+  'library.webArticle.includeImages': 'Incluir imágenes para lectura sin conexión',
+  'library.webArticle.includeImagesHint':
+    'Descarga hasta 25 imágenes (máx. 10 MB en total) dentro del EPUB.',
+  'library.webArticle.save': 'Guardar artículo',
+  'library.webArticle.saving': 'Guardando artículo…',
+  'library.webArticle.cancel': 'Cancelar',
+  'library.webArticle.error.empty': 'Escribe la URL de un artículo.',
+  'library.webArticle.error.invalidUrl':
+    'Escribe una dirección web válida (ej. https://ejemplo.com/articulo).',
+  'library.webArticle.error.httpsRequired': 'Solo se permiten enlaces HTTPS por seguridad.',
+  'library.webArticle.error.blockedAddress':
+    'No se puede acceder a direcciones locales o de red privada.',
+  'library.webArticle.error.tooLarge':
+    'Esta página web es demasiado grande para guardarla (máximo 5 MB).',
+  'library.webArticle.error.unsupportedContentType':
+    'Este enlace no apunta a una página web legible (HTML).',
+  'library.webArticle.error.emptyContent':
+    'No se pudo extraer contenido de lectura de esta página.',
+  'library.webArticle.error.httpStatus': 'El sitio web devolvió un error (HTTP {{status}}).',
+  'library.webArticle.error.network':
+    'No se pudo descargar el artículo. Revisa tu conexión e inténtalo de nuevo.',
+  'library.webArticle.error.generic': 'No se pudo guardar el artículo web. Inténtalo de nuevo.',
+  'library.webArticle.savedToast': '«{{title}}» guardado en tu biblioteca',
 };
