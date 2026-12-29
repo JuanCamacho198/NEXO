@@ -137,4 +137,76 @@ class WebArticleExtractorTest {
             WebArticleExtractor.findAmpHtmlUrl(htmlWithUnsafeAmp, "https://news.example.com/story-42"),
         )
     }
+
+    @Test
+    fun `prefers main h1 over earlier site header h1 in mdBook layout`() {
+        val mdBookHtml =
+            """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <title>What Is Ownership? - The Rust Programming Language</title>
+            </head>
+            <body>
+              <div id="menu-bar" class="menu-bar">
+                <h1 class="menu-title">The Rust Programming Language</h1>
+              </div>
+              <div id="content" class="content">
+                <main>
+                  <h1><a class="header" href="#what-is-ownership">What Is Ownership?</a></h1>
+                  <p>
+                    Ownership is Rust's most unique feature and has deep implications for the rest of
+                    the language. It enables Rust to make memory safety guarantees without needing a
+                    garbage collector, so it is important to understand how ownership works.
+                  </p>
+                  <p>
+                    In this chapter, we will talk about ownership as well as several related features:
+                    borrowing, slices, and how Rust lays data out in memory.
+                  </p>
+                </main>
+              </div>
+            </body>
+            </html>
+            """.trimIndent()
+
+        val extracted =
+            WebArticleExtractor.extract(
+                mdBookHtml,
+                "https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html",
+            )
+
+        assertEquals("What Is Ownership?", extracted.title)
+    }
+
+    @Test
+    fun `prefers article h1 over earlier main h1 and ignores blank headings`() {
+        val html =
+            """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <title>Docs</title>
+            </head>
+            <body>
+              <header><h1>Site Banner Title</h1></header>
+              <main>
+                <h1>Documentation Portal</h1>
+                <article>
+                  <h1>   </h1>
+                  <h1>Deep Dive Into Lifetimes</h1>
+                  <p>
+                    Lifetimes are another kind of generic that we have already been using in Rust.
+                    Rather than ensuring that a type has the behavior we want, lifetimes ensure that
+                    references are valid as long as we need them to be across function boundaries.
+                  </p>
+                </article>
+              </main>
+            </body>
+            </html>
+            """.trimIndent()
+
+        val extracted = WebArticleExtractor.extract(html, "https://docs.example.com/lifetimes")
+
+        assertEquals("Deep Dive Into Lifetimes", extracted.title)
+    }
 }

@@ -396,7 +396,9 @@ object WebArticleExtractor {
                 jsonLd.title,
                 metaContent(doc, "meta[property~=(?i)^og:title$]"),
                 metaContent(doc, "meta[name~=(?i)^twitter:title$]"),
-                doc.selectFirst("article h1, main h1, h1")?.text(),
+                firstNonBlankText(doc, "article h1"),
+                firstNonBlankText(doc, "main h1"),
+                firstNonBlankText(doc, "h1"),
                 stripSiteSuffix(doc.title(), siteName),
             )
         for (candidate in candidates) {
@@ -407,6 +409,11 @@ object WebArticleExtractor {
         }
         return hostFallbackTitle(sourceUrl)
     }
+
+    private fun firstNonBlankText(
+        doc: Document,
+        selector: String,
+    ): String? = doc.select(selector).firstNotNullOfOrNull { cleanText(it.text()) }
 
     private fun stripSiteSuffix(
         rawTitle: String?,
