@@ -320,11 +320,6 @@ class ZipEpubParserService : EpubParserService {
         }
     }
 
-    private fun normalizeSeriesIndex(raw: String?): String? {
-        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return if (trimmed.endsWith(".0")) trimmed.removeSuffix(".0") else trimmed
-    }
-
     /**
      * Extracts ISBN-13 from `<dc:identifier>` elements, prioritizing elements
      * explicitly marked with `opf:scheme="ISBN"`, `urn:isbn:`, or an ISBN id.

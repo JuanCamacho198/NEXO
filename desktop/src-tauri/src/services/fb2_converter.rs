@@ -23,7 +23,9 @@ use quick_xml::Reader;
 use zip::ZipArchive;
 
 use crate::error::{AppError, AppResult};
-use crate::services::book_metadata::{decode_html_xml_entities, normalize_author_name};
+use crate::services::book_metadata::{
+    decode_html_xml_entities, normalize_author_name, normalize_series_index,
+};
 use crate::services::epub_packager::{
     decode_base64, detect_image_media_type, escape_xml, Chapter, ConvertedDocument, CoverAsset,
     EmbeddedAsset, PackagedMetadata, TocEntry, MAX_EMBEDDED_IMAGE_BYTES,
@@ -255,6 +257,8 @@ struct ParsedFb2 {
     annotation: String,
     language: Option<String>,
     isbn13: Option<String>,
+    series: Option<String>,
+    series_index: Option<String>,
     cover_ref: Option<String>,
     bodies: Vec<Fb2BodyNode>,
     binaries: HashMap<String, Fb2Binary>,
@@ -297,6 +301,8 @@ fn parse_fb2_xml(xml: &str) -> AppResult<ParsedFb2> {
     let mut annotation = String::new();
     let mut language: Option<String> = None;
     let mut isbn13: Option<String> = None;
+    let mut series: Option<String> = None;
+    let mut series_index: Option<String> = None;
     let mut cover_ref: Option<String> = None;
     let mut bodies: Vec<Fb2BodyNode> = Vec::new();
     let mut binaries: HashMap<String, Fb2Binary> = HashMap::new();
@@ -368,6 +374,17 @@ fn parse_fb2_xml(xml: &str) -> AppResult<ParsedFb2> {
                         "coverpage" if in_title_info => in_coverpage = true,
                         "annotation" if in_title_info => in_annotation = true,
                         "author" if in_title_info => current_author = Some(Fb2Author::default()),
+                        "sequence" if in_title_info && series.is_none() => {
+                            if let Some(name) = get_attr_local(e, "name")
+                                .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+                                .filter(|v| !v.is_empty())
+                            {
+                                series = Some(name);
+                                series_index = get_attr_local(e, "number")
+                                    .map(|v| normalize_series_index(&v))
+                                    .filter(|v| !v.is_empty());
+                            }
+                        }
                         "image" if in_coverpage && cover_ref.is_none() => {
                             if let Some(href) = get_attr_local(e, "href") {
                                 let clean = href.trim().trim_start_matches('#').to_string();
@@ -437,6 +454,16 @@ fn parse_fb2_xml(xml: &str) -> AppResult<ParsedFb2> {
                             if !clean.is_empty() {
                                 cover_ref = Some(clean);
                             }
+                        }
+                    } else if tag == "sequence" && in_title_info && series.is_none() {
+                        if let Some(name) = get_attr_local(e, "name")
+                            .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+                            .filter(|v| !v.is_empty())
+                        {
+                            series = Some(name);
+                            series_index = get_attr_local(e, "number")
+                                .map(|v| normalize_series_index(&v))
+                                .filter(|v| !v.is_empty());
                         }
                     }
                     continue;
@@ -685,7 +712,18 @@ fn parse_fb2_xml(xml: &str) -> AppResult<ParsedFb2> {
         ));
     }
 
-    Ok(ParsedFb2 { title, authors, annotation, language, isbn13, cover_ref, bodies, binaries })
+    Ok(ParsedFb2 {
+        title,
+        authors,
+        annotation,
+        language,
+        isbn13,
+        series,
+        series_index,
+        cover_ref,
+        bodies,
+        binaries,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1441,8 +1479,15 @@ fn assemble_fb2_document(parsed: ParsedFb2, fallback_title: &str) -> AppResult<C
         extract_isbn_from_text(&scan)
     });
 
-    let metadata =
-        PackagedMetadata { title: resolved_title, author, language, description, isbn13 };
+    let metadata = PackagedMetadata {
+        title: resolved_title,
+        author,
+        language,
+        description,
+        isbn13,
+        series: parsed.series,
+        series_index: parsed.series_index,
+    };
 
     Ok(ConvertedDocument { metadata, chapters, toc, assets: registry.assets, cover })
 }
@@ -1611,6 +1656,60 @@ mod tests {
         .expect("package fb2.zip");
         let doc = EpubDoc::from_reader(Cursor::new(epub_bytes)).expect("valid epub");
         assert_eq!(doc.mdata("title").unwrap().value, "War and Peace");
+    }
+
+    #[test]
+    fn extracts_sequence_series_and_emits_epub3_collection_metadata() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+  <description>
+    <title-info>
+      <author>
+        <first-name>J. R. R.</first-name>
+        <last-name>Tolkien</last-name>
+      </author>
+      <book-title>The Fellowship of the Ring</book-title>
+      <lang>en</lang>
+      <sequence name="The Lord of the Rings" number="01"/>
+    </title-info>
+  </description>
+  <body>
+    <section>
+      <title><p>A Long-expected Party</p></title>
+      <p>When Mr. Bilbo Baggins of Bag End announced that he would shortly be celebrating his eleventy-first birthday.</p>
+    </section>
+  </body>
+</FictionBook>"#;
+
+        let converted = convert_fb2_bytes(xml.as_bytes(), "fallback").unwrap();
+        assert_eq!(converted.metadata.series.as_deref(), Some("The Lord of the Rings"));
+        assert_eq!(converted.metadata.series_index.as_deref(), Some("1"));
+
+        let epub_bytes =
+            package_bytes_to_epub_bytes(xml.as_bytes(), ImportableFormat::Fb2, "fallback", None)
+                .expect("package fb2 with sequence");
+
+        // Verify OPF contains EPUB 3 belongs-to-collection + group-position.
+        let mut zip = ZipArchive::new(Cursor::new(&epub_bytes)).expect("valid epub zip");
+        let mut opf = String::new();
+        zip.by_name("OEBPS/content.opf").unwrap().read_to_string(&mut opf).unwrap();
+        assert!(opf.contains(
+            r##"<meta property="belongs-to-collection" id="collection-1">The Lord of the Rings</meta>"##
+        ));
+        assert!(opf.contains(
+            r##"<meta refines="#collection-1" property="collection-type">series</meta>"##
+        ));
+        assert!(
+            opf.contains(r##"<meta refines="#collection-1" property="group-position">1</meta>"##)
+        );
+
+        // Verify local metadata extractor reads series + appends series tag.
+        let extracted =
+            crate::services::book_metadata::extract_epub_metadata_from_bytes(&epub_bytes)
+                .expect("extract epub metadata");
+        assert_eq!(extracted.series.as_deref(), Some("The Lord of the Rings"));
+        assert_eq!(extracted.series_index.as_deref(), Some("1"));
+        assert!(extracted.tags.iter().any(|t| t == "The Lord of the Rings #1"));
     }
 
     #[test]

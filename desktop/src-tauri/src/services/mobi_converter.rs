@@ -25,7 +25,7 @@ use regex::Regex;
 
 use crate::error::{AppError, AppResult};
 use crate::services::book_metadata::{
-    clean_html_description, decode_html_xml_entities, normalize_author_name,
+    clean_html_description, decode_html_xml_entities, normalize_author_name, normalize_series_index,
 };
 use crate::services::epub_packager::{
     clean_html_with_ammonia, convert_txt_body_to_chapters, detect_image_media_type, escape_xml,
@@ -130,6 +130,8 @@ struct ExthData {
     publisher: Option<String>,
     description: Option<String>,
     isbn13: Option<String>,
+    series: Option<String>,
+    series_index: Option<String>,
     kf8_boundary: Option<u32>,
     cover_offset: Option<u32>,
     thumbnail_offset: Option<u32>,
@@ -151,6 +153,7 @@ struct MobiSectionHeader {
     huff_record_count: usize,
     extra_data_flags: u32,
     fdst_index: Option<usize>,
+    frag_index: Option<usize>,
     exth: ExthData,
 }
 
@@ -183,6 +186,7 @@ fn parse_mobi_section_header(rec0: &[u8]) -> AppResult<MobiSectionHeader> {
         huff_record_count: 0,
         extra_data_flags: 0,
         fdst_index: None,
+        frag_index: None,
         exth: ExthData::default(),
     };
 
@@ -248,6 +252,15 @@ fn parse_mobi_section_header(rec0: &[u8]) -> AppResult<MobiSectionHeader> {
         }
     }
 
+    // KF8 FRAG/DIV INDX table index lives at offset 248 inside record 0 when file_version >= 8.
+    if header.file_version >= 8 && mobi_header_len >= 236 {
+        if let Some(frag) = read_be_u32(rec0, 248) {
+            if frag != NO_INDEX && frag > 0 {
+                header.frag_index = Some(frag as usize);
+            }
+        }
+    }
+
     if (exth_flags & 0x40) != 0 {
         if let Some(exth_start) = 16usize.checked_add(mobi_header_len) {
             if exth_start + 12 <= rec0.len() && &rec0[exth_start..exth_start + 4] == b"EXTH" {
@@ -296,6 +309,13 @@ fn parse_exth(slice: &[u8], text_encoding: u32) -> ExthData {
             104 if exth.isbn13.is_none() => {
                 let raw = decode_mobi_string(data, text_encoding);
                 exth.isbn13 = normalize_isbn_candidate(&raw);
+            }
+            105 if exth.series.is_none() => {
+                let raw = decode_mobi_string(data, text_encoding);
+                if let Some((series_name, series_idx)) = parse_explicit_series_tag(&raw) {
+                    exth.series = Some(series_name);
+                    exth.series_index = series_idx;
+                }
             }
             121 if data.len() >= 4 => {
                 let val = read_be_u32(data, 0).unwrap();
@@ -873,17 +893,27 @@ pub(crate) fn convert_mobi_bytes(
     }
 
     // Prefer KF8 when present and decodable, falling back to primary MOBI6 section.
-    let (active_header, raw_text_bytes) = if let Some((kf8_idx, ref kf8_hdr)) = kf8_section {
-        match decompress_section_text(&pdb.records, kf8_idx, kf8_hdr) {
-            Ok(kf8_bytes) if !kf8_bytes.is_empty() => (kf8_hdr, kf8_bytes),
-            _ => {
-                let primary_bytes = decompress_section_text(&pdb.records, 0, &primary)?;
-                (&primary, primary_bytes)
+    let (active_header_idx, active_header, raw_text_bytes) =
+        if let Some((kf8_idx, ref kf8_hdr)) = kf8_section {
+            match decompress_section_text(&pdb.records, kf8_idx, kf8_hdr) {
+                Ok(kf8_bytes) if !kf8_bytes.is_empty() => (kf8_idx, kf8_hdr, kf8_bytes),
+                _ => {
+                    let primary_bytes = decompress_section_text(&pdb.records, 0, &primary)?;
+                    (0, &primary, primary_bytes)
+                }
             }
-        }
+        } else {
+            let primary_bytes = decompress_section_text(&pdb.records, 0, &primary)?;
+            (0, &primary, primary_bytes)
+        };
+
+    let frag_offsets = if active_header.file_version >= 8 {
+        active_header
+            .frag_index
+            .map(|frag_rel| parse_kf8_frag_offsets(&pdb.records, active_header_idx, frag_rel))
+            .unwrap_or_default()
     } else {
-        let primary_bytes = decompress_section_text(&pdb.records, 0, &primary)?;
-        (&primary, primary_bytes)
+        Vec::new()
     };
 
     // Merge metadata (prefer EXTH 503 > full_name > PDB name > fallback).
@@ -933,22 +963,624 @@ pub(crate) fn convert_mobi_bytes(
     let mut image_store = MobiImageStore::new(&pdb.records, first_image_index);
     let cover = image_store.resolve_cover(cover_offset, thumb_offset);
 
-    let decoded_html = decode_mobi_string(&raw_text_bytes, active_header.text_encoding)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
+    let decoded_raw = decode_mobi_string(&raw_text_bytes, active_header.text_encoding);
 
-    let (chapters, toc) = build_mobi_chapters(&decoded_html, &title, &mut image_store);
+    // Extract series from EXTH 105, HTML <head> meta tags, or title/subtitle patterns.
+    let (series, series_index) = primary
+        .exth
+        .series
+        .clone()
+        .map(|s| (s, primary.exth.series_index.clone()))
+        .or_else(|| {
+            kf8_hdr_opt
+                .and_then(|h| h.exth.series.clone().map(|s| (s, h.exth.series_index.clone())))
+        })
+        .or_else(|| extract_series_from_html_head(&decoded_raw))
+        .or_else(|| extract_series_from_title(&title))
+        .map(|(s, idx)| (Some(s), idx))
+        .unwrap_or((None, None));
+
+    let (chapters, toc) =
+        build_mobi_chapters(&decoded_raw, &title, &mut image_store, &frag_offsets);
 
     let final_isbn = isbn13.or_else(|| {
-        let plain = strip_tags_to_plain_text(&decoded_html);
+        let plain = strip_tags_to_plain_text(&decoded_raw);
         let head: String = plain.chars().take(15_000).collect();
         extract_isbn_from_text(&head)
     });
 
-    let metadata =
-        PackagedMetadata { title, author: authors, language, description, isbn13: final_isbn };
+    let metadata = PackagedMetadata {
+        title,
+        author: authors,
+        language,
+        description,
+        isbn13: final_isbn,
+        series,
+        series_index,
+    };
 
     Ok(ConvertedDocument { metadata, chapters, toc, assets: image_store.assets, cover })
+}
+
+// ─── Series Extraction (EXTH / HTML <head> / Title Patterns) ─────────────────
+
+fn parse_explicit_series_tag(raw: &str) -> Option<(String, Option<String>)> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("series:")
+        .or_else(|| trimmed.strip_prefix("Series:"))
+        .or_else(|| trimmed.strip_prefix("SERIES:"))
+        .or_else(|| trimmed.strip_prefix("serie:"))
+        .or_else(|| trimmed.strip_prefix("Serie:"))
+        .or_else(|| trimmed.strip_prefix("SERIE:"))?
+        .trim();
+    if rest.is_empty() {
+        return None;
+    }
+    split_series_name_and_index(rest)
+}
+
+fn split_series_name_and_index(raw: &str) -> Option<(String, Option<String>)> {
+    static SERIES_NUM_RE: OnceLock<Regex> = OnceLock::new();
+    let re = SERIES_NUM_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)^(.+?)(?:,?\s*(?:#|book|vol\.?|volume|libro|tomo|parte|part|no\.?|n[úu]m\.?|n°)\s*|\s+)(\d+(?:\.\d+)?)$",
+        )
+        .unwrap()
+    });
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(caps) = re.captures(trimmed) {
+        let name = caps[1].trim().trim_end_matches([',', '-', '–', '—', ':']).trim();
+        let idx = normalize_series_index(&caps[2]);
+        if !name.is_empty() {
+            return Some((name.to_string(), (!idx.is_empty()).then_some(idx)));
+        }
+    }
+    Some((trimmed.to_string(), None))
+}
+
+fn extract_series_from_html_head(raw_html: &str) -> Option<(String, Option<String>)> {
+    static HEAD_RE: OnceLock<Regex> = OnceLock::new();
+    static META_RE: OnceLock<Regex> = OnceLock::new();
+    static NAME_RE: OnceLock<Regex> = OnceLock::new();
+    static CONTENT_RE: OnceLock<Regex> = OnceLock::new();
+
+    let head_re = HEAD_RE.get_or_init(|| Regex::new(r"(?is)<head\b[^>]*>(.*?)</head>").unwrap());
+    let meta_re = META_RE.get_or_init(|| Regex::new(r"(?is)<meta\b[^>]*>").unwrap());
+    let name_re =
+        NAME_RE.get_or_init(|| Regex::new(r#"(?i)\bname\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
+    let content_re = CONTENT_RE
+        .get_or_init(|| Regex::new(r#"(?i)\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
+
+    let head = head_re.captures(raw_html).and_then(|c| c.get(1))?.as_str();
+    let mut series: Option<String> = None;
+    let mut series_index: Option<String> = None;
+
+    for m in meta_re.find_iter(head) {
+        let tag = m.as_str();
+        let name = name_re
+            .captures(tag)
+            .and_then(|c| c.get(1).or_else(|| c.get(2)))
+            .map(|v| v.as_str().trim().to_ascii_lowercase());
+        let content = content_re
+            .captures(tag)
+            .and_then(|c| c.get(1).or_else(|| c.get(2)))
+            .map(|v| decode_html_xml_entities(v.as_str()).trim().to_string())
+            .filter(|v| !v.is_empty());
+
+        match (name.as_deref(), content) {
+            (Some("calibre:series") | Some("series"), Some(v)) if series.is_none() => {
+                series = Some(v);
+            }
+            (Some("calibre:series_index") | Some("series_index"), Some(v))
+                if series_index.is_none() =>
+            {
+                let norm = normalize_series_index(&v);
+                if !norm.is_empty() {
+                    series_index = Some(norm);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    series.map(|s| (s, series_index))
+}
+
+fn extract_series_from_title(title: &str) -> Option<(String, Option<String>)> {
+    static PAREN_SERIES_RE: OnceLock<Regex> = OnceLock::new();
+    static BRACKET_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
+    static SUBTITLE_SERIES_RE: OnceLock<Regex> = OnceLock::new();
+    static SUBTITLE_OF_RE: OnceLock<Regex> = OnceLock::new();
+
+    // e.g. "Dune Messiah (Dune Chronicles, Book 2)" or "Foundation (Foundation #1)"
+    let paren_re = PAREN_SERIES_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)[\(\[]\s*([^\(\)\[\]]+?)(?:,\s*|\s+)(?:#|book|vol\.?|volume|libro|tomo|parte|part|no\.?|n[úu]m\.?|n°)\s*(\d+(?:\.\d+)?)\s*[\)\]]\s*$",
+        )
+        .unwrap()
+    });
+    // e.g. "[Foundation 01] Foundation" or "Foundation [Foundation 01]"
+    let bracket_re = BRACKET_PREFIX_RE.get_or_init(|| {
+        Regex::new(r"(?i)\[\s*([^\[\]]+?)\s+(?:#\s*)?(\d+(?:\.\d+)?)\s*\]").unwrap()
+    });
+    // e.g. "Dune Messiah: Dune Chronicles, Book 2"
+    let subtitle_re = SUBTITLE_SERIES_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i):\s*([^:]+?)(?:,\s*|\s+)(?:#|book|vol\.?|volume|libro|tomo|parte|part)\s*(\d+(?:\.\d+)?)\s*$",
+        )
+        .unwrap()
+    });
+    // e.g. "The Eye of the World: Book 1 of The Wheel of Time" / "Libro 1 de ..."
+    let subtitle_of_re = SUBTITLE_OF_RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?::|\()\s*(?:book|vol\.?|volume|libro|tomo)\s+(\d+(?:\.\d+)?)\s+(?:of|de)\s+([^\)\(:]+?)\s*\)?\s*$",
+        )
+        .unwrap()
+    });
+
+    let trimmed = title.trim();
+
+    if let Some(caps) = paren_re.captures(trimmed) {
+        let name = caps[1].trim().trim_end_matches([',', '-', '–', '—', ':']).trim();
+        let idx = normalize_series_index(&caps[2]);
+        if is_valid_series_name(name) {
+            return Some((name.to_string(), (!idx.is_empty()).then_some(idx)));
+        }
+    }
+
+    if let Some(caps) = subtitle_of_re.captures(trimmed) {
+        let idx = normalize_series_index(&caps[1]);
+        let name = caps[2].trim().trim_end_matches([',', '-', '–', '—', ':']).trim();
+        if is_valid_series_name(name) {
+            return Some((name.to_string(), (!idx.is_empty()).then_some(idx)));
+        }
+    }
+
+    if let Some(caps) = subtitle_re.captures(trimmed) {
+        let name = caps[1].trim().trim_end_matches([',', '-', '–', '—', ':']).trim();
+        let idx = normalize_series_index(&caps[2]);
+        if is_valid_series_name(name) {
+            return Some((name.to_string(), (!idx.is_empty()).then_some(idx)));
+        }
+    }
+
+    if let Some(caps) = bracket_re.captures(trimmed) {
+        let name = caps[1].trim().trim_end_matches([',', '-', '–', '—', ':']).trim();
+        let idx = normalize_series_index(&caps[2]);
+        if is_valid_series_name(name) {
+            return Some((name.to_string(), (!idx.is_empty()).then_some(idx)));
+        }
+    }
+
+    None
+}
+
+fn is_valid_series_name(name: &str) -> bool {
+    if name.len() < 2 || name.len() > 80 {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("edition")
+        || lower.contains("edición")
+        || lower.contains("edicion")
+        || lower.starts_with("v") && name[1..].chars().all(|c| c.is_ascii_digit() || c == '.')
+        || name.chars().all(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    name.chars().any(|c| c.is_alphabetic())
+}
+
+// ─── KF8 FRAG Table & Internal Link / Footnote Resolution ───────────────────
+
+/// Parse the KF8 FRAG/DIV `INDX` table to obtain the 0-based byte offset in
+/// flow 0 for each fragment (`fid`), used to resolve `kindle:pos:fid:XXXX:off:YYYY`.
+fn parse_kf8_frag_offsets(
+    records: &[&[u8]],
+    header_record_idx: usize,
+    frag_rel: usize,
+) -> Vec<usize> {
+    let Some(primary_idx) = header_record_idx.checked_add(frag_rel) else {
+        return Vec::new();
+    };
+    let Some(primary_rec) = records.get(primary_idx) else {
+        return Vec::new();
+    };
+    if primary_rec.len() < 28 || &primary_rec[0..4] != b"INDX" {
+        return Vec::new();
+    }
+    let index_count = read_be_u32(primary_rec, 24).unwrap_or(0) as usize;
+    let mut offsets = Vec::new();
+
+    for sec_i in 1..=index_count {
+        let Some(sec_rec) = records.get(primary_idx + sec_i) else {
+            break;
+        };
+        if sec_rec.len() < 28 || &sec_rec[0..4] != b"INDX" {
+            continue;
+        }
+        let idxt_start = read_be_u32(sec_rec, 20).unwrap_or(0) as usize;
+        let entry_count = read_be_u32(sec_rec, 24).unwrap_or(0) as usize;
+        let Some(table_end) =
+            idxt_start.checked_add(4).and_then(|v| v.checked_add(entry_count.saturating_mul(2)))
+        else {
+            continue;
+        };
+        if table_end > sec_rec.len() || &sec_rec[idxt_start..idxt_start + 4] != b"IDXT" {
+            continue;
+        }
+        for i in 0..entry_count {
+            let Some(entry_off) = read_be_u16(sec_rec, idxt_start + 4 + i * 2) else {
+                break;
+            };
+            let pos = entry_off as usize;
+            if pos >= sec_rec.len() {
+                continue;
+            }
+            let key_len = sec_rec[pos] as usize;
+            let key_end = pos + 1 + key_len;
+            if key_end > sec_rec.len() {
+                continue;
+            }
+            if let Ok(key_str) = std::str::from_utf8(&sec_rec[pos + 1..key_end]) {
+                if let Ok(byte_offset) = key_str.trim().parse::<usize>() {
+                    offsets.push(byte_offset);
+                }
+            }
+        }
+    }
+
+    offsets
+}
+
+/// Find a safe UTF-8 byte insertion point in `html` at or just after `offset`
+/// that does not land inside an HTML `<...>` tag.
+fn snap_to_safe_html_offset(html: &str, offset: usize, min_offset: usize) -> usize {
+    let mut pos = offset.max(min_offset).min(html.len());
+    while pos < html.len() && !html.is_char_boundary(pos) {
+        pos += 1;
+    }
+    // Check if `pos` is inside an open `<...>` tag by scanning backward to the nearest `<` or `>`.
+    let prefix = &html[..pos];
+    let last_lt = prefix.rfind('<');
+    let last_gt = prefix.rfind('>');
+    if let Some(lt) = last_lt {
+        if last_gt.is_none_or(|gt| lt > gt) {
+            if let Some(rel_gt) = html[pos..].find('>') {
+                pos += rel_gt + 1;
+            } else {
+                pos = lt;
+            }
+        }
+    }
+    pos
+}
+
+fn find_body_inner_start(html: &str) -> usize {
+    static BODY_OPEN_RE: OnceLock<Regex> = OnceLock::new();
+    let re = BODY_OPEN_RE.get_or_init(|| Regex::new(r"(?is)<body\b[^>]*>").unwrap());
+    re.find(html).map(|m| m.end()).unwrap_or(0)
+}
+
+fn sanitize_anchor_token(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() {
+        "anchor".to_string()
+    } else {
+        out
+    }
+}
+
+/// Pre-split pass on raw MOBI/KF8 HTML (before `<head>`/`<body>` stripping and
+/// `ammonia`):
+/// 1. Inserts `<span id="kpos-N"></span>` at byte offsets referenced by MOBI6
+///    `filepos="N"` and FRAG-resolved `kindle:pos:fid:XXXX:off:YYYY`.
+/// 2. Promotes `aid="..."` and `<a name="...">` to HTML `id="..."` (recording
+///    `aid` → canonical `id` aliases so links survive `ammonia`).
+/// 3. Rewrites `<a filepos="N">` and `<a href="kindle:pos:fid:XXXX:off:YYYY">`
+///    to safe `#kpos-N` or `#kfid-XXXX` fragment hrefs so `ammonia` keeps them.
+fn prepare_mobi_internal_links(
+    raw_html: &str,
+    frag_offsets: &[usize],
+) -> (String, HashMap<String, String>) {
+    static A_TAG_RE: OnceLock<Regex> = OnceLock::new();
+    static FILEPOS_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    static KINDLE_POS_RE: OnceLock<Regex> = OnceLock::new();
+    static ANY_OPEN_TAG_RE: OnceLock<Regex> = OnceLock::new();
+    static AID_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    static ID_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    static NAME_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+    static HREF_ATTR_RE: OnceLock<Regex> = OnceLock::new();
+
+    let a_tag_re = A_TAG_RE.get_or_init(|| Regex::new(r"(?is)<a\b[^>]*>").unwrap());
+    let filepos_re = FILEPOS_ATTR_RE
+        .get_or_init(|| Regex::new(r#"(?i)\bfilepos\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))"#).unwrap());
+    let kindle_pos_re = KINDLE_POS_RE.get_or_init(|| {
+        Regex::new(r#"(?i)kindle:pos:fid:([0-9a-v]+)(?::off:([0-9a-v]+))?"#).unwrap()
+    });
+    let any_tag_re =
+        ANY_OPEN_TAG_RE.get_or_init(|| Regex::new(r"(?is)<[a-z][a-z0-9:-]*\b[^>]*>").unwrap());
+    let aid_re = AID_ATTR_RE.get_or_init(|| {
+        Regex::new(r#"(?i)\baid\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap()
+    });
+    let id_re = ID_ATTR_RE
+        .get_or_init(|| Regex::new(r#"(?i)\bid\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap());
+    let name_re = NAME_ATTR_RE.get_or_init(|| {
+        Regex::new(r#"(?i)\bname\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#).unwrap()
+    });
+    let href_re = HREF_ATTR_RE.get_or_init(|| {
+        Regex::new(r#"(?i)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap()
+    });
+
+    // 1. Collect byte offsets that need synthetic `<span id="kpos-N"></span>` markers.
+    let mut target_offsets: Vec<usize> = Vec::new();
+    for m in a_tag_re.find_iter(raw_html) {
+        let tag = m.as_str();
+        if let Some(caps) = kindle_pos_re.captures(tag) {
+            if let Ok(fid) = usize::from_str_radix(&caps[1], 32) {
+                let off = caps
+                    .get(2)
+                    .and_then(|o| usize::from_str_radix(o.as_str(), 32).ok())
+                    .unwrap_or(0);
+                if let Some(&base) = frag_offsets.get(fid) {
+                    target_offsets.push(base.saturating_add(off));
+                }
+            }
+        } else if let Some(caps) = filepos_re.captures(tag) {
+            if let Some(pos) = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .or_else(|| caps.get(3))
+                .and_then(|m| m.as_str().parse::<usize>().ok())
+            {
+                target_offsets.push(pos);
+            }
+        }
+    }
+
+    target_offsets.sort_unstable();
+    target_offsets.dedup();
+
+    let with_markers = if target_offsets.is_empty() {
+        raw_html.to_string()
+    } else {
+        let body_min = find_body_inner_start(raw_html);
+        let mut insertions: Vec<(usize, String)> = target_offsets
+            .into_iter()
+            .map(|raw_pos| {
+                let safe_pos = snap_to_safe_html_offset(raw_html, raw_pos, body_min);
+                (safe_pos, format!("<span id=\"kpos-{raw_pos}\"></span>"))
+            })
+            .collect();
+        insertions.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+        let mut buf = raw_html.to_string();
+        for (pos, marker) in insertions {
+            buf.insert_str(pos, &marker);
+        }
+        buf
+    };
+
+    // 2. Promote `aid="..."` and `<a name="...">` to `id="..."`, recording aliases.
+    let mut aid_aliases: HashMap<String, String> = HashMap::new();
+    let with_anchors = any_tag_re
+        .replace_all(&with_markers, |caps: &regex::Captures<'_>| {
+            let tag = &caps[0];
+            let has_aid = aid_re.captures(tag);
+            let is_a_tag = tag.as_bytes().get(1).is_some_and(|&b| b == b'a' || b == b'A')
+                && tag.as_bytes().get(2).is_some_and(|&b| b.is_ascii_whitespace());
+
+            if has_aid.is_none() && !is_a_tag {
+                return tag.to_string();
+            }
+
+            let existing_id = id_re
+                .captures(tag)
+                .and_then(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)))
+                .map(|m| decode_html_xml_entities(m.as_str()).trim().to_string())
+                .filter(|v| !v.is_empty());
+
+            if let Some(aid_caps) = has_aid {
+                let raw_aid = aid_caps
+                    .get(1)
+                    .or_else(|| aid_caps.get(2))
+                    .or_else(|| aid_caps.get(3))
+                    .map(|m| decode_html_xml_entities(m.as_str()).trim().to_string())
+                    .unwrap_or_default();
+                if !raw_aid.is_empty() {
+                    let canonical_id = existing_id
+                        .clone()
+                        .unwrap_or_else(|| format!("aid-{}", sanitize_anchor_token(&raw_aid)));
+                    let lower_aid = raw_aid.to_ascii_lowercase();
+                    aid_aliases.entry(lower_aid).or_insert_with(|| canonical_id.clone());
+                    if let Ok(b32) = usize::from_str_radix(&raw_aid, 32) {
+                        aid_aliases
+                            .entry(format!("b32:{b32}"))
+                            .or_insert_with(|| canonical_id.clone());
+                    }
+                    if existing_id.is_none() {
+                        return inject_id_into_tag(tag, &canonical_id);
+                    }
+                }
+                return tag.to_string();
+            }
+
+            if is_a_tag && existing_id.is_none() {
+                if let Some(name_val) = name_re
+                    .captures(tag)
+                    .and_then(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)))
+                    .map(|m| decode_html_xml_entities(m.as_str()).trim().to_string())
+                    .filter(|v| !v.is_empty())
+                {
+                    return inject_id_into_tag(tag, &name_val);
+                }
+            }
+
+            tag.to_string()
+        })
+        .into_owned();
+
+    // 3. Rewrite `<a filepos="N">` and `<a href="kindle:pos:fid:XXXX:off:YYYY">` to `#kpos-N` / `#kfid-XXXX`.
+    let rewritten = a_tag_re
+        .replace_all(&with_anchors, |caps: &regex::Captures<'_>| {
+            let tag = &caps[0];
+            if let Some(kcaps) = kindle_pos_re.captures(tag) {
+                let raw_fid = &kcaps[1];
+                let replacement_href = if let Ok(fid) = usize::from_str_radix(raw_fid, 32) {
+                    let off = kcaps
+                        .get(2)
+                        .and_then(|o| usize::from_str_radix(o.as_str(), 32).ok())
+                        .unwrap_or(0);
+                    if let Some(&base) = frag_offsets.get(fid) {
+                        format!("#kpos-{}", base.saturating_add(off))
+                    } else {
+                        format!("#kfid-{}", raw_fid.to_ascii_lowercase())
+                    }
+                } else {
+                    format!("#kfid-{}", raw_fid.to_ascii_lowercase())
+                };
+                return set_or_replace_href(tag, &replacement_href, href_re, filepos_re);
+            }
+            if let Some(fcaps) = filepos_re.captures(tag) {
+                if let Some(pos) = fcaps
+                    .get(1)
+                    .or_else(|| fcaps.get(2))
+                    .or_else(|| fcaps.get(3))
+                    .and_then(|m| m.as_str().parse::<usize>().ok())
+                {
+                    let replacement_href = format!("#kpos-{pos}");
+                    return set_or_replace_href(tag, &replacement_href, href_re, filepos_re);
+                }
+            }
+            tag.to_string()
+        })
+        .into_owned();
+
+    (rewritten, aid_aliases)
+}
+
+fn inject_id_into_tag(tag: &str, id_val: &str) -> String {
+    let escaped = escape_xml(id_val);
+    if let Some(prefix) = tag.strip_suffix("/>") {
+        format!("{prefix} id=\"{escaped}\"/>")
+    } else if let Some(prefix) = tag.strip_suffix('>') {
+        format!("{prefix} id=\"{escaped}\">")
+    } else {
+        tag.to_string()
+    }
+}
+
+fn set_or_replace_href(tag: &str, new_href: &str, href_re: &Regex, filepos_re: &Regex) -> String {
+    let without_filepos = filepos_re.replace_all(tag, "");
+    let escaped = escape_xml(new_href);
+    if href_re.is_match(&without_filepos) {
+        href_re.replace(&without_filepos, format!("href=\"{escaped}\"")).into_owned()
+    } else if let Some(prefix) = without_filepos.strip_suffix("/>") {
+        format!("{prefix} href=\"{escaped}\"/>")
+    } else if let Some(prefix) = without_filepos.strip_suffix('>') {
+        format!("{prefix} href=\"{escaped}\">")
+    } else {
+        without_filepos.into_owned()
+    }
+}
+
+/// Post-split pass: resolves `#anchor`, `#kpos-N`, and `#kfid-XXXX` hrefs across
+/// split EPUB chapters so internal TOC entries and footnotes navigate directly
+/// to `chNNN.xhtml#id` (or `#id` when within the same chapter).
+fn resolve_cross_chapter_links(chapters: &mut [Chapter], aid_aliases: &HashMap<String, String>) {
+    static ID_VAL_RE: OnceLock<Regex> = OnceLock::new();
+    static FRAG_HREF_RE: OnceLock<Regex> = OnceLock::new();
+
+    let id_re = ID_VAL_RE.get_or_init(|| Regex::new(r#"\bid="([^"]+)""#).unwrap());
+    let href_re = FRAG_HREF_RE.get_or_init(|| Regex::new(r##"\bhref="#([^"]+)""##).unwrap());
+
+    let mut exact_owners: HashMap<String, String> = HashMap::new();
+    let mut lower_owners: HashMap<String, (String, String)> = HashMap::new();
+    let chapter_hrefs: Vec<String> = chapters.iter().map(|c| c.href.clone()).collect();
+
+    for ch in chapters.iter() {
+        for caps in id_re.captures_iter(&ch.body_xhtml) {
+            let id = decode_html_xml_entities(&caps[1]);
+            if id.is_empty() {
+                continue;
+            }
+            exact_owners.entry(id.clone()).or_insert_with(|| ch.href.clone());
+            lower_owners.entry(id.to_ascii_lowercase()).or_insert_with(|| (ch.href.clone(), id));
+        }
+    }
+
+    for ch in chapters.iter_mut() {
+        let current_href = ch.href.clone();
+        let rewritten = href_re
+            .replace_all(&ch.body_xhtml, |caps: &regex::Captures<'_>| {
+                let raw_frag = decode_html_xml_entities(&caps[1]);
+
+                if let Some(fid_token) = raw_frag.strip_prefix("kfid-") {
+                    let fid_lower = fid_token.to_ascii_lowercase();
+                    let b32_num = usize::from_str_radix(fid_token, 32).ok();
+
+                    // 1. Resolve via recorded `aid` alias map.
+                    let aliased_id = aid_aliases
+                        .get(&fid_lower)
+                        .or_else(|| b32_num.and_then(|n| aid_aliases.get(&format!("b32:{n}"))));
+                    if let Some(canonical_id) = aliased_id {
+                        if let Some(owner) = exact_owners.get(canonical_id) {
+                            return format_resolved_href(&current_href, owner, canonical_id);
+                        }
+                    }
+
+                    // 2. Direct id match (`id="0001"` or `id="aid-0001"`).
+                    if let Some((owner, canonical_id)) = lower_owners
+                        .get(&fid_lower)
+                        .or_else(|| lower_owners.get(&format!("aid-{fid_lower}")))
+                    {
+                        return format_resolved_href(&current_href, owner, canonical_id);
+                    }
+
+                    // 3. Fallback: map numeric fid to chapter index when in range.
+                    if let Some(idx) = b32_num {
+                        let target_ch = chapter_hrefs
+                            .get(idx)
+                            .or_else(|| idx.checked_sub(1).and_then(|i| chapter_hrefs.get(i)));
+                        if let Some(target_href) = target_ch {
+                            return format!("href=\"{}\"", escape_xml(target_href));
+                        }
+                    }
+                    return caps[0].to_string();
+                }
+
+                if let Some(owner) = exact_owners.get(&raw_frag) {
+                    return format_resolved_href(&current_href, owner, &raw_frag);
+                }
+                if let Some((owner, canonical_id)) =
+                    lower_owners.get(&raw_frag.to_ascii_lowercase())
+                {
+                    return format_resolved_href(&current_href, owner, canonical_id);
+                }
+
+                caps[0].to_string()
+            })
+            .into_owned();
+        ch.body_xhtml = rewritten;
+    }
+}
+
+fn format_resolved_href(current_href: &str, target_href: &str, anchor_id: &str) -> String {
+    if current_href == target_href {
+        format!("href=\"#{}\"", escape_xml(anchor_id))
+    } else {
+        format!("href=\"{}#{}\"", escape_xml(target_href), escape_xml(anchor_id))
+    }
 }
 
 fn looks_like_html(text: &str) -> bool {
@@ -991,9 +1623,11 @@ fn build_mobi_chapters(
     raw_text: &str,
     book_title: &str,
     image_store: &mut MobiImageStore<'_>,
+    frag_offsets: &[usize],
 ) -> (Vec<Chapter>, Vec<TocEntry>) {
     if !looks_like_html(raw_text) {
-        return convert_txt_body_to_chapters(raw_text, book_title);
+        let normalized = raw_text.replace("\r\n", "\n").replace('\r', "\n");
+        return convert_txt_body_to_chapters(&normalized, book_title);
     }
 
     static PAGEBREAK_RE: OnceLock<Regex> = OnceLock::new();
@@ -1001,7 +1635,9 @@ fn build_mobi_chapters(
         Regex::new(r"(?is)<mbp:pagebreak\b[^>]*(?:/>|>(?:\s*</mbp:pagebreak>)?)").unwrap()
     });
 
-    let body_only = strip_mobi_wrapper_tags(raw_text);
+    let (prepared_html, aid_aliases) = prepare_mobi_internal_links(raw_text, frag_offsets);
+    let normalized_html = prepared_html.replace("\r\n", "\n").replace('\r', "\n");
+    let body_only = strip_mobi_wrapper_tags(&normalized_html);
     let raw_segments: Vec<&str> = pb_re.split(&body_only).collect();
 
     let mut chapters: Vec<Chapter> = Vec::new();
@@ -1152,6 +1788,8 @@ fn build_mobi_chapters(
             href: "ch001.xhtml".to_string(),
         });
     }
+
+    resolve_cross_chapter_links(&mut chapters, &aid_aliases);
 
     (chapters, toc)
 }
@@ -1518,5 +2156,218 @@ mod tests {
         assert!(converted.chapters[0].body_xhtml.contains("images/img-001.png"));
         assert!(!converted.chapters[0].body_xhtml.contains("kindle:embed"));
         assert_eq!(converted.assets.len(), 1);
+    }
+
+    fn build_kf8_frag_indx(offsets: &[usize]) -> (Vec<u8>, Vec<u8>) {
+        // Primary INDX record pointing to 1 secondary INDX record.
+        let mut primary = vec![0u8; 64];
+        primary[0..4].copy_from_slice(b"INDX");
+        primary[4..8].copy_from_slice(&64u32.to_be_bytes());
+        primary[24..28].copy_from_slice(&1u32.to_be_bytes()); // index_count = 1
+        primary[36..40].copy_from_slice(&(offsets.len() as u32).to_be_bytes());
+
+        // Secondary INDX record with IDXT table of 10-digit ASCII byte offsets.
+        let mut sec = vec![0u8; 64];
+        sec[0..4].copy_from_slice(b"INDX");
+        sec[4..8].copy_from_slice(&64u32.to_be_bytes());
+        sec[24..28].copy_from_slice(&(offsets.len() as u32).to_be_bytes());
+
+        let mut entry_positions = Vec::new();
+        for &off in offsets {
+            let entry_pos = sec.len() as u16;
+            entry_positions.push(entry_pos);
+            let label = format!("{off:010}");
+            sec.push(label.len() as u8);
+            sec.extend_from_slice(label.as_bytes());
+        }
+        let idxt_start = sec.len() as u32;
+        sec[20..24].copy_from_slice(&idxt_start.to_be_bytes());
+        sec.extend_from_slice(b"IDXT");
+        for pos in entry_positions {
+            sec.extend_from_slice(&pos.to_be_bytes());
+        }
+        (primary, sec)
+    }
+
+    #[test]
+    fn resolves_mobi_filepos_toc_and_footnotes_across_chapters() {
+        let prefix = "<html><body><h1>Contents</h1><p><a filepos=\"";
+        let mid = "\">Go to Chapter 2</a> and <a filepos=\"";
+        let after_links = "\">[1]</a></p><mbp:pagebreak/>";
+        let ch2 = "<h1>Chapter Two</h1><p>Body text.</p><mbp:pagebreak/>";
+        let ch3 = "<h1>Notes</h1><p>Footnote one explanation.</p></body></html>";
+
+        // Compute exact byte offsets with 10-digit zero-padded filepos values.
+        let ch2_offset = prefix.len() + 10 + mid.len() + 10 + after_links.len();
+        let ch3_offset = ch2_offset + ch2.len();
+        let html = format!("{prefix}{ch2_offset:010}{mid}{ch3_offset:010}{after_links}{ch2}{ch3}");
+
+        let rec0 = build_mobi_rec0(
+            COMPRESSION_NONE,
+            0,
+            html.len() as u32,
+            1,
+            65001,
+            6,
+            NO_INDEX,
+            NO_INDEX,
+            0,
+            0,
+            "Linked MOBI",
+            &[],
+        );
+        let pdb = build_pdb("LinkedMOBI", b"BOOK", b"MOBI", &[rec0, html.as_bytes().to_vec()]);
+        let converted = convert_mobi_bytes(&pdb, "fallback").unwrap();
+
+        assert_eq!(converted.chapters.len(), 3);
+        let ch1_html = &converted.chapters[0].body_xhtml;
+        let ch2_html = &converted.chapters[1].body_xhtml;
+        let ch3_html = &converted.chapters[2].body_xhtml;
+
+        assert!(
+            ch1_html.contains(&format!("href=\"ch002.xhtml#kpos-{ch2_offset}\"")),
+            "expected cross-chapter ch2 link in ch1, got: {ch1_html}"
+        );
+        assert!(
+            ch1_html.contains(&format!("href=\"ch003.xhtml#kpos-{ch3_offset}\"")),
+            "expected cross-chapter footnote link in ch1, got: {ch1_html}"
+        );
+        assert!(ch2_html.contains(&format!("id=\"kpos-{ch2_offset}\"")));
+        assert!(ch3_html.contains(&format!("id=\"kpos-{ch3_offset}\"")));
+    }
+
+    #[test]
+    fn resolves_kf8_kindle_pos_fid_via_aid_and_via_frag_indx_table() {
+        // Case A: Direct `aid` + `id` resolution across chapters without FRAG table.
+        let html_aid = concat!(
+            "<html><body>",
+            "<h1>TOC</h1>",
+            "<p><a href=\"kindle:pos:fid:0002:off:0000000000\">Chapter 2</a></p>",
+            "<p><a href=\"kindle:pos:fid:000A:off:0000000000\">Note A</a></p>",
+            "<mbp:pagebreak/>",
+            "<h1 aid=\"0002\">Second Chapter</h1><p>Content here.</p>",
+            "<mbp:pagebreak/>",
+            "<h1>Endnotes</h1><p id=\"fn-alpha\" aid=\"000A\">Detailed footnote.</p>",
+            "</body></html>"
+        );
+        let rec0_aid = build_mobi_rec0(
+            COMPRESSION_NONE,
+            0,
+            html_aid.len() as u32,
+            1,
+            65001,
+            8,
+            NO_INDEX,
+            NO_INDEX,
+            0,
+            0,
+            "KF8 AID Links",
+            &[],
+        );
+        let pdb_aid =
+            build_pdb("KF8AID", b"BOOK", b"MOBI", &[rec0_aid, html_aid.as_bytes().to_vec()]);
+        let conv_aid = convert_mobi_bytes(&pdb_aid, "fallback").unwrap();
+
+        assert_eq!(conv_aid.chapters.len(), 3);
+        assert!(
+            conv_aid.chapters[0].body_xhtml.contains("href=\"ch002.xhtml#aid-0002\""),
+            "ch1 must link to ch2 aid anchor: {}",
+            conv_aid.chapters[0].body_xhtml
+        );
+        assert!(
+            conv_aid.chapters[0].body_xhtml.contains("href=\"ch003.xhtml#fn-alpha\""),
+            "ch1 must link to ch3 existing id via aid alias: {}",
+            conv_aid.chapters[0].body_xhtml
+        );
+        assert!(conv_aid.chapters[1].body_xhtml.contains("id=\"aid-0002\""));
+        assert!(conv_aid.chapters[2].body_xhtml.contains("id=\"fn-alpha\""));
+
+        // Case B: Binary KF8 FRAG INDX table with non-zero `:off:` offset.
+        let ch1_part = "<html><body><h1>Index</h1><p><a href=\"kindle:pos:fid:0001:off:0000000005\">Jump</a></p><mbp:pagebreak/>";
+        let ch2_part = "<h1>Target</h1><p>Landed here.</p></body></html>";
+        let html_frag = format!("{ch1_part}{ch2_part}");
+        let frag0 = 0usize;
+        let frag1 = ch1_part.len() - 5; // frag1 + off(5) == ch1_part.len() (start of ch2)
+        let (frag_primary, frag_sec) = build_kf8_frag_indx(&[frag0, frag1]);
+
+        let mut rec0_frag = vec![0u8; 16 + 248];
+        rec0_frag[0..2].copy_from_slice(&COMPRESSION_NONE.to_be_bytes());
+        rec0_frag[4..8].copy_from_slice(&(html_frag.len() as u32).to_be_bytes());
+        rec0_frag[8..10].copy_from_slice(&1u16.to_be_bytes());
+        rec0_frag[16..20].copy_from_slice(b"MOBI");
+        rec0_frag[20..24].copy_from_slice(&248u32.to_be_bytes());
+        rec0_frag[28..32].copy_from_slice(&65001u32.to_be_bytes());
+        rec0_frag[36..40].copy_from_slice(&8u32.to_be_bytes());
+        rec0_frag[108..112].copy_from_slice(&NO_INDEX.to_be_bytes());
+        rec0_frag[112..116].copy_from_slice(&NO_INDEX.to_be_bytes());
+        rec0_frag[192..196].copy_from_slice(&NO_INDEX.to_be_bytes());
+        rec0_frag[248..252].copy_from_slice(&2u32.to_be_bytes()); // frag_index = record 2
+
+        let pdb_frag = build_pdb(
+            "KF8FRAG",
+            b"BOOK",
+            b"MOBI",
+            &[rec0_frag, html_frag.as_bytes().to_vec(), frag_primary, frag_sec],
+        );
+        let conv_frag = convert_mobi_bytes(&pdb_frag, "fallback").unwrap();
+        let expected_pos = frag1 + 5;
+        assert_eq!(conv_frag.chapters.len(), 2);
+        assert!(
+            conv_frag.chapters[0]
+                .body_xhtml
+                .contains(&format!("href=\"ch002.xhtml#kpos-{expected_pos}\"")),
+            "FRAG link must resolve to ch002.xhtml#kpos-{expected_pos}: {}",
+            conv_frag.chapters[0].body_xhtml
+        );
+        assert!(conv_frag.chapters[1].body_xhtml.contains(&format!("id=\"kpos-{expected_pos}\"")));
+    }
+
+    #[test]
+    fn extracts_series_from_mobi_exth_and_title_patterns_into_epub3_opf() {
+        // 1. Series from title pattern: "Dune Messiah (Dune Chronicles, Book 2)"
+        let html = "<html><body><h1>One</h1><p>Desert winds.</p></body></html>";
+        let rec0 = build_mobi_rec0(
+            COMPRESSION_NONE,
+            0,
+            html.len() as u32,
+            1,
+            65001,
+            6,
+            NO_INDEX,
+            NO_INDEX,
+            0,
+            0,
+            "Dune Messiah (Dune Chronicles, Book 2)",
+            &[(100, b"Frank Herbert".to_vec())],
+        );
+        let pdb = build_pdb("DuneMessiah", b"BOOK", b"MOBI", &[rec0, html.as_bytes().to_vec()]);
+        let epub_bytes =
+            package_bytes_to_epub_bytes(&pdb, ImportableFormat::Mobi, "fallback", None).unwrap();
+        let meta = crate::services::book_metadata::extract_epub_metadata_from_bytes(&epub_bytes)
+            .expect("extract epub meta");
+        assert_eq!(meta.series.as_deref(), Some("Dune Chronicles"));
+        assert_eq!(meta.series_index.as_deref(), Some("2"));
+        assert!(meta.tags.iter().any(|t| t == "Dune Chronicles #2"));
+
+        // 2. Series from EXTH 105 explicit `series:` tag
+        let rec0_exth = build_mobi_rec0(
+            COMPRESSION_NONE,
+            0,
+            html.len() as u32,
+            1,
+            65001,
+            6,
+            NO_INDEX,
+            NO_INDEX,
+            0,
+            0,
+            "Foundation",
+            &[(105, b"series: Foundation Cycle #01".to_vec())],
+        );
+        let pdb_exth =
+            build_pdb("Foundation", b"BOOK", b"MOBI", &[rec0_exth, html.as_bytes().to_vec()]);
+        let conv_exth = convert_mobi_bytes(&pdb_exth, "fallback").unwrap();
+        assert_eq!(conv_exth.metadata.series.as_deref(), Some("Foundation Cycle"));
+        assert_eq!(conv_exth.metadata.series_index.as_deref(), Some("1"));
     }
 }

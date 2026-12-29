@@ -991,12 +991,16 @@ fn parse_opf_xml(opf_xml: &str) -> OpfExtracted {
     }
 }
 
-fn normalize_series_index(raw: &str) -> String {
+pub(crate) fn normalize_series_index(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(stripped) = trimmed.strip_suffix(".0") {
         if !stripped.is_empty() && stripped.chars().all(|c| c.is_ascii_digit()) {
             return stripped.to_string();
         }
+    }
+    if trimmed.len() > 1 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        let no_zeros = trimmed.trim_start_matches('0');
+        return if no_zeros.is_empty() { "0".to_string() } else { no_zeros.to_string() };
     }
     trimmed.to_string()
 }
@@ -1008,7 +1012,11 @@ fn format_series_tag(series: &str, series_index: Option<&str>) -> String {
     }
 }
 
-fn append_series_tag(tags: &mut Vec<String>, series: Option<&str>, series_index: Option<&str>) {
+pub(crate) fn append_series_tag(
+    tags: &mut Vec<String>,
+    series: Option<&str>,
+    series_index: Option<&str>,
+) {
     let Some(series_name) = series.map(str::trim).filter(|s| !s.is_empty()) else {
         return;
     };

@@ -1,6 +1,7 @@
 <script lang="ts">
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
+  import ImagePlus from 'lucide-svelte/icons/image-plus';
   import SquarePen from 'lucide-svelte/icons/square-pen';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -14,6 +15,7 @@
   import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
   import { effectiveReadingStatus, type ReadingStatus } from '$lib/shared/books/readingStatus';
   import SafeCover from '$lib/features/library/components/SafeCover.svelte';
+  import { hasRealBookCover } from '$lib/shared/services/catalog/openLibraryCoverEnrichment';
   import { getSafeProgressPercentage } from '$lib/shared/stores/HomeState';
   import { FAVORITES_COLLECTION_ID } from '$lib/features/library/utils';
   import {
@@ -36,6 +38,7 @@
     onStatusChange: (book: LibraryBookDto, status: string | null) => void | Promise<void>;
     onToggleFavorite: (book: LibraryBookDto) => void | Promise<void>;
     onRemove: (book: LibraryBookDto) => void;
+    onFindCover?: (book: LibraryBookDto) => Promise<'updated' | 'not_found' | 'error' | void>;
   };
   let {
     open = $bindable(),
@@ -47,7 +50,19 @@
     onStatusChange,
     onToggleFavorite,
     onRemove,
+    onFindCover,
   }: Props = $props();
+  let isFindingCover = $state(false);
+  const canFindCover = $derived(Boolean(onFindCover && book && !hasRealBookCover(book)));
+  async function handleFindCover(target: LibraryBookDto): Promise<void> {
+    if (!onFindCover || isFindingCover) return;
+    isFindingCover = true;
+    try {
+      await onFindCover(target);
+    } finally {
+      isFindingCover = false;
+    }
+  }
   const progressPct = $derived(book ? Math.round(getSafeProgressPercentage(book)) : 0);
   const userState = $derived(book ? bookUserState.states[book.id] : undefined);
   const effective = $derived(
@@ -145,6 +160,18 @@
                 >{shelfDetail.title.trim()[0]?.toUpperCase() || '?'}</span
               >
             </div>
+          {/if}
+          {#if canFindCover}
+            <Button
+              size="sm"
+              variant="ghost"
+              loading={isFindingCover}
+              loadingLabel={t('shelf.findingCover' as MessageKey)}
+              onclick={() => void handleFindCover(shelfDetail)}
+            >
+              {#snippet leadingIcon()}<ImagePlus size={14} strokeWidth={1.8} />{/snippet}
+              {t('shelf.findCover' as MessageKey)}
+            </Button>
           {/if}
           <h2 class="text-lg font-semibold text-(--color-primary)">{shelfDetail.title}</h2>
           <p class="text-sm text-(--color-text-muted)">

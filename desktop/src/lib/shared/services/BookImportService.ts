@@ -55,21 +55,68 @@ const normalizeSourcePath = (value: string): string => {
   return trimmed;
 };
 
+export class ImportBookError extends Error {
+  readonly code: string | null;
+
+  constructor(message: string, code: string | null = null) {
+    super(message);
+    this.name = 'ImportBookError';
+    this.code = code;
+  }
+}
+
+const rawErrorString = (error: unknown): string => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object' && error !== null) {
+    const obj = error as { code?: unknown; message?: unknown };
+    if (typeof obj.code === 'string' && obj.code.length > 0) {
+      return JSON.stringify({
+        code: obj.code,
+        ...(typeof obj.message === 'string' ? { message: obj.message } : {}),
+      });
+    }
+    return typeof obj.message === 'string' ? obj.message : '';
+  }
+  return '';
+};
+
+export const readImportErrorCode = (error: unknown): string | null => {
+  if (error instanceof ImportBookError) return error.code;
+  if (typeof error === 'object' && error !== null) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code.length > 0) return code;
+  }
+  const raw = rawErrorString(error);
+  if (raw.length > 0) {
+    try {
+      const parsed = JSON.parse(raw) as { code?: unknown };
+      if (typeof parsed.code === 'string' && parsed.code.length > 0) {
+        return parsed.code;
+      }
+    } catch {
+      if (raw.includes('DRM_PROTECTED')) return 'DRM_PROTECTED';
+    }
+  }
+  return null;
+};
+
+export const isDrmProtectedImportError = (error: unknown): boolean => {
+  const code = readImportErrorCode(error);
+  if (code === 'DRM_PROTECTED') return true;
+  const raw = rawErrorString(error).toLowerCase();
+  return raw.includes('drm_protected') || /\bdrm\b/.test(raw);
+};
+
+export const isDuplicateImportError = (error: unknown): boolean => {
+  const code = readImportErrorCode(error);
+  if (code === 'DUPLICATE' || code === 'ALREADY_EXISTS') return true;
+  const raw = rawErrorString(error).toLowerCase();
+  return raw.includes('duplicate') || raw.includes('already exists') || raw.includes('ya exist');
+};
+
 export const readImportErrorMessage = (error: unknown, locale: UiLocale = 'en'): string => {
-  const raw =
-    error instanceof Error
-      ? error.message
-      : typeof error === 'string'
-        ? error
-        : typeof error === 'object' && error !== null
-          ? (() => {
-              const obj = error as { code?: unknown; message?: unknown };
-              if (obj.code === 'DRM_PROTECTED') {
-                return JSON.stringify({ code: 'DRM_PROTECTED' });
-              }
-              return typeof obj.message === 'string' ? obj.message : '';
-            })()
-          : '';
+  const raw = rawErrorString(error);
 
   if (raw.length > 0) {
     try {
@@ -199,13 +246,14 @@ export async function importBook(
       });
       throw error;
     }
+    const errorCode = readImportErrorCode(error);
     const resolvedError = readImportErrorMessage(error, locale);
     onProgress?.({
       status: 'error',
       message: resolvedError,
     });
 
-    throw new Error(resolvedError);
+    throw new ImportBookError(resolvedError, errorCode);
   }
 }
 

@@ -1,10 +1,12 @@
 package com.nexo.presentation.viewmodel.library
 
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookImportRequest
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.ImportEpubBookUseCase
 import com.nexo.presentation.viewmodel.LibraryImportEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -236,6 +238,98 @@ class BookImportStateHolder(
                 onStateChanged(_state.value)
                 onFinished?.invoke()
             }
+        }
+    }
+
+    /**
+     * Runs a multi-file import batch sequentially, never aborting the batch
+     * when an individual file is DRM-protected, a duplicate, or fails. Emits a
+     * single [LibraryImportEvent.BatchSummary] with accumulated counters.
+     */
+    fun importBatch(tasks: List<suspend (BatchImportExecutor) -> BatchImportOutcome>) {
+        if (tasks.isEmpty()) return
+        if (activeUser.isAnonymous()) {
+            onImportEvent(LibraryImportEvent.Failure(ANONYMOUS_IMPORT_REFUSED))
+            return
+        }
+
+        val userId = activeUser.requireUserId()
+        val executor =
+            object : BatchImportExecutor {
+                override suspend fun importEpub(
+                    sourcePath: String,
+                    fallbackTitle: String?,
+                    inputStreamProvider: suspend () -> InputStream?,
+                ): Result<Book> =
+                    importEpubBookUseCase(
+                        userId = userId,
+                        request = BookImportRequest(sourcePath = sourcePath, fallbackTitle = fallbackTitle),
+                        inputStreamProvider = inputStreamProvider,
+                    )
+
+                override suspend fun importPdf(
+                    sourcePath: String,
+                    fallbackTitle: String?,
+                    pdfFile: File,
+                ): Result<Book> =
+                    libraryRepository.importBookFromPdf(
+                        userId = userId,
+                        request = BookImportRequest(sourcePath = sourcePath, fallbackTitle = fallbackTitle),
+                        file = pdfFile,
+                    )
+            }
+
+        _state.update { BookImportState.Extracting(EXTRACTING_PROGRESS) }
+        onStateChanged(_state.value)
+
+        scope.launch(mainDispatcher) {
+            var imported = 0
+            var duplicates = 0
+            var drmSkipped = 0
+            var failed = 0
+            try {
+                val total = tasks.size
+                tasks.forEachIndexed { index, task ->
+                    val progress = ((index + 1).toFloat() / total.toFloat()).coerceIn(EXTRACTING_PROGRESS, SAVING_PROGRESS)
+                    val stage =
+                        when {
+                            index == 0 -> BookImportState.Extracting(progress)
+                            index + 1 < total -> BookImportState.Analyzing(progress)
+                            else -> BookImportState.Saving(progress)
+                        }
+                    _state.update { stage }
+                    onStateChanged(_state.value)
+
+                    val outcome =
+                        try {
+                            task(executor)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            classifyImportError(error)
+                        }
+                    when (outcome) {
+                        BatchImportOutcome.IMPORTED -> imported++
+                        BatchImportOutcome.DUPLICATE -> duplicates++
+                        BatchImportOutcome.DRM_SKIPPED -> drmSkipped++
+                        BatchImportOutcome.FAILED -> failed++
+                    }
+                }
+            } finally {
+                _state.update { BookImportState.Idle }
+                onStateChanged(_state.value)
+            }
+
+            onImportEvent(
+                LibraryImportEvent.BatchSummary(
+                    BatchImportCounters(
+                        imported = imported,
+                        duplicates = duplicates,
+                        drmSkipped = drmSkipped,
+                        failed = failed,
+                    ),
+                ),
+            )
         }
     }
 

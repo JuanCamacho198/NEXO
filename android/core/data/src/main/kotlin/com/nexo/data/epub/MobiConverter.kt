@@ -68,17 +68,31 @@ internal object MobiConverter {
                 primaryHeader to 0
             }
 
+        var usedHeader = activeHeader
+        var usedBaseRecordIndex = baseRecordIndex
         val rawTextBytes =
             runCatching { decompressSection(pdb, activeHeader, baseRecordIndex) }
                 .getOrElse { error ->
                     if (baseRecordIndex != 0 && error !is DrmProtectedBookException) {
+                        usedHeader = primaryHeader
+                        usedBaseRecordIndex = 0
                         decompressSection(pdb, primaryHeader, 0)
                     } else {
                         throw error
                     }
                 }
 
-        val charset = charsetForEncoding(activeHeader.textEncoding ?: primaryHeader.textEncoding)
+        val fragOffsets =
+            if (usedHeader.fileVersion >= KF8_FILE_VERSION) {
+                usedHeader.fragIndex
+                    ?.let { fragRel ->
+                        MobiLinkResolver.parseKf8FragOffsets(pdb, usedBaseRecordIndex, fragRel)
+                    }.orEmpty()
+            } else {
+                emptyList()
+            }
+
+        val charset = charsetForEncoding(usedHeader.textEncoding ?: primaryHeader.textEncoding)
         val decodedText = String(rawTextBytes, charset).replace("\u0000", "")
 
         val exth = mergeExth(primaryHeader.exth, activeHeader.exth)
@@ -98,6 +112,12 @@ internal object MobiConverter {
         val description = exth.description
         val isbn13 = exth.isbn?.let { IsbnExtractor.extractFromIdentifiers(listOf(it)) }
         val language = exth.language ?: primaryHeader.localeLanguage ?: activeHeader.localeLanguage
+        val resolvedSeries =
+            exth.series?.let { it to exth.seriesIndex }
+                ?: MobiSeriesExtractor.extractFromHtmlHead(decodedText)
+                ?: MobiSeriesExtractor.extractFromTitle(title)
+        val series = resolvedSeries?.first
+        val seriesIndex = resolvedSeries?.second
 
         val imageStore = MobiImageStore.build(pdb, primaryHeader, activeHeader, baseRecordIndex)
         val cover = resolveCover(imageStore, exth)
@@ -110,17 +130,21 @@ internal object MobiConverter {
                 description = description ?: txtDoc.description,
                 language = language ?: txtDoc.language,
                 isbn13 = isbn13 ?: txtDoc.isbn13,
+                series = series ?: txtDoc.series,
+                seriesIndex = seriesIndex ?: txtDoc.seriesIndex,
                 cover = cover ?: txtDoc.cover,
             )
         }
 
-        val (chapters, tocEntries) = buildHtmlChapters(decodedText, title, imageStore)
+        val (chapters, tocEntries) = buildHtmlChapters(decodedText, title, imageStore, fragOffsets, charset)
         return PackagedDocument(
             title = title,
             author = author,
             language = language,
             description = description,
             isbn13 = isbn13,
+            series = series,
+            seriesIndex = seriesIndex,
             chapters = chapters,
             tocEntries = tocEntries,
             assets = imageStore.usedAssets(),
@@ -213,10 +237,12 @@ internal object MobiConverter {
         rawHtml: String,
         bookTitle: String,
         imageStore: MobiImageStore,
+        fragOffsets: List<Int>,
+        charset: Charset,
     ): Pair<List<PackagedChapter>, List<TocEntry>> {
-        val parsedFull = Jsoup.parse(rawHtml)
-        parsedFull.select("guide, reference, script, style").remove()
-        val innerHtml = parsedFull.body().html()
+        val prepared = MobiLinkResolver.prepareInternalLinks(rawHtml, fragOffsets, charset)
+        val normalizedHtml = prepared.html.replace("\r\n", "\n").replace("\r", "\n")
+        val innerHtml = MobiLinkResolver.stripMobiWrapperTags(normalizedHtml)
 
         val rawParts = MBP_PAGEBREAK_REGEX.split(innerHtml)
         val chapters = mutableListOf<PackagedChapter>()
@@ -256,6 +282,8 @@ internal object MobiConverter {
             val fileName = chapterFileName(0)
             chapters.add(PackagedChapter(fileName, bookTitle, "<p></p>"))
             tocEntries.add(TocEntry(bookTitle, fileName))
+        } else {
+            MobiLinkResolver.resolveCrossChapterLinks(chapters, prepared.aidAliases)
         }
         return chapters to tocEntries
     }
@@ -311,6 +339,8 @@ internal object MobiConverter {
             authors = secondary.authors.ifEmpty { primary.authors },
             description = secondary.description ?: primary.description,
             isbn = secondary.isbn ?: primary.isbn,
+            series = primary.series ?: secondary.series,
+            seriesIndex = if (primary.series != null) primary.seriesIndex else secondary.seriesIndex,
             kf8Boundary = primary.kf8Boundary,
             coverOffset = secondary.coverOffset ?: primary.coverOffset,
             thumbOffset = secondary.thumbOffset ?: primary.thumbOffset,
@@ -325,6 +355,7 @@ internal object MobiConverter {
             else -> Charsets.UTF_8
         }
 
+    private const val KF8_FILE_VERSION = 8
     private const val BYTE_MASK = 0xFF
     private const val VARINT_DATA_MASK = 0x7F
     private const val VARINT_STOP_BIT = 0x80
@@ -332,7 +363,7 @@ internal object MobiConverter {
     private const val VARINT_MAX_BITS = 28
 }
 
-private class PalmDbContainer(
+internal class PalmDbContainer(
     val name: String,
     private val data: ByteArray,
     private val offsets: IntArray,
@@ -392,6 +423,8 @@ private data class ExthMetadata(
     val authors: List<String> = emptyList(),
     val description: String? = null,
     val isbn: String? = null,
+    val series: String? = null,
+    val seriesIndex: String? = null,
     val kf8Boundary: Int? = null,
     val coverOffset: Long? = null,
     val thumbOffset: Long? = null,
@@ -405,6 +438,7 @@ private data class MobiHeaderInfo(
     val textRecordCount: Int,
     val encryptionType: Int,
     val hasMobiMagic: Boolean,
+    val fileVersion: Int,
     val textEncoding: Int?,
     val fullName: String?,
     val localeLanguage: String?,
@@ -412,6 +446,7 @@ private data class MobiHeaderInfo(
     val huffRecordOffset: Long?,
     val huffRecordCount: Long?,
     val extraRecordDataFlags: Int,
+    val fragIndex: Int?,
     val exth: ExthMetadata,
 ) {
     companion object {
@@ -419,6 +454,7 @@ private data class MobiHeaderInfo(
         private const val MOBI_MAGIC_OFFSET = 16
         private const val MOBI_LENGTH_OFFSET = 20
         private const val ENCODING_OFFSET = 28
+        private const val FILE_VERSION_OFFSET = 36
         private const val FULLNAME_OFFSET_FIELD = 84
         private const val FULLNAME_LENGTH_FIELD = 88
         private const val LOCALE_OFFSET = 92
@@ -428,6 +464,9 @@ private data class MobiHeaderInfo(
         private const val EXTH_FLAGS_OFFSET = 128
         private const val EXTRA_DATA_FLAGS_OFFSET = 240
         private const val EXTRA_DATA_MIN_HEADER_LEN = 228
+        private const val FRAG_INDEX_OFFSET = 248
+        private const val FRAG_MIN_HEADER_LEN = 236
+        private const val KF8_FILE_VERSION = 8
         private const val EXTH_PRESENT_MASK = 0x40L
         private const val NO_INDEX = 0xFFFFFFFFL
         private const val TEXT_LENGTH_OFFSET = 4
@@ -439,6 +478,7 @@ private data class MobiHeaderInfo(
         private const val EXTH_AUTHOR = 100L
         private const val EXTH_DESCRIPTION = 103L
         private const val EXTH_ISBN = 104L
+        private const val EXTH_SUBJECT = 105L
         private const val EXTH_KF8_BOUNDARY = 121L
         private const val EXTH_COVER_OFFSET = 201L
         private const val EXTH_THUMB_OFFSET = 202L
@@ -482,6 +522,7 @@ private data class MobiHeaderInfo(
                     textRecordCount = textRecordCount,
                     encryptionType = encryptionType,
                     hasMobiMagic = false,
+                    fileVersion = 0,
                     textEncoding = null,
                     fullName = null,
                     localeLanguage = null,
@@ -489,12 +530,14 @@ private data class MobiHeaderInfo(
                     huffRecordOffset = null,
                     huffRecordCount = null,
                     extraRecordDataFlags = 0,
+                    fragIndex = null,
                     exth = ExthMetadata(),
                 )
             }
 
             val mobiHeaderLen = readUInt32BE(record, MOBI_LENGTH_OFFSET).toInt()
             val encoding = readOptUInt32(record, ENCODING_OFFSET)?.toInt()
+            val fileVersion = readOptUInt32(record, FILE_VERSION_OFFSET)?.toInt() ?: 0
             val charset =
                 if (encoding == ENCODING_CP1252) {
                     runCatching { Charset.forName("windows-1252") }.getOrDefault(Charsets.ISO_8859_1)
@@ -514,6 +557,17 @@ private data class MobiHeaderInfo(
                 } else {
                     0
                 }
+            val fragIndex =
+                if (fileVersion >= KF8_FILE_VERSION &&
+                    mobiHeaderLen >= FRAG_MIN_HEADER_LEN &&
+                    record.size >= FRAG_INDEX_OFFSET + 4
+                ) {
+                    readUInt32BE(record, FRAG_INDEX_OFFSET)
+                        .takeIf { it != NO_INDEX && it > 0L }
+                        ?.toInt()
+                } else {
+                    null
+                }
             val exthFlags = readOptUInt32(record, EXTH_FLAGS_OFFSET) ?: 0L
             val exth =
                 if ((exthFlags and EXTH_PRESENT_MASK) != 0L) {
@@ -528,6 +582,7 @@ private data class MobiHeaderInfo(
                 textRecordCount = textRecordCount,
                 encryptionType = encryptionType,
                 hasMobiMagic = true,
+                fileVersion = fileVersion,
                 textEncoding = encoding,
                 fullName = fullName,
                 localeLanguage = localeLanguage,
@@ -535,6 +590,7 @@ private data class MobiHeaderInfo(
                 huffRecordOffset = huffOffset,
                 huffRecordCount = huffCount,
                 extraRecordDataFlags = extraFlags,
+                fragIndex = fragIndex,
                 exth = exth,
             )
         }
@@ -562,6 +618,8 @@ private data class MobiHeaderInfo(
             val authors = mutableListOf<String>()
             var description: String? = null
             var isbn: String? = null
+            var series: String? = null
+            var seriesIndex: String? = null
             var kf8Boundary: Int? = null
             var coverOffset: Long? = null
             var thumbOffset: Long? = null
@@ -579,6 +637,15 @@ private data class MobiHeaderInfo(
                     EXTH_AUTHOR -> readExthString(record, dataStart, dataLen, charset)?.let(authors::add)
                     EXTH_DESCRIPTION -> if (description == null) description = readExthString(record, dataStart, dataLen, charset)
                     EXTH_ISBN -> if (isbn == null) isbn = readExthString(record, dataStart, dataLen, charset)
+                    EXTH_SUBJECT ->
+                        if (series == null) {
+                            readExthString(record, dataStart, dataLen, charset)
+                                ?.let(MobiSeriesExtractor::parseExplicitSeriesTag)
+                                ?.let { (name, idx) ->
+                                    series = name
+                                    seriesIndex = idx
+                                }
+                        }
                     EXTH_KF8_BOUNDARY -> if (dataLen >= 4) kf8Boundary = readUInt32BE(record, dataStart).takeIf { it != NO_INDEX }?.toInt()
                     EXTH_COVER_OFFSET -> if (dataLen >= 4) coverOffset = readUInt32BE(record, dataStart)
                     EXTH_THUMB_OFFSET -> if (dataLen >= 4) thumbOffset = readUInt32BE(record, dataStart)
@@ -592,6 +659,8 @@ private data class MobiHeaderInfo(
                 authors = authors,
                 description = description,
                 isbn = isbn,
+                series = series,
+                seriesIndex = seriesIndex,
                 kf8Boundary = kf8Boundary,
                 coverOffset = coverOffset,
                 thumbOffset = thumbOffset,
@@ -956,14 +1025,14 @@ private const val SHIFT_24 = 24
 private const val SHIFT_16 = 16
 private const val SHIFT_8 = 8
 
-private fun readUInt16BE(
+internal fun readUInt16BE(
     data: ByteArray,
     offset: Int,
 ): Int =
     ((data[offset].toInt() and BYTE_MASK_INT) shl SHIFT_8) or
         (data[offset + 1].toInt() and BYTE_MASK_INT)
 
-private fun readUInt32BE(
+internal fun readUInt32BE(
     data: ByteArray,
     offset: Int,
 ): Long =

@@ -53,6 +53,7 @@ import com.nexo.debug.FeedbackActivity
 import com.nexo.debug.FeedbackPersistence
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.cover.BookCoverEnricher
 import com.nexo.domain.model.ThemeMode
 import com.nexo.domain.notification.NotificationSource
 import com.nexo.domain.notification.NotificationStore
@@ -185,6 +186,8 @@ class MainActivity : AppCompatActivity() {
     @Inject lateinit var notificationPreferencesStore: NotificationPreferencesStore
 
     @Inject lateinit var coverStorage: CoverStorage
+
+    @Inject lateinit var bookCoverEnricher: BookCoverEnricher
 
     @Inject lateinit var checkForUpdatesUseCase: CheckForUpdatesUseCase
 
@@ -353,6 +356,7 @@ class MainActivity : AppCompatActivity() {
                             definitionHistoryRepository = definitionHistoryRepository,
                             notificationPreferencesStore = notificationPreferencesStore,
                             coverStorage = coverStorage,
+                            bookCoverEnricher = bookCoverEnricher,
                             checkForUpdatesUseCase = checkForUpdatesUseCase,
                             updatePrefs = updatePrefs,
                             updateNetworkGate = updateNetworkGate,

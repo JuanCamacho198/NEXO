@@ -17,6 +17,10 @@ import com.nexo.domain.model.DrmProtectedBookException
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.presentation.util.getContentDisplayName
 import com.nexo.presentation.viewmodel.LibraryViewModel
+import com.nexo.presentation.viewmodel.library.BatchImportExecutor
+import com.nexo.presentation.viewmodel.library.BatchImportOutcome
+import com.nexo.presentation.viewmodel.library.classifyImportError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -85,55 +89,72 @@ fun rememberImportLauncher(
                         return@runCatching
                     }
 
-                    for (item in picked) {
-                        when (val plan = planImport(layout, userId, item.fileName, item.mimeType)) {
-                            ImportPlan.SignedOut -> showToast(context, refusedMessage)
-                            ImportPlan.Unsupported, is ImportPlan.LocalAudiobook -> showToast(context, unsupportedMessage)
-                            is ImportPlan.Copy -> {
-                                val bookFile = plan.target
-                                bookFile.parentFile?.mkdirs()
+                    if (picked.size > 1) {
+                        if (userId == null) {
+                            showToast(context, refusedMessage)
+                        } else {
+                            val tasks =
+                                picked.map { item ->
+                                    buildBatchImportTask(
+                                        context = context,
+                                        layout = layout,
+                                        userId = userId,
+                                        item = item,
+                                    )
+                                }
+                            libraryViewModel.importBatch(tasks)
+                        }
+                        return@runCatching
+                    }
+
+                    val item = picked.first()
+                    when (val plan = planImport(layout, userId, item.fileName, item.mimeType)) {
+                        ImportPlan.SignedOut -> showToast(context, refusedMessage)
+                        ImportPlan.Unsupported, is ImportPlan.LocalAudiobook -> showToast(context, unsupportedMessage)
+                        is ImportPlan.Copy -> {
+                            val bookFile = plan.target
+                            bookFile.parentFile?.mkdirs()
+                            withContext(Dispatchers.IO) {
+                                copyInto(context, item.uri, bookFile)
+                            }
+                            when (plan.format) {
+                                BookFormat.PDF ->
+                                    libraryViewModel.importPdfBook(
+                                        sourcePath = bookFile.absolutePath,
+                                        fallbackTitle = plan.fallbackTitle,
+                                        pdfFile = bookFile,
+                                    )
+                                BookFormat.EPUB ->
+                                    libraryViewModel.importBookFromEpub(
+                                        sourcePath = bookFile.absolutePath,
+                                        fallbackTitle = plan.fallbackTitle,
+                                        inputStreamProvider = { bookFile.inputStream() },
+                                    )
+                                BookFormat.AUDIOBOOK -> showToast(context, unsupportedMessage)
+                            }
+                        }
+                        is ImportPlan.PackageToEpub -> {
+                            val bookFile = plan.target
+                            bookFile.parentFile?.mkdirs()
+                            try {
                                 withContext(Dispatchers.IO) {
-                                    copyInto(context, item.uri, bookFile)
+                                    packageIntoEpub(
+                                        context = context,
+                                        uri = item.uri,
+                                        sourceFormat = plan.sourceFormat,
+                                        fallbackTitle = plan.fallbackTitle,
+                                        target = bookFile,
+                                    )
                                 }
-                                when (plan.format) {
-                                    BookFormat.PDF ->
-                                        libraryViewModel.importPdfBook(
-                                            sourcePath = bookFile.absolutePath,
-                                            fallbackTitle = plan.fallbackTitle,
-                                            pdfFile = bookFile,
-                                        )
-                                    BookFormat.EPUB ->
-                                        libraryViewModel.importBookFromEpub(
-                                            sourcePath = bookFile.absolutePath,
-                                            fallbackTitle = plan.fallbackTitle,
-                                            inputStreamProvider = { bookFile.inputStream() },
-                                        )
-                                    BookFormat.AUDIOBOOK -> showToast(context, unsupportedMessage)
-                                }
+                            } catch (err: Throwable) {
+                                bookFile.delete()
+                                throw err
                             }
-                            is ImportPlan.PackageToEpub -> {
-                                val bookFile = plan.target
-                                bookFile.parentFile?.mkdirs()
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        packageIntoEpub(
-                                            context = context,
-                                            uri = item.uri,
-                                            sourceFormat = plan.sourceFormat,
-                                            fallbackTitle = plan.fallbackTitle,
-                                            target = bookFile,
-                                        )
-                                    }
-                                } catch (err: Throwable) {
-                                    bookFile.delete()
-                                    throw err
-                                }
-                                libraryViewModel.importBookFromEpub(
-                                    sourcePath = bookFile.absolutePath,
-                                    fallbackTitle = plan.fallbackTitle,
-                                    inputStreamProvider = { bookFile.inputStream() },
-                                )
-                            }
+                            libraryViewModel.importBookFromEpub(
+                                sourcePath = bookFile.absolutePath,
+                                fallbackTitle = plan.fallbackTitle,
+                                inputStreamProvider = { bookFile.inputStream() },
+                            )
                         }
                     }
                 }.onFailure { error ->
@@ -163,6 +184,107 @@ private data class PickedImport(
     val mimeType: String?,
     val format: ImportSourceFormat?,
 )
+
+private fun buildBatchImportTask(
+    context: android.content.Context,
+    layout: AccountStorageLayout,
+    userId: String,
+    item: PickedImport,
+): suspend (BatchImportExecutor) -> BatchImportOutcome =
+    { executor ->
+        when (val plan = planImport(layout, userId, item.fileName, item.mimeType)) {
+            ImportPlan.SignedOut,
+            ImportPlan.Unsupported,
+            is ImportPlan.LocalAudiobook,
+            -> BatchImportOutcome.FAILED
+            is ImportPlan.Copy -> runCopyBatchItem(context, item, plan, executor)
+            is ImportPlan.PackageToEpub -> runPackagedBatchItem(context, item, plan, executor)
+        }
+    }
+
+private suspend fun runCopyBatchItem(
+    context: android.content.Context,
+    item: PickedImport,
+    plan: ImportPlan.Copy,
+    executor: BatchImportExecutor,
+): BatchImportOutcome {
+    val bookFile = plan.target
+    val existedBefore = bookFile.exists()
+    bookFile.parentFile?.mkdirs()
+    try {
+        withContext(Dispatchers.IO) {
+            copyInto(context, item.uri, bookFile)
+        }
+        val result =
+            when (plan.format) {
+                BookFormat.PDF ->
+                    executor.importPdf(
+                        sourcePath = bookFile.absolutePath,
+                        fallbackTitle = plan.fallbackTitle,
+                        pdfFile = bookFile,
+                    )
+                BookFormat.EPUB ->
+                    executor.importEpub(
+                        sourcePath = bookFile.absolutePath,
+                        fallbackTitle = plan.fallbackTitle,
+                        inputStreamProvider = { bookFile.inputStream() },
+                    )
+                BookFormat.AUDIOBOOK -> return BatchImportOutcome.FAILED
+            }
+        return result.fold(
+            onSuccess = { BatchImportOutcome.IMPORTED },
+            onFailure = { error ->
+                if (!existedBefore) bookFile.delete()
+                classifyImportError(error)
+            },
+        )
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        if (!existedBefore) bookFile.delete()
+        return classifyImportError(error)
+    }
+}
+
+private suspend fun runPackagedBatchItem(
+    context: android.content.Context,
+    item: PickedImport,
+    plan: ImportPlan.PackageToEpub,
+    executor: BatchImportExecutor,
+): BatchImportOutcome {
+    val bookFile = plan.target
+    val existedBefore = bookFile.exists()
+    bookFile.parentFile?.mkdirs()
+    try {
+        withContext(Dispatchers.IO) {
+            packageIntoEpub(
+                context = context,
+                uri = item.uri,
+                sourceFormat = plan.sourceFormat,
+                fallbackTitle = plan.fallbackTitle,
+                target = bookFile,
+            )
+        }
+        val result =
+            executor.importEpub(
+                sourcePath = bookFile.absolutePath,
+                fallbackTitle = plan.fallbackTitle,
+                inputStreamProvider = { bookFile.inputStream() },
+            )
+        return result.fold(
+            onSuccess = { BatchImportOutcome.IMPORTED },
+            onFailure = { error ->
+                if (!existedBefore) bookFile.delete()
+                classifyImportError(error)
+            },
+        )
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        if (!existedBefore) bookFile.delete()
+        return classifyImportError(error)
+    }
+}
 
 private suspend fun importAudioPicked(
     libraryViewModel: LibraryViewModel,

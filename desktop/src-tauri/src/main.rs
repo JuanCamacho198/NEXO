@@ -423,6 +423,7 @@ fn main() {
             commands::secretProtectionAvailable,
             commands::fetchUpdateFeed,
             commands::fetchCatalogFeed,
+            commands::fetchRemoteCover,
             commands::translateSelection,
             commands::defineSelection,
             commands::getTranslationPreferences,

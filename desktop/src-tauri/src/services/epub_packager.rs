@@ -31,6 +31,8 @@ pub struct PackagedMetadata {
     pub language: String,
     pub description: Option<String>,
     pub isbn13: Option<String>,
+    pub series: Option<String>,
+    pub series_index: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1315,6 +1317,8 @@ fn convert_txt(
         language: resolved_language,
         description: None,
         isbn13,
+        series: None,
+        series_index: None,
     };
 
     (metadata, chapters, toc)
@@ -1754,6 +1758,8 @@ fn convert_markdown(
         language,
         description: fm.description.filter(|s| !s.is_empty()),
         isbn13,
+        series: None,
+        series_index: None,
     };
 
     (metadata, chapters, toc, assets.into_assets(), extracted_cover)
@@ -2194,8 +2200,15 @@ fn convert_html(
         extract_isbn_from_text(&head)
     });
 
-    let metadata =
-        PackagedMetadata { title: resolved_title, author, language, description, isbn13 };
+    let metadata = PackagedMetadata {
+        title: resolved_title,
+        author,
+        language,
+        description,
+        isbn13,
+        series: None,
+        series_index: None,
+    };
 
     (metadata, vec![chapter], toc, assets.into_assets(), extracted_cover)
 }
@@ -3233,6 +3246,23 @@ fn build_content_opf(
             "    <dc:description>{}</dc:description>\n",
             escape_xml(description)
         ));
+    }
+    if let Some(series) = metadata.series.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        xml.push_str(&format!(
+            "    <meta property=\"belongs-to-collection\" id=\"collection-1\">{}</meta>\n",
+            escape_xml(series)
+        ));
+        xml.push_str(
+            "    <meta refines=\"#collection-1\" property=\"collection-type\">series</meta>\n",
+        );
+        if let Some(index) =
+            metadata.series_index.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        {
+            xml.push_str(&format!(
+                "    <meta refines=\"#collection-1\" property=\"group-position\">{}</meta>\n",
+                escape_xml(index)
+            ));
+        }
     }
     xml.push_str(&format!("    <meta property=\"dcterms:modified\">{}</meta>\n", modified));
     xml.push_str("    <meta name=\"cover\" content=\"cover-image\"/>\n");

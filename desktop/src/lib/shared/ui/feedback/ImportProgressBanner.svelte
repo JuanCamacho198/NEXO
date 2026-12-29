@@ -16,6 +16,9 @@
 
   const titleText = $derived.by(() => {
     if (!notice) return '';
+    if (notice.summary && notice.summary.trim().length > 0) {
+      return notice.summary;
+    }
     if (notice.status === 'importing') {
       return t('import.bannerImporting', { name: notice.fileName });
     }

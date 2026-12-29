@@ -38,6 +38,7 @@ class UiEventToastSink(
             when (i18nKey) {
                 "notifications.event.import.success" -> R.string.notifications_event_import_success
                 "notifications.event.import.error" -> R.string.notifications_event_import_error
+                "notifications.event.import.batch" -> R.string.notifications_event_import_batch
                 "notifications.event.sync.success" -> R.string.notifications_event_sync_success
                 "notifications.event.sync.error" -> R.string.notifications_event_sync_error
                 "notifications.event.addons.success" -> R.string.notifications_event_addons_success

@@ -15,13 +15,30 @@
 
 pub const CATALOG_FETCH_USER_AGENT: &str = "Nexo/Desktop (contact: TBD)";
 
+use futures_util::StreamExt;
+use serde::Serialize;
+
 use super::CommandError;
+use crate::services::epub_packager::detect_image_media_type;
+
 pub const CATALOG_FETCH_MAX_REDIRECTS: usize = 5;
 pub const CATALOG_FETCH_CONNECT_TIMEOUT_S: u64 = 15;
 pub const CATALOG_FETCH_READ_TIMEOUT_S: u64 = 30;
+pub const REMOTE_COVER_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const REMOTE_COVER_MIN_BYTES: usize = 256;
 /// Atom/XML first, permissive fallback so a feed served as `text/xml` still
 /// answers instead of 406-ing.
 pub const CATALOG_FETCH_ACCEPT: &str = "application/atom+xml, application/xml;q=0.9, */*;q=0.8";
+const REMOTE_COVER_ACCEPT: &str = "image/jpeg, image/png, image/webp, image/gif, image/*;q=0.8";
+
+const ALLOWED_COVER_HOSTS: &[&str] = &[
+    "covers.openlibrary.org",
+    "openlibrary.org",
+    "archive.org",
+    "books.google.com",
+    "www.gutenberg.org",
+    "standardebooks.org",
+];
 
 // Module-private on purpose: `commands/mod.rs` re-exports every command module
 // with a glob, and `addon_fetch` already exports `ERR_HTTPS_REQUIRED`,
@@ -32,6 +49,16 @@ pub const CATALOG_FETCH_ACCEPT: &str = "application/atom+xml, application/xml;q=
 const ERR_HTTPS_REQUIRED: &str = "CATALOG_FETCH_HTTPS_REQUIRED";
 const ERR_HTTP_PREFIX: &str = "CATALOG_FETCH_HTTP_";
 const ERR_NETWORK: &str = "CATALOG_FETCH_NETWORK";
+const ERR_COVER_HOST: &str = "REMOTE_COVER_HOST_DISALLOWED";
+const ERR_COVER_TOO_LARGE: &str = "REMOTE_COVER_TOO_LARGE";
+const ERR_COVER_INVALID: &str = "REMOTE_COVER_INVALID_IMAGE";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCoverImage {
+    pub data: Vec<u8>,
+    pub mime_type: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CatalogFetchError {
@@ -94,10 +121,85 @@ async fn fetch_feed_body(client: &reqwest::Client, url: &str) -> Result<String, 
     response.text().await.map_err(|e| error(ERR_NETWORK, format!("catalog read failed: {e}")))
 }
 
+fn check_cover_url(url: &str) -> Result<(), CatalogFetchError> {
+    check_https(url)?;
+    let parsed = url::Url::parse(url)
+        .map_err(|_| error(ERR_HTTPS_REQUIRED, format!("cover URL must be https: {url}")))?;
+    let host = parsed
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .ok_or_else(|| error(ERR_COVER_HOST, "cover URL has no host"))?;
+    let allowed = ALLOWED_COVER_HOSTS.contains(&host.as_str()) || host.ends_with(".archive.org");
+    if !allowed {
+        return Err(error(ERR_COVER_HOST, format!("disallowed cover host: {host}")));
+    }
+    Ok(())
+}
+
+async fn fetch_cover_bytes(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<RemoteCoverImage, CatalogFetchError> {
+    check_cover_url(url)?;
+    let response = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, CATALOG_FETCH_USER_AGENT)
+        .header(reqwest::header::ACCEPT, REMOTE_COVER_ACCEPT)
+        .send()
+        .await
+        .map_err(|e| error(ERR_NETWORK, format!("cover request failed: {e}")))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(error(
+            &format!("{ERR_HTTP_PREFIX}{}", status.as_u16()),
+            format!("cover server responded {status}"),
+        ));
+    }
+    if let Some(len) = response.content_length() {
+        if len > REMOTE_COVER_MAX_BYTES {
+            return Err(error(
+                ERR_COVER_TOO_LARGE,
+                format!("cover image exceeds {REMOTE_COVER_MAX_BYTES} bytes"),
+            ));
+        }
+    }
+
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| error(ERR_NETWORK, format!("cover stream failed: {e}")))?;
+        if (bytes.len() as u64) + (chunk.len() as u64) > REMOTE_COVER_MAX_BYTES {
+            return Err(error(
+                ERR_COVER_TOO_LARGE,
+                format!("cover image exceeds {REMOTE_COVER_MAX_BYTES} bytes"),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    if bytes.len() < REMOTE_COVER_MIN_BYTES {
+        return Err(error(ERR_COVER_INVALID, "cover image is empty or placeholder"));
+    }
+
+    let Some((mime_type, _ext)) = detect_image_media_type(&bytes) else {
+        return Err(error(ERR_COVER_INVALID, "downloaded cover is not a recognized image"));
+    };
+
+    Ok(RemoteCoverImage { data: bytes, mime_type: mime_type.to_string() })
+}
+
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
 pub async fn fetchCatalogFeed(url: String) -> Result<String, CommandError> {
     fetch_feed_body(&catalog_fetch_client(), &url)
+        .await
+        .map_err(|e| CommandError::coded(&e.code, e.to_string()))
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub async fn fetchRemoteCover(url: String) -> Result<RemoteCoverImage, CommandError> {
+    fetch_cover_bytes(&catalog_fetch_client(), &url)
         .await
         .map_err(|e| CommandError::coded(&e.code, e.to_string()))
 }
@@ -141,5 +243,20 @@ mod catalog_fetch_tests {
     fn accept_header_prefers_atom_xml() {
         assert!(CATALOG_FETCH_ACCEPT.starts_with("application/atom+xml"));
         assert!(!CATALOG_FETCH_ACCEPT.contains("application/json"));
+    }
+
+    #[test]
+    fn cover_url_guard_allows_open_library_and_rejects_arbitrary_hosts() {
+        check_cover_url("https://covers.openlibrary.org/b/id/12345-L.jpg?default=false").unwrap();
+        check_cover_url("https://covers.openlibrary.org/b/isbn/9780441172719-L.jpg").unwrap();
+        check_cover_url("https://ia800100.us.archive.org/book/cover.jpg").unwrap();
+        assert_eq!(
+            check_cover_url("http://covers.openlibrary.org/b/id/1-L.jpg").unwrap_err().code,
+            ERR_HTTPS_REQUIRED
+        );
+        assert_eq!(
+            check_cover_url("https://evil.example.com/cover.jpg").unwrap_err().code,
+            ERR_COVER_HOST
+        );
     }
 }

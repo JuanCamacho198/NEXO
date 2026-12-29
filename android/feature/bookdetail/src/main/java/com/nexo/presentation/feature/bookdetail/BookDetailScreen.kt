@@ -18,6 +18,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -44,6 +46,7 @@ import com.nexo.domain.model.BookCollection
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.ReadingStatus
 import com.nexo.feature.bookdetail.R
+import com.nexo.presentation.viewmodel.BookDetailCoverEvent
 import com.nexo.presentation.viewmodel.BookDetailViewModel
 import com.nexo.presentation.viewmodel.ProgressBlockState
 import com.nexo.presentation.viewmodel.progressBlockState
@@ -70,16 +73,32 @@ fun BookDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coverUpdatedText = stringResource(R.string.book_detail_cover_updated)
+    val coverNotFoundText = stringResource(R.string.book_detail_cover_not_found)
+    val coverLookupFailedText = stringResource(R.string.book_detail_cover_lookup_failed)
 
     var showCollectionSheet by remember { mutableStateOf(false) }
     var showRemoveDialog by remember { mutableStateOf(false) }
     LaunchedEffect(state.removed) { if (state.removed) onNavigateBack() }
+    LaunchedEffect(viewModel, coverUpdatedText, coverNotFoundText, coverLookupFailedText) {
+        viewModel.coverEvents.collect { event ->
+            val message =
+                when (event) {
+                    BookDetailCoverEvent.Updated -> coverUpdatedText
+                    BookDetailCoverEvent.NotFound -> coverNotFoundText
+                    BookDetailCoverEvent.Failed -> coverLookupFailedText
+                }
+            snackbarHostState.showSnackbar(message)
+        }
+    }
     // Transparent over the hero backdrop; fills with the page colour once the
     // content scrolls under it, so the actions never sit on top of text.
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
@@ -144,6 +163,8 @@ fun BookDetailScreen(
                         onStatusChanged = { viewModel.updateStatus(it) },
                         onFavoriteChanged = { viewModel.updateFavorite(it) },
                         onContinueReading = onContinueReading,
+                        isFindingCover = state.isFindingCover,
+                        onFindCover = if (viewModel.canFindCover) viewModel::findCover else null,
                         topInset = topInset,
                     )
                     if (showCollectionSheet) {
@@ -219,6 +240,8 @@ internal fun BookDetailContent(
     topInset: Dp = 0.dp,
     onStatusChanged: (ReadingStatus?) -> Unit = {},
     onFavoriteChanged: (Boolean) -> Unit = {},
+    isFindingCover: Boolean = false,
+    onFindCover: (() -> Unit)? = null,
 ) {
     val entrance = rememberEntranceProgress()
     Column(
@@ -233,6 +256,8 @@ internal fun BookDetailContent(
             onRatingChanged = onRatingChanged,
             onContinueReading = onContinueReading,
             topInset = topInset,
+            isFindingCover = isFindingCover,
+            onFindCover = onFindCover,
         )
 
         BookStatusRow(

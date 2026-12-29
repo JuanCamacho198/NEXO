@@ -82,6 +82,8 @@ internal object Fb2Converter {
             language = meta.language,
             description = meta.description,
             isbn13 = meta.isbn13,
+            series = meta.series,
+            seriesIndex = meta.seriesIndex,
             chapters = chapters,
             tocEntries = tocEntries,
             assets = binaries.usedAssets(),
@@ -235,6 +237,29 @@ internal object Fb2Converter {
         val rawIsbn = publishInfo?.firstDirectChild("isbn")?.text()?.trim()
         val isbn13 = rawIsbn?.let { IsbnExtractor.extractFromIdentifiers(listOf(it)) }
 
+        val sequenceEl =
+            titleInfo
+                ?.directChildren("sequence")
+                ?.firstOrNull { el ->
+                    el
+                        .attr("name")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                        .isNotEmpty()
+                }
+        val series =
+            sequenceEl
+                ?.attr("name")
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val seriesIndex =
+            if (series != null) {
+                normalizeSeriesIndex(sequenceEl.attr("number"))
+            } else {
+                null
+            }
+
         val coverRef =
             titleInfo
                 ?.firstDirectChild("coverpage")
@@ -249,6 +274,8 @@ internal object Fb2Converter {
             description = annotation,
             language = language,
             isbn13 = isbn13,
+            series = series,
+            seriesIndex = seriesIndex,
             cover = cover,
         )
     }
@@ -384,6 +411,8 @@ internal object Fb2Converter {
         val description: String?,
         val language: String?,
         val isbn13: String?,
+        val series: String?,
+        val seriesIndex: String?,
         val cover: PackagedCover?,
     )
 

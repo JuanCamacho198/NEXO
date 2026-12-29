@@ -11,6 +11,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.cover.BookCoverEnricher
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.repository.CollectionRepository
 import com.nexo.domain.repository.LibraryRepository
@@ -39,6 +40,7 @@ fun NavGraphBuilder.bookDetailGraph(
     collectionRepository: CollectionRepository,
     activeUserProvider: ActiveUserProvider,
     coverStorage: CoverStorage,
+    bookCoverEnricher: BookCoverEnricher? = null,
     readerViewModel: ReaderViewModel,
     contentPadding: PaddingValues,
     onSelectBook: (String, String?, String) -> Unit,
@@ -58,6 +60,7 @@ fun NavGraphBuilder.bookDetailGraph(
                 libraryRepository = libraryRepository,
                 collectionRepository = collectionRepository,
                 activeUser = activeUserProvider,
+                bookCoverEnricher = bookCoverEnricher,
             )
         BookDetailScreen(
             contentPadding = contentPadding,
@@ -92,6 +95,7 @@ fun NavGraphBuilder.bookDetailGraph(
                 libraryRepository = libraryRepository,
                 activeUser = activeUserProvider,
                 coverStorage = coverStorage,
+                bookCoverEnricher = bookCoverEnricher,
                 onSaved = { navController.popBackStack() },
             )
         EditBookMetadataScreen(

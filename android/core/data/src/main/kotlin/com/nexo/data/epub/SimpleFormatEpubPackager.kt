@@ -92,6 +92,8 @@ object SimpleFormatEpubPackager {
                 author = MetadataSanitizer.normalizeAuthor(rawDocument.author) ?: parsedFallback.author,
                 description = MetadataSanitizer.cleanDescription(rawDocument.description),
                 isbn13 = IsbnExtractor.normalize(rawDocument.isbn13),
+                series = rawDocument.series?.trim()?.takeIf { it.isNotEmpty() },
+                seriesIndex = normalizeSeriesIndex(rawDocument.seriesIndex),
             )
         val bookUid = deterministicBookUid(input)
         val cover =
@@ -262,6 +264,13 @@ object SimpleFormatEpubPackager {
             appendLine("""    <dc:language>${escapeXml(language)}</dc:language>""")
             document.description?.trim()?.takeIf { it.isNotEmpty() }?.let { description ->
                 appendLine("""    <dc:description>${escapeXml(description)}</dc:description>""")
+            }
+            document.series?.trim()?.takeIf { it.isNotEmpty() }?.let { series ->
+                appendLine("""    <meta property="belongs-to-collection" id="collection-1">${escapeXml(series)}</meta>""")
+                appendLine("""    <meta refines="#collection-1" property="collection-type">series</meta>""")
+                normalizeSeriesIndex(document.seriesIndex)?.let { index ->
+                    appendLine("""    <meta refines="#collection-1" property="group-position">${escapeXml(index)}</meta>""")
+                }
             }
             appendLine("""    <meta property="dcterms:modified">$modified</meta>""")
             appendLine("""    <meta name="nexo:source-format" content="${escapeXmlAttr(format.sourceTag)}"/>""")
@@ -445,11 +454,34 @@ internal data class PackagedDocument(
     val language: String? = null,
     val description: String? = null,
     val isbn13: String? = null,
+    val series: String? = null,
+    val seriesIndex: String? = null,
     val chapters: List<PackagedChapter>,
     val tocEntries: List<TocEntry>,
     val assets: List<PackagedAsset> = emptyList(),
     val cover: PackagedCover? = null,
 )
+
+/**
+ * Normalizes a series/collection position string so leading zeroes and trailing
+ * `.0` decimals collapse to canonical numbers (`"01"` -> `"1"`, `"2.0"` -> `"2"`,
+ * `"00"` -> `"0"`, `"2.5"` -> `"2.5"`).
+ */
+internal fun normalizeSeriesIndex(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val withoutPointZero =
+        if (trimmed.endsWith(".0")) {
+            val prefix = trimmed.removeSuffix(".0")
+            if (prefix.isNotEmpty() && prefix.all { it in '0'..'9' }) prefix else trimmed
+        } else {
+            trimmed
+        }
+    return if (withoutPointZero.length > 1 && withoutPointZero.all { it in '0'..'9' }) {
+        withoutPointZero.trimStart('0').ifEmpty { "0" }
+    } else {
+        withoutPointZero
+    }
+}
 
 internal data class PackagedChapter(
     val fileName: String,

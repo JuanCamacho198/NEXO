@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nexo.data.storage.CoverStorage
+import com.nexo.domain.cover.BookCoverEnricher
+import com.nexo.domain.cover.FindBookCoverResult
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.metadata.parseChipList
 import com.nexo.domain.metadata.sanitizeChipList
@@ -55,8 +57,10 @@ data class EditBookMetadataUiState(
     val publishedDate: String? = null,
     val coverUri: Uri? = null,
     val coverBytes: ByteArray? = null,
+    val coverRefreshKey: Int = 0,
     val isSaving: Boolean = false,
     val isRefreshing: Boolean = false,
+    val isFindingCover: Boolean = false,
 ) {
     /**
      * Whether the form differs from the stored book. Compared against the same
@@ -98,9 +102,15 @@ class EditBookMetadataViewModel(
     private val saveFailedMessage: String,
     private val refreshNoneMessage: String = "",
     private val refreshFailedMessage: String = "",
+    private val coverUpdatedMessage: String = "",
+    private val coverNotFoundMessage: String = "",
+    private val coverLookupFailedMessage: String = "",
+    private val bookCoverEnricher: BookCoverEnricher? = null,
     private val onSaved: () -> Unit = {},
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
 ) : ViewModel() {
+    val canFindCover: Boolean
+        get() = bookCoverEnricher != null
     private val _uiState = MutableStateFlow(EditBookMetadataUiState())
     val uiState: StateFlow<EditBookMetadataUiState> = _uiState.asStateFlow()
 
@@ -282,6 +292,57 @@ class EditBookMetadataViewModel(
         }
     }
 
+    /**
+     * Queries Open Library for a cover matching the current draft title/author
+     * and ISBN, persists it immediately into cover storage + Room, and triggers
+     * a preview refresh with clear snackbar feedback.
+     */
+    fun findCover() {
+        val enricher = bookCoverEnricher ?: return
+        val current = _uiState.value
+        val book = current.book ?: return
+        if (current.isFindingCover || current.isSaving || activeUser.isAnonymous()) return
+        _uiState.update { it.copy(isFindingCover = true) }
+
+        viewModelScope.launch(mainDispatcher) {
+            val result =
+                try {
+                    enricher.findAndSaveCover(
+                        bookId = book.id,
+                        userId = activeUser.requireUserId(),
+                        title = current.title.trim().ifBlank { book.title },
+                        author = current.author.trim().ifBlank { book.author },
+                        isbn13 = book.isbn13,
+                    )
+                } finally {
+                    _uiState.update { it.copy(isFindingCover = false) }
+                }
+
+            result.fold(
+                onSuccess = { outcome ->
+                    when (outcome) {
+                        is FindBookCoverResult.Updated -> {
+                            _uiState.update { state ->
+                                state.copy(
+                                    coverUri = null,
+                                    coverBytes = null,
+                                    coverRefreshKey = state.coverRefreshKey + 1,
+                                )
+                            }
+                            _uiEvent.tryEmit(UiEvent.ShowSnackbar(coverUpdatedMessage))
+                        }
+                        FindBookCoverResult.NotFound -> {
+                            _uiEvent.tryEmit(UiEvent.ShowSnackbar(coverNotFoundMessage))
+                        }
+                    }
+                },
+                onFailure = {
+                    _uiEvent.tryEmit(UiEvent.ShowSnackbar(coverLookupFailedMessage))
+                },
+            )
+        }
+    }
+
     /** Fill-only form update: a blank field takes the refreshed row, an edited one keeps its value. */
     private fun fillBlankFields(fresh: Book) =
         _uiState.update { state ->
@@ -304,6 +365,10 @@ class EditBookMetadataViewModel(
         private val saveFailedMessage: String,
         private val refreshNoneMessage: String = "",
         private val refreshFailedMessage: String = "",
+        private val coverUpdatedMessage: String = "",
+        private val coverNotFoundMessage: String = "",
+        private val coverLookupFailedMessage: String = "",
+        private val bookCoverEnricher: BookCoverEnricher? = null,
         private val onSaved: () -> Unit = {},
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -317,6 +382,10 @@ class EditBookMetadataViewModel(
                 saveFailedMessage = saveFailedMessage,
                 refreshNoneMessage = refreshNoneMessage,
                 refreshFailedMessage = refreshFailedMessage,
+                coverUpdatedMessage = coverUpdatedMessage,
+                coverNotFoundMessage = coverNotFoundMessage,
+                coverLookupFailedMessage = coverLookupFailedMessage,
+                bookCoverEnricher = bookCoverEnricher,
                 onSaved = onSaved,
             ) as T
     }
