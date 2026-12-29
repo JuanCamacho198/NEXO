@@ -85,4 +85,79 @@ class CbzSpreadPlannerTest {
         assertEquals(3, CbzSpreadPlanner.pageIndexForSpread(spreads, 2))
         assertEquals(5, CbzSpreadPlanner.pageIndexForSpread(spreads, 3))
     }
+
+    @Test
+    fun `autoSplitSpreads splits panoramic pages LEFT then RIGHT in LTR comic mode`() {
+        val dims =
+            mapOf(
+                0 to CbzPageDimensions(1000, 1500),
+                1 to CbzPageDimensions(2200, 1500), // wide double-page spread
+                2 to CbzPageDimensions(1000, 1500),
+            )
+
+        val virtualPages =
+            CbzSpreadPlanner.planSinglePages(
+                totalPages = 3,
+                direction = CbzReadingDirection.LTR,
+                autoSplitSpreads = true,
+                dimensions = dims,
+            )
+
+        assertEquals(
+            listOf(
+                CbzVirtualPage(0, CbzPageHalf.FULL),
+                CbzVirtualPage(1, CbzPageHalf.LEFT),
+                CbzVirtualPage(1, CbzPageHalf.RIGHT),
+                CbzVirtualPage(2, CbzPageHalf.FULL),
+            ),
+            virtualPages,
+        )
+        assertEquals(0, CbzSpreadPlanner.virtualIndexForPage(virtualPages, 0))
+        assertEquals(1, CbzSpreadPlanner.virtualIndexForPage(virtualPages, 1))
+        assertEquals(3, CbzSpreadPlanner.virtualIndexForPage(virtualPages, 2))
+        assertEquals(1, CbzSpreadPlanner.pageIndexForVirtual(virtualPages, 1))
+        assertEquals(1, CbzSpreadPlanner.pageIndexForVirtual(virtualPages, 2))
+    }
+
+    @Test
+    fun `autoSplitSpreads splits panoramic pages RIGHT then LEFT in RTL manga mode`() {
+        val dims =
+            mapOf(
+                0 to CbzPageDimensions(1000, 1500),
+                1 to CbzPageDimensions(2200, 1500), // wide double-page spread
+                2 to CbzPageDimensions(1000, 1500),
+            )
+
+        val virtualPages =
+            CbzSpreadPlanner.planSinglePages(
+                totalPages = 3,
+                direction = CbzReadingDirection.RTL,
+                autoSplitSpreads = true,
+                dimensions = dims,
+            )
+
+        assertEquals(
+            listOf(
+                CbzVirtualPage(0, CbzPageHalf.FULL),
+                CbzVirtualPage(1, CbzPageHalf.RIGHT),
+                CbzVirtualPage(1, CbzPageHalf.LEFT),
+                CbzVirtualPage(2, CbzPageHalf.FULL),
+            ),
+            virtualPages,
+        )
+    }
+
+    @Test
+    fun `autoSplitSpreads disabled keeps wide pages unsplit`() {
+        val dims = mapOf(0 to CbzPageDimensions(2400, 1500))
+        val virtualPages =
+            CbzSpreadPlanner.planSinglePages(
+                totalPages = 1,
+                direction = CbzReadingDirection.RTL,
+                autoSplitSpreads = false,
+                dimensions = dims,
+            )
+
+        assertEquals(listOf(CbzVirtualPage(0, CbzPageHalf.FULL)), virtualPages)
+    }
 }

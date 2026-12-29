@@ -576,18 +576,26 @@ pub fn import_book(
         std::fs::copy(&source_path, &dest_path)
             .map_err(|err| AppError::InvalidInput(format!("Failed to copy file: {}", err)))?;
         let resolved_format = if BookFormat::parse(&input.format) == Some(BookFormat::Cbz) {
-            match crate::services::cbz_reader::detect_zip_book_kind(&dest_path) {
-                crate::services::cbz_reader::ZipBookKind::Epub => {
+            match crate::services::cbz_reader::detect_comic_archive_kind(&dest_path) {
+                crate::services::cbz_reader::ComicArchiveKind::Epub => {
                     BookFormat::Epub.as_str().to_string()
                 }
-                crate::services::cbz_reader::ZipBookKind::Cbz => {
+                crate::services::cbz_reader::ComicArchiveKind::Cbz
+                | crate::services::cbz_reader::ComicArchiveKind::Cb7 => {
                     if let Err(err) = crate::services::cbz_reader::inspect_cbz_path(&dest_path) {
                         let _ = std::fs::remove_file(&dest_path);
                         return Err(err);
                     }
                     BookFormat::Cbz.as_str().to_string()
                 }
-                crate::services::cbz_reader::ZipBookKind::Unknown => {
+                crate::services::cbz_reader::ComicArchiveKind::RarUnsupported => {
+                    let _ = std::fs::remove_file(&dest_path);
+                    return Err(AppError::ImportError(format!(
+                        "{}: RAR-compressed .cbr archives are not supported. Convert to .cbz or .cb7.",
+                        crate::services::cbz_reader::ERR_CBR_RAR_UNSUPPORTED
+                    )));
+                }
+                crate::services::cbz_reader::ComicArchiveKind::Unknown => {
                     let _ = std::fs::remove_file(&dest_path);
                     return Err(AppError::ImportError(
                         "Invalid CBZ archive: no supported comic images found".to_string(),

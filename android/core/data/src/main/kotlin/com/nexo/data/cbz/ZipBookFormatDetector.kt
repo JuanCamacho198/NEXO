@@ -30,10 +30,18 @@ object ZipBookFormatDetector {
 
         val headerFormat = BookFormat.fromHeader(header.copyOf(read))
         if (headerFormat == BookFormat.PDF) return BookFormat.PDF
+        if (CbzArchive.isSevenZFile(file)) return detectSevenZContent(file)
         if (headerFormat != BookFormat.EPUB) return null
 
         return detectZipContent(file)
     }
+
+    private fun detectSevenZContent(file: File): BookFormat? =
+        runCatching {
+            CbzArchive.open(file).use { archive ->
+                if (archive.pageCount > 0) BookFormat.CBZ else null
+            }
+        }.getOrNull()
 
     private fun detectZipContent(file: File): BookFormat? =
         runCatching {

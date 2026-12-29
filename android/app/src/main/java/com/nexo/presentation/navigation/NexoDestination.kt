@@ -100,6 +100,8 @@ sealed class NexoDestination(
 
     data object SettingsAddons : NexoDestination("settings/addons", R.string.settings_addons_title, NexoIcons.LibraryBooks)
 
+    data object SettingsOpds : NexoDestination("settings/opds")
+
     /** A2: privacy policy, reachable from About. */
     data object SettingsPrivacy : NexoDestination("settings/privacy")
 

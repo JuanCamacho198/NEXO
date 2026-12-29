@@ -396,4 +396,40 @@
     <string name="addon_library_meta_state_missing">Metadatos de biblioteca desactivados: este complemento no puede ver qué libros tienes.</string>
     <string name="settings_export_highlights_title">Exportar subrayados y notas</string>
     <string name="settings_export_highlights_empty">Aún no tienes subrayados para exportar</string>
+
+    <!-- Catálogos OPDS personalizados (Komga / Kavita / Calibre-Web) -->
+    <string name="settings_opds_title">Catálogos OPDS</string>
+    <string name="settings_opds_subtitle">Conecta servidores propios de Komga, Kavita o Calibre-Web.</string>
+    <string name="settings_opds_back">Volver</string>
+    <string name="settings_opds_add_section">Añadir servidor OPDS</string>
+    <string name="settings_opds_name_label">Nombre del servidor</string>
+    <string name="settings_opds_name_placeholder">Komga, Kavita, Calibre-Web…</string>
+    <string name="settings_opds_url_label">URL del catálogo OPDS</string>
+    <string name="settings_opds_url_placeholder">https://komga.ejemplo.com/opds/v1.2/catalog</string>
+    <string name="settings_opds_username_label">Usuario (opcional)</string>
+    <string name="settings_opds_password_label">Contraseña (opcional)</string>
+    <string name="settings_opds_test">Probar</string>
+    <string name="settings_opds_testing">Probando…</string>
+    <string name="settings_opds_save">Guardar servidor</string>
+    <string name="settings_opds_saved_section">Servidores guardados</string>
+    <string name="settings_opds_empty">Todavía no hay servidores OPDS configurados.</string>
+    <string name="settings_opds_auth_configured">Autenticación básica configurada</string>
+    <string name="settings_opds_browse">Explorar</string>
+    <string name="settings_opds_delete">Eliminar</string>
+    <string name="settings_opds_delete_confirm_title">¿Eliminar servidor OPDS?</string>
+    <string name="settings_opds_delete_confirm_body">Esto quitará %1$s y sus credenciales guardadas de este dispositivo.</string>
+    <string name="settings_opds_test_success">Conectado: %1$s (%2$d elementos)</string>
+    <string name="settings_opds_test_success_unnamed">Conectado (%1$d elementos)</string>
+    <string name="settings_opds_test_failed">Error de conexión: %1$s</string>
+    <string name="settings_opds_invalid_url">Ingresa una URL válida http:// o https://.</string>
+    <string name="settings_opds_search_placeholder">Buscar en el catálogo…</string>
+    <string name="settings_opds_search_action">Buscar</string>
+    <string name="settings_opds_loading">Cargando catálogo…</string>
+    <string name="settings_opds_empty_feed">No hay elementos en esta sección del catálogo.</string>
+    <string name="settings_opds_download">Descargar</string>
+    <string name="settings_opds_downloading">Descargando…</string>
+    <string name="settings_opds_download_success">Agregado a tu biblioteca: %1$s</string>
+    <string name="settings_opds_download_failed">Error al descargar: %1$s</string>
+    <string name="settings_opds_next_page">Siguiente página</string>
+    <string name="settings_opds_account_required">Inicia sesión para importar libros desde catálogos OPDS.</string>
 </resources>

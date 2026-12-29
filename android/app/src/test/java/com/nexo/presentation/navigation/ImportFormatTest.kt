@@ -12,6 +12,8 @@ class ImportFormatTest {
         assertEquals(ImportSourceFormat.EPUB, importFormatOf("Dune.epub", null))
         assertEquals(ImportSourceFormat.PDF, importFormatOf("Scan.PDF", "application/octet-stream"))
         assertEquals(ImportSourceFormat.CBZ, importFormatOf("OnePiece_01.cbz", "application/octet-stream"))
+        assertEquals(ImportSourceFormat.CB7, importFormatOf("Berserk_01.cb7", "application/octet-stream"))
+        assertEquals(ImportSourceFormat.CBR, importFormatOf("Akira_01.cbr", "application/octet-stream"))
         assertEquals(ImportSourceFormat.TXT, importFormatOf("notes.txt", null))
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("README.md", "application/octet-stream"))
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("guide.MARKDOWN", "text/plain"))
@@ -25,6 +27,8 @@ class ImportFormatTest {
         assertEquals(ImportSourceFormat.PDF, importFormatOf("document", "application/pdf"))
         assertEquals(ImportSourceFormat.CBZ, importFormatOf("comic", "application/vnd.comicbook+zip"))
         assertEquals(ImportSourceFormat.CBZ, importFormatOf("comic", "application/x-cbz"))
+        assertEquals(ImportSourceFormat.CB7, importFormatOf("comic", "application/x-cb7"))
+        assertEquals(ImportSourceFormat.CBR, importFormatOf("comic", "application/vnd.comicbook-rar"))
         assertEquals(ImportSourceFormat.TXT, importFormatOf("notes", "text/plain"))
         assertEquals(ImportSourceFormat.TXT, importFormatOf("notes", "text/plain; charset=utf-8"))
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("doc", "text/markdown"))
@@ -41,14 +45,14 @@ class ImportFormatTest {
 
     @Test
     fun `an unsupported file is rejected instead of imported as epub`() {
-        assertNull(importFormatOf("comic.cbr", "application/vnd.comicbook-rar"))
         assertNull(importFormatOf("archive.zip", "application/zip"))
+        assertNull(importFormatOf("document.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
         assertNull(importFormatOf("imported_book", null))
     }
 
     @Test
     fun `the supported formats label lists every format`() {
-        assertEquals("EPUB, PDF, CBZ, TXT, MD, HTML, MP3, M4B", supportedImportFormatsLabel())
+        assertEquals("EPUB, PDF, CBZ, CB7, CBR, TXT, MD, HTML, MP3, M4B", supportedImportFormatsLabel())
     }
 
     @Test

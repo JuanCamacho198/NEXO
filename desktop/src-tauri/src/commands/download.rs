@@ -148,6 +148,19 @@ pub struct DownloadRemoteBookInput {
     pub format: Option<String>,
 }
 
+/// Payload for downloading a book/comic from a user-configured OPDS server
+/// (Komga / Kavita / Calibre-Web), supporting local/LAN HTTP and optional
+/// HTTP Basic Auth without weakening `downloadRemoteBook`'s HTTPS-only policy.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadCustomOpdsBookInput {
+    pub transfer_id: String,
+    pub url: String,
+    pub format: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadRemoteBookResult {
@@ -456,6 +469,17 @@ pub(crate) async fn perform_transfer(
     input: &DownloadRemoteBookInput,
     progress: &mut impl ProgressSink,
 ) -> Result<DownloadRemoteBookResult, DownloadError> {
+    perform_transfer_with_auth(client, app_data_dir, input, None, None, progress).await
+}
+
+pub(crate) async fn perform_transfer_with_auth(
+    client: &reqwest::Client,
+    app_data_dir: &Path,
+    input: &DownloadRemoteBookInput,
+    username: Option<&str>,
+    password: Option<&str>,
+    progress: &mut impl ProgressSink,
+) -> Result<DownloadRemoteBookResult, DownloadError> {
     let (part_path, final_path) =
         download_paths(app_data_dir, &input.transfer_id, input.format.as_deref());
     let cancel_flag = register_transfer(&input.transfer_id);
@@ -469,7 +493,12 @@ pub(crate) async fn perform_transfer(
     // the rename below non-atomic, so it is removed before streaming.
     let _ = std::fs::remove_file(&final_path);
 
-    let response = match client.get(&input.url).send().await {
+    let mut req = client.get(&input.url);
+    if let Some(user) = username.map(str::trim).filter(|u| !u.is_empty()) {
+        req = req.basic_auth(user, password);
+    }
+
+    let response = match req.send().await {
         Ok(response) => response,
         Err(err) => {
             progress.emit(0, None, PHASE_FAILED);
@@ -597,6 +626,36 @@ pub async fn downloadRemoteBook(
     perform_download(&download_client(), &app_data_dir, &payload, &mut progress)
         .await
         .map_err(|err| CommandError::coded(&err.code, err.to_string()))
+}
+
+#[allow(non_snake_case)]
+#[tauri::command(rename_all = "camelCase")]
+pub async fn downloadCustomOpdsBook(
+    app: tauri::AppHandle,
+    payload: DownloadCustomOpdsBookInput,
+) -> Result<DownloadRemoteBookResult, CommandError> {
+    crate::commands::catalog_fetch::check_custom_opds_url(&payload.url)
+        .map_err(|detail| CommandError::coded(ERR_HTTPS_REQUIRED, detail))?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| CommandError::coded(ERR_BAD_PATH, format!("no app data dir: {err}")))?;
+    let mut progress = TauriProgressSink::new(app, payload.transfer_id.clone());
+    let base = DownloadRemoteBookInput {
+        transfer_id: payload.transfer_id,
+        url: payload.url,
+        format: payload.format,
+    };
+    perform_transfer_with_auth(
+        &download_client(),
+        &app_data_dir,
+        &base,
+        payload.username.as_deref(),
+        payload.password.as_deref(),
+        &mut progress,
+    )
+    .await
+    .map_err(|err| CommandError::coded(&err.code, err.to_string()))
 }
 
 #[allow(non_snake_case)]

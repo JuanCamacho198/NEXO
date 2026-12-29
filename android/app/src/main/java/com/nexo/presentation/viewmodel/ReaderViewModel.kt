@@ -47,6 +47,7 @@ import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
 import com.nexo.presentation.viewmodel.reader.SleepTimerManager
 import com.nexo.presentation.viewmodel.reader.SleepTimerUiState
+import com.nexo.presentation.viewmodel.reader.cbz.findNextComicVolume
 import com.nexo.presentation.viewmodel.reader.tts.AndroidDeviceTtsEngine
 import com.nexo.presentation.viewmodel.reader.tts.ReadAloudAudioFocusHandler
 import com.nexo.presentation.viewmodel.reader.tts.ReadAloudManager
@@ -419,6 +420,25 @@ class ReaderViewModel(
      * for book identity, loading state, chapter/position, and progress.
      */
     val sessionUiState: StateFlow<SessionUiState> = lifecycleHolder.state
+
+    /**
+     * Next comic volume in the same series present in the active user's library, or `null`
+     * when the current book is not a CBZ comic or is the final volume of its series.
+     */
+    val nextComicVolume: StateFlow<Book?> =
+        run {
+            val libraryFlow =
+                activeUser.userId.flatMapLatest { userId ->
+                    val repo = libraryRepository
+                    if (userId == null || repo == null) flowOf(emptyList()) else repo.observeLibrary(userId)
+                }
+            combine(sessionUiState, libraryFlow) { session, books ->
+                if (session.bookFormat != BookFormat.CBZ) return@combine null
+                val currentId = session.selectedBookId ?: return@combine null
+                val currentBook = books.firstOrNull { it.id == currentId } ?: return@combine null
+                findNextComicVolume(currentBook, books)
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+        }
 
     /**
      * Annotation slice re-export (SDD reader-facade-split, slice 5).

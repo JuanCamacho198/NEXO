@@ -5,6 +5,7 @@ import {
   type CbzComicInfo,
   type CbzPageInfo,
 } from '$lib/shared/api/cbzApi';
+import type { CbzCropBox } from './cbzAutoCrop';
 import { getPreloadIndices, type PageDimensions } from './cbzLayout';
 
 const MAX_OBJECT_URL_CACHE = 24;
@@ -12,7 +13,11 @@ const MAX_OBJECT_URL_CACHE = 24;
 export type CbzArchiveDeps = {
   getBookId: () => string;
   getFilePath: () => string;
-  onOpened?: (result: { pageCount: number; isManga: boolean }) => void;
+  onOpened?: (result: {
+    pageCount: number;
+    isManga: boolean;
+    comicInfo: CbzComicInfo | null;
+  }) => void;
 };
 
 export type CbzArchiveState = {
@@ -24,12 +29,16 @@ export type CbzArchiveState = {
   readonly isManga: boolean;
   readonly cacheVersion: number;
   readonly dimensionsVersion: number;
+  readonly cropVersion: number;
   open: () => Promise<boolean>;
   getPageUrl: (pageIndex: number) => string | null;
   ensurePage: (pageIndex: number) => Promise<string | null>;
   preloadAround: (pageIndex: number, radius?: number) => void;
   recordDimensions: (pageIndex: number, width: number, height: number) => void;
+  getDimensions: (pageIndex: number) => PageDimensions | undefined;
   getDimensionsMap: () => ReadonlyMap<number, PageDimensions>;
+  recordCropBox: (pageIndex: number, crop: CbzCropBox) => void;
+  getCropBox: (pageIndex: number) => CbzCropBox | undefined;
   dispose: () => void;
 };
 
@@ -42,11 +51,13 @@ export function createCbzArchiveState(deps: CbzArchiveDeps): CbzArchiveState {
   let isManga = $state(false);
   let cacheVersion = $state(0);
   let dimensionsVersion = $state(0);
+  let cropVersion = $state(0);
 
   // Ordered Map (insertion order = LRU: oldest first, most recently used last).
   const urlCache = new Map<number, string>();
   const inFlight = new Map<number, Promise<string | null>>();
   const dimensions = new Map<number, PageDimensions>();
+  const cropBoxes = new Map<number, CbzCropBox>();
 
   let activeEpoch = 0;
   let openBookId: string | null = null;
@@ -98,6 +109,8 @@ export function createCbzArchiveState(deps: CbzArchiveDeps): CbzArchiveState {
     revokeAllUrls();
     dimensions.clear();
     dimensionsVersion += 1;
+    cropBoxes.clear();
+    cropVersion += 1;
     loading = true;
     error = null;
     pageCount = 0;
@@ -114,7 +127,11 @@ export function createCbzArchiveState(deps: CbzArchiveDeps): CbzArchiveState {
       comicInfo = result.comicInfo ?? null;
       isManga = result.isManga;
       loading = false;
-      deps.onOpened?.({ pageCount: result.pageCount, isManga: result.isManga });
+      deps.onOpened?.({
+        pageCount: result.pageCount,
+        isManga: result.isManga,
+        comicInfo: result.comicInfo ?? null,
+      });
       return true;
     } catch (err) {
       if (epoch !== activeEpoch) return false;
@@ -178,15 +195,41 @@ export function createCbzArchiveState(deps: CbzArchiveDeps): CbzArchiveState {
     dimensionsVersion += 1;
   }
 
+  function getDimensions(pageIndex: number): PageDimensions | undefined {
+    void dimensionsVersion;
+    return dimensions.get(pageIndex);
+  }
+
   function getDimensionsMap(): ReadonlyMap<number, PageDimensions> {
     void dimensionsVersion;
     return dimensions;
+  }
+
+  function recordCropBox(pageIndex: number, crop: CbzCropBox): void {
+    const existing = cropBoxes.get(pageIndex);
+    if (
+      existing &&
+      existing.top === crop.top &&
+      existing.right === crop.right &&
+      existing.bottom === crop.bottom &&
+      existing.left === crop.left
+    ) {
+      return;
+    }
+    cropBoxes.set(pageIndex, crop);
+    cropVersion += 1;
+  }
+
+  function getCropBox(pageIndex: number): CbzCropBox | undefined {
+    void cropVersion;
+    return cropBoxes.get(pageIndex);
   }
 
   function dispose(): void {
     activeEpoch += 1;
     revokeAllUrls();
     dimensions.clear();
+    cropBoxes.clear();
     if (openBookId) {
       const closing = openBookId;
       openBookId = null;
@@ -219,12 +262,18 @@ export function createCbzArchiveState(deps: CbzArchiveDeps): CbzArchiveState {
     get dimensionsVersion() {
       return dimensionsVersion;
     },
+    get cropVersion() {
+      return cropVersion;
+    },
     open,
     getPageUrl,
     ensurePage,
     preloadAround,
     recordDimensions,
+    getDimensions,
     getDimensionsMap,
+    recordCropBox,
+    getCropBox,
     dispose,
   };
 }

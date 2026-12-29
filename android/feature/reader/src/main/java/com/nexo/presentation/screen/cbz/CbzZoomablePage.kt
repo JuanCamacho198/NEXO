@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -34,9 +35,14 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.request.transformations
 import com.nexo.data.cbz.CbzPageRequest
 import com.nexo.feature.reader.R
+import com.nexo.presentation.viewmodel.reader.cbz.CbzAutoCropTransformation
+import com.nexo.presentation.viewmodel.reader.cbz.CbzPageHalf
+import com.nexo.presentation.viewmodel.reader.cbz.CbzPageHalfTransformation
 import com.nexo.ui.icons.NexoIcons
 import kotlin.math.abs
 
@@ -147,9 +153,6 @@ fun CbzZoomableContainer(
                                     val consumedHorizontally = abs(clamped.x - offset.x) > 0.5f
                                     val consumedVertically = abs(clamped.y - offset.y) > 0.5f
                                     offset = clamped
-                                    // If we actually moved inside the zoomed page, consume so the
-                                    // pager doesn't steal the pan; once at the horizontal edge, let
-                                    // the pager turn the page.
                                     if (consumedHorizontally || consumedVertically) {
                                         event.changes.forEach { change ->
                                             if (change.positionChanged()) change.consume()
@@ -183,8 +186,9 @@ fun CbzZoomableContainer(
 }
 
 /**
- * Renders a single comic page directly from [filePath] via Coil 3's [CbzPageFetcher]
- * with automatic downsampling (`2048px` max dimension) to prevent OOM on 4K scans.
+ * Renders a single comic page (or one split half of a wide double-page spread) directly from
+ * [filePath] via Coil 3's [CbzPageFetcher] with optional [CbzPageHalfTransformation],
+ * [CbzAutoCropTransformation], and Compose [ColorFilter].
  */
 @Composable
 fun CbzPageImage(
@@ -193,10 +197,22 @@ fun CbzPageImage(
     fileModifiedMs: Long,
     contentScale: ContentScale,
     modifier: Modifier = Modifier,
+    half: CbzPageHalf = CbzPageHalf.FULL,
+    autoCrop: Boolean = false,
+    colorFilter: ColorFilter? = null,
 ) {
     val context = LocalContext.current
     val request =
-        remember(filePath, pageIndex, fileModifiedMs) {
+        remember(filePath, pageIndex, fileModifiedMs, half, autoCrop) {
+            val transforms =
+                buildList {
+                    if (half != CbzPageHalf.FULL) {
+                        add(CbzPageHalfTransformation(half))
+                    }
+                    if (autoCrop) {
+                        add(CbzAutoCropTransformation())
+                    }
+                }
             ImageRequest
                 .Builder(context)
                 .data(
@@ -207,13 +223,19 @@ fun CbzPageImage(
                     ),
                 ).size(MAX_DECODE_DIMENSION_PX)
                 .crossfade(false)
-                .build()
+                .apply {
+                    if (transforms.isNotEmpty()) {
+                        allowHardware(false)
+                        transformations(transforms)
+                    }
+                }.build()
         }
 
     SubcomposeAsyncImage(
         model = request,
         contentDescription = stringResource(R.string.cbz_page_content_description, pageIndex + 1),
         contentScale = contentScale,
+        colorFilter = colorFilter,
         modifier = modifier,
         loading = {
             Box(
@@ -243,7 +265,7 @@ fun CbzPageImage(
     )
 }
 
-/** Convenience composable for a single zoomable CBZ page. */
+/** Convenience composable for a single zoomable CBZ page (or split half). */
 @Composable
 fun CbzZoomablePage(
     filePath: String,
@@ -251,9 +273,12 @@ fun CbzZoomablePage(
     fileModifiedMs: Long,
     onTapNormalizedX: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    half: CbzPageHalf = CbzPageHalf.FULL,
+    autoCrop: Boolean = false,
+    colorFilter: ColorFilter? = null,
 ) {
     CbzZoomableContainer(
-        resetKey = "$filePath:$pageIndex",
+        resetKey = "$filePath:$pageIndex:$half",
         onTapNormalizedX = onTapNormalizedX,
         modifier = modifier,
     ) {
@@ -262,6 +287,9 @@ fun CbzZoomablePage(
             pageIndex = pageIndex,
             fileModifiedMs = fileModifiedMs,
             contentScale = ContentScale.Fit,
+            half = half,
+            autoCrop = autoCrop,
+            colorFilter = colorFilter,
             modifier = Modifier.fillMaxSize(),
         )
     }

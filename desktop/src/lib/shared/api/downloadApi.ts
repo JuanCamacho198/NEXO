@@ -18,6 +18,15 @@ export interface DownloadRemoteBookInput {
   format?: string;
 }
 
+/** Mirrors Rust `DownloadCustomOpdsBookInput` (camelCase IPC). */
+export interface DownloadCustomOpdsBookInput {
+  transferId: string;
+  url: string;
+  format?: string;
+  username?: string;
+  password?: string;
+}
+
 /** Mirrors Rust `DownloadRemoteBookResult` (camelCase IPC). */
 export interface DownloadRemoteBookResult {
   filePath: string;
@@ -37,6 +46,12 @@ export async function downloadRemoteBook(
   input: DownloadRemoteBookInput,
 ): Promise<DownloadRemoteBookResult> {
   return invoke<DownloadRemoteBookResult>('downloadRemoteBook', { payload: input });
+}
+
+export async function downloadCustomOpdsBook(
+  input: DownloadCustomOpdsBookInput,
+): Promise<DownloadRemoteBookResult> {
+  return invoke<DownloadRemoteBookResult>('downloadCustomOpdsBook', { payload: input });
 }
 
 /** Returns `false` when the transfer is unknown or already finished. */

@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.R
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ScrollMode
 import com.nexo.presentation.screen.ReadiumPdfReaderContent
@@ -57,6 +58,8 @@ fun ReaderScreenContentHost(
     logWebViewTreeTrigger: MutableSharedFlow<Unit>,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    nextComicVolume: Book? = null,
+    onOpenNextVolume: (Book) -> Unit = {},
 ) {
     val currentOnShowChrome by rememberUpdatedState(onShowChrome)
     val currentOnToggleChrome by rememberUpdatedState(onToggleChrome)
@@ -169,6 +172,8 @@ fun ReaderScreenContentHost(
                             pageDimensions = sessionUiState.cbzPageDimensions,
                             onPageChanged = { page -> viewModel.lifecycleHolder.onCbzPageChanged(page) },
                             onToggleChrome = stableOnToggleChrome,
+                            nextVolumeTitle = nextComicVolume?.title,
+                            onOpenNextVolume = nextComicVolume?.let { next -> { onOpenNextVolume(next) } },
                             modifier = modifier.fillMaxSize(),
                         )
                     } else {

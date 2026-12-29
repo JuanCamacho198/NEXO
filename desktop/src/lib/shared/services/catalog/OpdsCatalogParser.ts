@@ -73,16 +73,58 @@ export function opdsXmlParser(): DOMParser {
   return new Parser();
 }
 
-/** Resolve a possibly-relative OPDS href against `baseUrl`; non-https URLs return null. */
+/** True when a hostname is loopback, RFC-1918 LAN, `.local`/`.lan`, or a single-label host. */
+export function isLocalOrLanOpdsHost(hostname: string): boolean {
+  const host = hostname
+    .trim()
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+  if (!host) return false;
+  if (host === 'localhost' || host === '::1' || host.endsWith('.local') || host.endsWith('.lan')) {
+    return true;
+  }
+  if (!host.includes('.') && !host.includes(':')) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    const c = Number(ipv4[3]);
+    const d = Number(ipv4[4]);
+    if ([a, b, c, d].some((oct) => oct > 255)) return false;
+    if (a === 127 || a === 10) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  }
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Resolve a possibly-relative OPDS href against `baseUrl`.
+ * By default only `https://` URLs are accepted; when `allowLocalHttp` is true
+ * (for self-hosted Komga / Kavita / Calibre-Web servers), plain `http://` is
+ * also accepted for loopback and private LAN hosts.
+ */
 export function resolveOpdsHref(
   rawHref: string | null | undefined,
   baseUrl?: string,
+  allowLocalHttp = false,
 ): string | null {
   const trimmed = (rawHref ?? '').trim();
   if (trimmed === '') return null;
   try {
-    const resolved = baseUrl ? new URL(trimmed, baseUrl).toString() : new URL(trimmed).toString();
-    return resolved.startsWith('https://') ? resolved : null;
+    const parsed = baseUrl ? new URL(trimmed, baseUrl) : new URL(trimmed);
+    if (parsed.protocol === 'https:') return parsed.toString();
+    if (allowLocalHttp && parsed.protocol === 'http:' && isLocalOrLanOpdsHost(parsed.hostname)) {
+      return parsed.toString();
+    }
+    return null;
   } catch {
     return null;
   }
@@ -185,11 +227,11 @@ function isFreeAcquisitionLink(link: OpdsLink): boolean {
   return true;
 }
 
-function parseLinks(parent: Element, baseUrl?: string): OpdsLink[] {
+function parseLinks(parent: Element, baseUrl?: string, allowLocalHttp = false): OpdsLink[] {
   const links: OpdsLink[] = [];
   for (const child of directChildren(parent)) {
     if (!isAtomElement(child, 'link')) continue;
-    const href = resolveOpdsHref(child.getAttribute('href'), baseUrl);
+    const href = resolveOpdsHref(child.getAttribute('href'), baseUrl, allowLocalHttp);
     if (href === null) continue;
     const rel = (child.getAttribute('rel') ?? '').trim();
     const type = cleanText(child.getAttribute('type'));
@@ -243,6 +285,11 @@ function parseIdentifiers(entry: Element): string[] {
   return ids;
 }
 
+export interface ParseOpdsFeedOptions {
+  /** Allow plain `http://` links pointing to localhost or private LAN hosts. */
+  allowLocalHttp?: boolean;
+}
+
 /**
  * Parse an OPDS 1.2 Atom XML string into a structured `OpdsFeed`.
  * Returns an empty feed when the document is malformed or not an Atom `<feed>`.
@@ -251,7 +298,9 @@ export function parseOpdsFeed(
   xml: string,
   baseUrl?: string,
   parser: DOMParser = opdsXmlParser(),
+  options: ParseOpdsFeedOptions = {},
 ): OpdsFeed {
+  const allowLocalHttp = options.allowLocalHttp === true;
   const empty: OpdsFeed = {
     id: null,
     title: null,
@@ -271,7 +320,7 @@ export function parseOpdsFeed(
   if (feed === null || feed.localName !== 'feed') return empty;
 
   const feedLang = cleanText(feed.getAttribute('xml:lang') ?? feed.getAttribute('lang'));
-  const feedLinks = parseLinks(feed, baseUrl);
+  const feedLinks = parseLinks(feed, baseUrl, allowLocalHttp);
   const nextLink = feedLinks.find((l) => l.rel.toLowerCase() === 'next');
   const searchLink = feedLinks.find((l) => l.rel.toLowerCase() === 'search');
 
@@ -301,7 +350,7 @@ export function parseOpdsFeed(
       .filter((name): name is string => name !== null);
 
     const summary = firstAtomText(child, 'summary') ?? firstAtomText(child, 'content');
-    const links = parseLinks(child, baseUrl);
+    const links = parseLinks(child, baseUrl, allowLocalHttp);
     const acquisitions = links.filter(isFreeAcquisitionLink);
 
     const imageLink =

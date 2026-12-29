@@ -2,9 +2,31 @@ export type CbzViewMode = 'single' | 'double' | 'webtoon';
 
 export type CbzReadingDirection = 'ltr' | 'rtl';
 
+export type CbzSplitHalf = 'left' | 'right';
+
 export type PageDimensions = {
   readonly width: number;
   readonly height: number;
+};
+
+/**
+ * A single navigable reading step in `single` page mode.
+ * When `autoSplitSpreads` is active on a wide panoramic page (`width > height * 1.15`),
+ * that page expands into two consecutive virtual steps:
+ * - LTR comic: `'left'` → `'right'`
+ * - RTL manga: `'right'` → `'left'`
+ */
+export type CbzVirtualStep = {
+  /** Zero-based page index in the archive. */
+  readonly pageIndex: number;
+  /** Active half when auto-split is active on a panoramic spread, else `null`. */
+  readonly half: CbzSplitHalf | null;
+};
+
+export type BuildSinglePageStepsOptions = {
+  autoSplitSpreads: boolean;
+  direction: CbzReadingDirection;
+  dimensions?: ReadonlyMap<number, PageDimensions>;
 };
 
 export type CbzSpread = {
@@ -134,6 +156,55 @@ export function resolveTapZoneNavigation(
     return direction === 'rtl' ? 'prev' : 'next';
   }
   return 'center';
+}
+
+/**
+ * Builds the sequence of navigable reading steps for `single` page mode.
+ * When `autoSplitSpreads` is enabled and a page's natural dimensions are
+ * panoramic (`width > height * 1.15`), the page is split into 2 virtual steps
+ * ordered by reading direction (`'right'` → `'left'` in RTL manga, `'left'` →
+ * `'right'` in LTR comics).
+ */
+export function buildSinglePageSteps(
+  pageCount: number,
+  options: BuildSinglePageStepsOptions,
+): CbzVirtualStep[] {
+  if (!Number.isFinite(pageCount) || pageCount <= 0) return [];
+  const total = Math.floor(pageCount);
+  const { autoSplitSpreads, direction, dimensions } = options;
+  const steps: CbzVirtualStep[] = [];
+  const firstHalf: CbzSplitHalf = direction === 'rtl' ? 'right' : 'left';
+  const secondHalf: CbzSplitHalf = direction === 'rtl' ? 'left' : 'right';
+
+  for (let i = 0; i < total; i += 1) {
+    if (autoSplitSpreads && isWideSplashPage(dimensions?.get(i))) {
+      steps.push({ pageIndex: i, half: firstHalf });
+      steps.push({ pageIndex: i, half: secondHalf });
+    } else {
+      steps.push({ pageIndex: i, half: null });
+    }
+  }
+  return steps;
+}
+
+/**
+ * Finds the virtual step index corresponding to a 0-based `pageIndex` and
+ * optional `half` (falling back to the first step for that page, clamped safely).
+ */
+export function findStepIndexForPage(
+  steps: readonly CbzVirtualStep[],
+  pageIndex: number,
+  preferHalf?: CbzSplitHalf | null,
+): number {
+  if (steps.length === 0) return 0;
+  const clamped = Math.max(0, Math.floor(pageIndex));
+  if (preferHalf === 'left' || preferHalf === 'right') {
+    const exact = steps.findIndex((step) => step.pageIndex === clamped && step.half === preferHalf);
+    if (exact >= 0) return exact;
+  }
+  const byPage = steps.findIndex((step) => step.pageIndex === clamped);
+  if (byPage >= 0) return byPage;
+  return clamped >= (steps[steps.length - 1]?.pageIndex ?? 0) ? steps.length - 1 : 0;
 }
 
 /**

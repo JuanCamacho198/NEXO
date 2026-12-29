@@ -1,5 +1,8 @@
 package com.nexo.data.cbz
 
+import com.nexo.domain.model.BookFormat
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -55,6 +58,78 @@ class CbzArchiveTest {
     }
 
     @Test
+    fun `opens cb7 7-Zip archives with natural ordering, ComicInfo, and bounded reads`() {
+        val cb7 = tempFolder.newFile("manga_vol1.cb7")
+        writeSevenZ(
+            cb7,
+            mapOf(
+                "__MACOSX/._001.jpg" to byteArrayOf(0x01),
+                "../evil.jpg" to byteArrayOf(0x02),
+                "ComicInfo.xml" to "<ComicInfo><Series>Vagabond</Series><Number>1</Number><Manga>Yes</Manga></ComicInfo>".toByteArray(),
+                "page10.webp" to "ten-webp".toByteArray(),
+                "page2.jpg" to "two-jpg".toByteArray(),
+                "page1.png" to "one-png".toByteArray(),
+            ),
+        )
+
+        assertTrue(CbzArchive.isSevenZFile(cb7))
+        assertEquals(BookFormat.CBZ, ZipBookFormatDetector.detect(cb7))
+
+        CbzArchive.open(cb7).use { archive ->
+            assertEquals(3, archive.pageCount)
+            assertEquals(listOf("page1.png", "page2.jpg", "page10.webp"), archive.pages.map { it.entryName })
+            assertEquals("image/png", archive.pages[0].mimeType)
+            assertEquals("image/webp", archive.pages[2].mimeType)
+            assertArrayEquals("one-png".toByteArray(), archive.readPageBytes(0))
+            assertArrayEquals("two-jpg".toByteArray(), archive.readPageBytes(1))
+            assertArrayEquals("ten-webp".toByteArray(), archive.readPageBytes(2))
+            assertArrayEquals("one-png".toByteArray(), archive.openPageStream(0).use { it.readBytes() })
+            assertEquals("Vagabond", archive.comicInfo?.series)
+            assertTrue(archive.comicInfo?.isManga == true)
+
+            try {
+                archive.readPageBytes(0, maxBytes = 3L)
+                fail("Expected CbzEntryTooLargeException for CB7 entry")
+            } catch (_: CbzEntryTooLargeException) {
+                // Expected
+            }
+        }
+    }
+
+    @Test
+    fun `opens ZIP-renamed cbr archive transparently`() {
+        val cbrZip = tempFolder.newFile("renamed_zip.cbr")
+        writeZip(
+            cbrZip,
+            mapOf(
+                "01.jpg" to "cover".toByteArray(),
+                "02.jpg" to "second".toByteArray(),
+            ),
+        )
+
+        assertFalse(CbzArchive.isProprietaryRarFile(cbrZip))
+        CbzArchive.open(cbrZip).use { archive ->
+            assertEquals(2, archive.pageCount)
+            assertArrayEquals("cover".toByteArray(), archive.readPageBytes(0))
+            assertArrayEquals("second".toByteArray(), archive.readPageBytes(1))
+        }
+    }
+
+    @Test
+    fun `throws UnsupportedRarArchiveException for proprietary RAR cbr archives`() {
+        val rar = tempFolder.newFile("proprietary.cbr")
+        rar.writeBytes(byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, 0x00))
+
+        assertTrue(CbzArchive.isProprietaryRarFile(rar))
+        try {
+            CbzArchive.open(rar)
+            fail("Expected UnsupportedRarArchiveException")
+        } catch (err: UnsupportedRarArchiveException) {
+            assertEquals("proprietary.cbr", err.fileName)
+        }
+    }
+
+    @Test
     fun `rejects entry exceeding maxBytes cap`() {
         val cbz = tempFolder.newFile("oversized.cbz")
         val payload = ByteArray(1024) { 0x42 }
@@ -89,6 +164,20 @@ class CbzArchiveTest {
                 zos.putNextEntry(ZipEntry(name))
                 zos.write(data)
                 zos.closeEntry()
+            }
+        }
+    }
+
+    private fun writeSevenZ(
+        target: File,
+        entries: Map<String, ByteArray>,
+    ) {
+        SevenZOutputFile(target).use { out ->
+            for ((name, data) in entries) {
+                val entry = SevenZArchiveEntry().apply { this.name = name }
+                out.putArchiveEntry(entry)
+                out.write(data)
+                out.closeArchiveEntry()
             }
         }
     }

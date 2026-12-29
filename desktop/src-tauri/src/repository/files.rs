@@ -103,7 +103,7 @@ pub fn save_book_file(
     let raw_fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
     let was_packaged = crate::models::ImportableFormat::from_extension(raw_fmt)
         .is_some_and(|f| f.needs_epub_packaging());
-    let is_cbz = BookFormat::parse(raw_fmt) == Some(BookFormat::Cbz);
+    let is_cbz = BookFormat::from_extension(raw_fmt) == Some(BookFormat::Cbz);
     if was_packaged || is_cbz {
         let has_cover: bool = repo
             .connection
@@ -188,21 +188,27 @@ pub(crate) fn save_book_file_with_provenance_under(
         .optional()?;
 
     let raw_fmt = format.unwrap_or(BookFormat::Epub.extension()).trim_start_matches('.');
-    let (fmt, effective_data): (&str, std::borrow::Cow<'_, [u8]>) = if let Some(import_fmt) =
-        crate::models::ImportableFormat::from_extension(raw_fmt)
+    let (fmt, disk_ext, effective_data): (&str, &str, std::borrow::Cow<'_, [u8]>) =
+        if let Some(import_fmt) = crate::models::ImportableFormat::from_extension(raw_fmt)
             .filter(|f| f.needs_epub_packaging())
-    {
-        let fallback_title = title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or(book_id);
-        let bytes = crate::services::epub_packager::package_bytes_to_epub_bytes(
-            data,
-            import_fmt,
-            fallback_title,
-            author,
-        )?;
-        (BookFormat::Epub.as_str(), std::borrow::Cow::Owned(bytes))
-    } else {
-        (raw_fmt, std::borrow::Cow::Borrowed(data))
-    };
+        {
+            let fallback_title = title.map(str::trim).filter(|t| !t.is_empty()).unwrap_or(book_id);
+            let bytes = crate::services::epub_packager::package_bytes_to_epub_bytes(
+                data,
+                import_fmt,
+                fallback_title,
+                author,
+            )?;
+            (
+                BookFormat::Epub.as_str(),
+                BookFormat::Epub.extension(),
+                std::borrow::Cow::Owned(bytes),
+            )
+        } else if BookFormat::from_extension(raw_fmt) == Some(BookFormat::Cbz) {
+            (BookFormat::Cbz.as_str(), raw_fmt, std::borrow::Cow::Borrowed(data))
+        } else {
+            (raw_fmt, raw_fmt, std::borrow::Cow::Borrowed(data))
+        };
     let is_new_row = existing_path.is_none();
 
     // Always target the sanitized destination. A legacy row (created before the
@@ -215,7 +221,7 @@ pub(crate) fn save_book_file_with_provenance_under(
     // The catalog id (`gutendex:2701`) is not a valid Windows path segment:
     // `:` starts an NTFS ADS. Sanitize the stem and keep the persisted `format`
     // untouched for the row below.
-    let ext = canonical_extension(Some(fmt));
+    let ext = canonical_extension(Some(disk_ext));
     let sanitized = books_dir.join(format!("{}.{ext}", book_path_segment(book_id)));
     // Rows written before `book_path_segment` store the canonical stem, a valid
     // path that keeps being used: moving it would look like a repair below.

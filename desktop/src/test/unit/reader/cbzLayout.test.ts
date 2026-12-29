@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   WIDE_SPLASH_ASPECT_RATIO,
+  buildSinglePageSteps,
   buildSpreads,
   findSpreadIndexForPage,
+  findStepIndexForPage,
   getPreloadIndices,
   isWideSplashPage,
   orderedSpreadPages,
@@ -116,5 +118,59 @@ describe('getPreloadIndices', () => {
     expect(getPreloadIndices(0, 10, 2)).toEqual([0, 1, 2]);
     expect(getPreloadIndices(9, 10, 2)).toEqual([9, 8, 7]);
     expect(getPreloadIndices(0, 0, 2)).toEqual([]);
+  });
+});
+
+describe('buildSinglePageSteps (autoSplitSpreads)', () => {
+  const dims = new Map<number, PageDimensions>([
+    [0, { width: 800, height: 1200 }],
+    [1, { width: 2400, height: 1600 }], // wide double-page splash
+    [2, { width: 800, height: 1200 }],
+  ]);
+
+  it('splits panoramic pages left -> right in LTR comic mode', () => {
+    const steps = buildSinglePageSteps(3, {
+      autoSplitSpreads: true,
+      direction: 'ltr',
+      dimensions: dims,
+    });
+    expect(steps).toEqual([
+      { pageIndex: 0, half: null },
+      { pageIndex: 1, half: 'left' },
+      { pageIndex: 1, half: 'right' },
+      { pageIndex: 2, half: null },
+    ]);
+    expect(findStepIndexForPage(steps, 1)).toBe(1);
+    expect(findStepIndexForPage(steps, 1, 'right')).toBe(2);
+    expect(findStepIndexForPage(steps, 2)).toBe(3);
+  });
+
+  it('splits panoramic pages right -> left in RTL manga mode', () => {
+    const steps = buildSinglePageSteps(3, {
+      autoSplitSpreads: true,
+      direction: 'rtl',
+      dimensions: dims,
+    });
+    expect(steps).toEqual([
+      { pageIndex: 0, half: null },
+      { pageIndex: 1, half: 'right' },
+      { pageIndex: 1, half: 'left' },
+      { pageIndex: 2, half: null },
+    ]);
+    expect(findStepIndexForPage(steps, 1, 'right')).toBe(1);
+    expect(findStepIndexForPage(steps, 1, 'left')).toBe(2);
+  });
+
+  it('keeps one unsplit step per page when autoSplitSpreads is disabled', () => {
+    const steps = buildSinglePageSteps(3, {
+      autoSplitSpreads: false,
+      direction: 'rtl',
+      dimensions: dims,
+    });
+    expect(steps).toEqual([
+      { pageIndex: 0, half: null },
+      { pageIndex: 1, half: null },
+      { pageIndex: 2, half: null },
+    ]);
   });
 });

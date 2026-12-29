@@ -3,6 +3,7 @@ package com.nexo.presentation.viewmodel.reader.cbz
 import android.graphics.BitmapFactory
 import android.util.Log
 import com.nexo.data.cbz.CbzArchivePool
+import com.nexo.data.cbz.UnsupportedRarArchiveException
 import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.BookFormat
@@ -35,6 +36,7 @@ internal class CbzBookLoader(
     private val onBookLoaded: (String) -> Unit,
     private val onProgressDisplay: () -> Unit,
     private val savedCbzPage: suspend (String) -> Int = { 0 },
+    private val unsupportedRarMessage: String = DEFAULT_UNSUPPORTED_RAR_MESSAGE,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : Clearable {
     private var loadJob: Job? = null
@@ -124,6 +126,10 @@ internal class CbzBookLoader(
                     onProgressDisplay()
                     onBookLoaded(bookId)
                     probeDimensionsInBackground(bookId, filePath, pageCount)
+                } catch (e: UnsupportedRarArchiveException) {
+                    Log.w(TAG, "Unsupported proprietary RAR comic archive: ${e.fileName}")
+                    state.update { it.copy(isLoading = false, error = unsupportedRarMessage) }
+                    onErrorEvent(UiEvent.ShowSnackbar(unsupportedRarMessage, NoticeTone.ERROR))
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to open CBZ", e)
                     val userMessage = e.message ?: "Failed to open CBZ archive"
@@ -191,6 +197,8 @@ internal class CbzBookLoader(
     companion object {
         private const val TAG = "CbzBookLoader"
         private const val DIMENSION_BATCH_SIZE = 16
+        private const val DEFAULT_UNSUPPORTED_RAR_MESSAGE =
+            "This .cbr file uses the proprietary RAR format. Convert it to .cbz or .cb7 to read it in NEXO."
 
         /** One TOC row per comic page, using `cbzpage:<0-based>` as its href. */
         fun buildCbzPageChapters(totalPages: Int): List<BookChapter> =

@@ -48,6 +48,7 @@ import com.nexo.data.session.FinishPromptPreferences
 import com.nexo.debug.DebugLog
 import com.nexo.debug.DebugPanel
 import com.nexo.debug.DebugPrefs
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.model.shouldShowFinishPrompt
 import com.nexo.presentation.screen.reader.BookmarkSpots
@@ -91,6 +92,7 @@ fun ReaderScreen(
     bookIdentitySource: String = "snapshot",
     viewModel: ReaderViewModel,
     onNavigateBack: () -> Unit = {},
+    onOpenBook: (Book) -> Unit = {},
     isOffline: Boolean = false,
 ) {
     // SDD reader-uiState-cleanup S6: every read below uses slices; the
@@ -100,6 +102,7 @@ fun ReaderScreen(
     val settingsUiState by viewModel.settingsUiState.collectAsStateWithLifecycle()
     val sleepTimerUiState by viewModel.sleepTimerUiState.collectAsStateWithLifecycle()
     val sessionUiState by viewModel.sessionUiState.collectAsStateWithLifecycle()
+    val nextComicVolume by viewModel.nextComicVolume.collectAsStateWithLifecycle()
     val annotationUiState by viewModel.annotationUiState.collectAsStateWithLifecycle()
     val readAloudUiState by viewModel.readAloudUiState.collectAsStateWithLifecycle()
     val voicePackStatuses by viewModel.voicePackManager.statuses.collectAsStateWithLifecycle()
@@ -373,6 +376,8 @@ fun ReaderScreen(
                     inspectHighlightsHtmlTrigger = inspectHighlightsHtmlTrigger,
                     logWebViewTreeTrigger = logWebViewTreeTrigger,
                     onRetry = onRetryLoadBook,
+                    nextComicVolume = nextComicVolume,
+                    onOpenNextVolume = { nextBook -> onOpenBook(nextBook) },
                 )
             },
             overlays = {

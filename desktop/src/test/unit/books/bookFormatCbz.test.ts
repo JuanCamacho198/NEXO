@@ -37,9 +37,26 @@ describe('CBZ bookFormat contract', () => {
     expect(stripImportableBookExtension('Akira.cbz')).toBe('Akira');
   });
 
-  it('maps CBZ MIME types and fixed-page scale capabilities', () => {
+  it('maps CBZ, CB7, and CBR extensions and MIME types to cbz format', () => {
+    expect(IMPORTABLE_BOOK_EXTENSIONS).toContain('cb7');
+    expect(IMPORTABLE_BOOK_EXTENSIONS).toContain('cbr');
+
+    expect(bookFormatFromFileName('Berserk Vol 01.cb7')).toBe('cbz');
+    expect(bookFormatFromFileName('Sandman 01.CBR')).toBe('cbz');
+    expect(isImportableBookFileName('manga.cb7')).toBe(true);
+    expect(isImportableBookFileName('comic.cbr')).toBe(true);
+    expect(importSourceFormatFromFileName('manga.cb7')).toBe('cbz');
+    expect(importSourceFormatFromFileName('comic.cbr')).toBe('cbz');
+    expect(stripBookExtension('Berserk.cb7')).toBe('Berserk');
+    expect(stripBookExtension('Sandman.CBR')).toBe('Sandman');
+    expect(stripImportableBookExtension('Berserk.cb7')).toBe('Berserk');
+
     expect(bookFormatFromMimeType('application/vnd.comicbook+zip')).toBe('cbz');
     expect(bookFormatFromMimeType('application/x-cbz')).toBe('cbz');
+    expect(bookFormatFromMimeType('application/x-cb7')).toBe('cbz');
+    expect(bookFormatFromMimeType('application/x-7z-compressed')).toBe('cbz');
+    expect(bookFormatFromMimeType('application/vnd.comicbook-rar')).toBe('cbz');
+    expect(bookFormatFromMimeType('application/x-cbr')).toBe('cbz');
 
     expect(getFormatCapabilities('cbz')).toEqual({
       zoomKind: 'scale',

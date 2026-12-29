@@ -146,6 +146,7 @@ class ReaderLifecycleStateHolder(
             savedCbzPage = { id ->
                 cbzStartPageIndex(readerRepository.getProgressForBook(id, activeUser.requireUserId())?.cfiLocation)
             },
+            unsupportedRarMessage = application.getString(R.string.cbz_unsupported_rar_error),
         )
 
     private val navigator =

@@ -466,7 +466,9 @@ pub fn parse_filename_metadata(filename: &str) -> FilenameMetadata {
 
     // Strip known book extensions (case-insensitive).
     let mut stem = base.to_string();
-    for ext in [".markdown", ".epub", ".html", ".htm", ".pdf", ".cbz", ".txt", ".md"] {
+    for ext in
+        [".markdown", ".epub", ".html", ".htm", ".pdf", ".cbz", ".cb7", ".cbr", ".txt", ".md"]
+    {
         if stem.len() > ext.len() && stem[stem.len() - ext.len()..].eq_ignore_ascii_case(ext) {
             stem.truncate(stem.len() - ext.len());
             break;
@@ -1428,7 +1430,7 @@ pub fn extract_local_book_metadata(
     path: &Path,
     original_filename: Option<&str>,
 ) -> LocalBookMetadata {
-    let format = path.extension().and_then(|e| e.to_str()).and_then(BookFormat::parse);
+    let format = path.extension().and_then(|e| e.to_str()).and_then(BookFormat::from_extension);
 
     let mut meta = std::fs::read(path)
         .ok()

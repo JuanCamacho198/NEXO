@@ -32,6 +32,14 @@ data class CbzBookPrefs(
     val mode: CbzReadingMode = CbzReadingMode.SINGLE_PAGE,
     val direction: CbzReadingDirection = CbzReadingDirection.LTR,
     val separateCover: Boolean = true,
+    /** Split panoramic double-page scans (`width > height * 1.15`) into 2 virtual halves in single-page portrait mode. */
+    val autoSplitSpreads: Boolean = true,
+    /** Automatically trim uniform white margins around comic panels. */
+    val autoCrop: Boolean = false,
+    /** Night / B&W manga visual filter preset. */
+    val colorFilter: CbzColorFilterPreset = CbzColorFilterPreset.NONE,
+    /** Contrast multiplier in `1.0f..1.5f`. */
+    val contrast: Float = CbzColorFilter.DEFAULT_CONTRAST,
 ) {
     val isRtl: Boolean
         get() = direction == CbzReadingDirection.RTL

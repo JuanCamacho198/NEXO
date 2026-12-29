@@ -85,4 +85,16 @@
     <string name="cbz_direction_rtl">Manga (RTL)</string>
     <string name="cbz_settings_separate_cover_title">Separate cover page</string>
     <string name="cbz_settings_separate_cover_subtitle">Display page 1 alone in double-page spreads</string>
+    <string name="cbz_settings_auto_split_title">Auto-split wide pages</string>
+    <string name="cbz_settings_auto_split_subtitle">Split double-page spreads into two halves in portrait</string>
+    <string name="cbz_settings_auto_crop_title">Auto-crop white margins</string>
+    <string name="cbz_settings_auto_crop_subtitle">Trim uniform white borders around panels</string>
+    <string name="cbz_settings_color_filter_label">Night &amp; manga filter</string>
+    <string name="cbz_filter_none">Original</string>
+    <string name="cbz_filter_soft_ink">Soft ink</string>
+    <string name="cbz_filter_night_dim">Night dim</string>
+    <string name="cbz_filter_invert_bw">Invert B&amp;W</string>
+    <string name="cbz_settings_contrast_label">Contrast (%1$d%%)</string>
+    <string name="cbz_next_volume_banner">Next volume: %1$s</string>
+    <string name="cbz_unsupported_rar_error">This .cbr file uses the proprietary RAR format. Convert it to .cbz or .cb7 to read it in NEXO.</string>
 </resources>

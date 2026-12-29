@@ -1,5 +1,8 @@
 <script lang="ts">
+  import ArrowRight from 'lucide-svelte/icons/arrow-right';
+  import X from 'lucide-svelte/icons/x';
   import { untrack } from 'svelte';
+  import type { CbzComicInfo } from '$lib/shared/api/cbzApi';
   import type { MessageKey } from '$lib/shared/i18n';
   import type { ReaderSettings } from '$lib/shared/types';
   import type { FitMode } from '../chrome/fitZoom';
@@ -7,13 +10,29 @@
   import PageBookmarkRibbon from '../chrome/PageBookmarkRibbon.svelte';
   import { hasEditableContext } from '../viewer-epub/keyboardNav';
   import {
+    analyzeImageAutoCrop,
+    combineCropWithSplitHalf,
+    computeCroppedFrameLayout,
+    hasMeaningfulCrop,
+    type CroppedFrameLayout,
+  } from './cbzAutoCrop';
+  import {
+    buildSinglePageSteps,
     buildSpreads,
     findSpreadIndexForPage,
+    findStepIndexForPage,
+    isWideSplashPage,
     orderedSpreadPages,
     resolveHorizontalNavigation,
     resolveTapZoneNavigation,
+    type CbzSplitHalf,
   } from './cbzLayout';
-  import { DEFAULT_CBZ_PREFS, hasSavedCbzPrefs, type CbzBookPrefs } from './cbzPrefs';
+  import {
+    buildCbzImageFilterCss,
+    DEFAULT_CBZ_PREFS,
+    hasSavedCbzPrefs,
+    type CbzBookPrefs,
+  } from './cbzPrefs';
   import { createCbzArchiveState } from './useCbzArchive.svelte';
 
   const MIN_SCALE = 0.5;
@@ -29,6 +48,9 @@
     bookmarkLabel?: string;
     prefs?: CbzBookPrefs;
     onPrefsAutoDetected?: (partial: Partial<CbzBookPrefs>) => void;
+    onComicInfoLoaded?: (info: CbzComicInfo | null) => void;
+    nextVolume?: { id: string; title: string } | null;
+    onOpenNextVolume?: () => void;
     onPageChange?: (page: number, total: number) => void;
     onSessionProgress?: (event: {
       startedAt: string;
@@ -50,6 +72,9 @@
     bookmarkLabel = '',
     prefs = DEFAULT_CBZ_PREFS,
     onPrefsAutoDetected = undefined,
+    onComicInfoLoaded = undefined,
+    nextVolume = null,
+    onOpenNextVolume = undefined,
     onPageChange = undefined,
     onSessionProgress = undefined,
     readerSettings = undefined,
@@ -58,6 +83,8 @@
   }: Props = $props();
 
   let currentPage = $state(1);
+  let currentSplitHalf = $state<CbzSplitHalf | null>(null);
+  let dismissedNextVolume = $state(false);
   let scale = $state(1.0);
   let fitMode = $state<FitMode>('page');
   let panX = $state(0);
@@ -75,15 +102,22 @@
   let sessionStartAt = new Date().toISOString();
   let sessionStartPercent = 0;
 
+  // Keep references to mounted <img> nodes so toggling `autoCrop` on analyzes
+  // already-loaded pages immediately without waiting for another load event.
+  const loadedImageNodes = new Map<number, HTMLImageElement>();
+
   const archive = createCbzArchiveState({
     getBookId: () => bookId,
     getFilePath: () => filePath,
-    onOpened: ({ pageCount, isManga }) => {
+    onOpened: ({ pageCount, isManga, comicInfo }) => {
+      onComicInfoLoaded?.(comicInfo);
       if (isManga && !hasSavedCbzPrefs(bookId)) {
         onPrefsAutoDetected?.({ direction: 'rtl' });
       }
       const clamped = clampPage(initialPage, pageCount);
       currentPage = clamped;
+      currentSplitHalf = null;
+      dismissedNextVolume = false;
       awaitingFirstMove = true;
       sessionStartAt = new Date().toISOString();
       sessionStartPercent = pageCount > 0 ? (clamped / pageCount) * 100 : 0;
@@ -93,12 +127,14 @@
   });
 
   const stageTheme = $derived(getReaderStageTheme(readerSettings?.themeMode));
-  const visualFilterStyle = $derived.by(() => {
-    const brightness = readerSettings?.brightness ?? 100;
-    const contrast = readerSettings?.contrast ?? 100;
-    if (brightness === 100 && contrast === 100) return '';
-    return `filter: brightness(${brightness}%) contrast(${contrast}%);`;
-  });
+  const visualFilterStyle = $derived(
+    buildCbzImageFilterCss({
+      colorFilter: prefs.colorFilter,
+      contrastBoost: prefs.contrastBoost,
+      readerBrightness: readerSettings?.brightness,
+      readerContrast: readerSettings?.contrast,
+    }),
+  );
 
   const spreads = $derived.by(() => {
     const dims = archive.getDimensionsMap();
@@ -109,11 +145,56 @@
     });
   });
 
+  const singleSteps = $derived.by(() => {
+    const dims = archive.getDimensionsMap();
+    return buildSinglePageSteps(archive.pageCount, {
+      autoSplitSpreads: prefs.autoSplitSpreads,
+      direction: prefs.direction,
+      dimensions: dims,
+    });
+  });
+
+  const activeSplitHalf = $derived.by<CbzSplitHalf | null>(() => {
+    if (prefs.mode !== 'single' || !prefs.autoSplitSpreads) return null;
+    const dim = archive.getDimensions(currentPage - 1);
+    if (!isWideSplashPage(dim)) return null;
+    return currentSplitHalf ?? (prefs.direction === 'rtl' ? 'right' : 'left');
+  });
+
   const currentSpreadIndex = $derived(findSpreadIndexForPage(spreads, currentPage - 1));
   const currentSpread = $derived(spreads[currentSpreadIndex] ?? null);
   const visibleSpreadPages = $derived(
     currentSpread ? orderedSpreadPages(currentSpread, prefs.direction) : [],
   );
+
+  const isOnFinalStep = $derived.by(() => {
+    if (archive.pageCount <= 0) return false;
+    if (prefs.mode === 'double') {
+      return currentSpreadIndex >= spreads.length - 1;
+    }
+    if (prefs.mode === 'single' && prefs.autoSplitSpreads) {
+      const idx = findStepIndexForPage(singleSteps, currentPage - 1, activeSplitHalf);
+      return idx >= singleSteps.length - 1;
+    }
+    return currentPage >= archive.pageCount;
+  });
+
+  const showNextVolumeBanner = $derived(
+    !archive.loading &&
+      !archive.error &&
+      isOnFinalStep &&
+      nextVolume !== null &&
+      typeof onOpenNextVolume === 'function' &&
+      !dismissedNextVolume,
+  );
+
+  const formattedError = $derived.by(() => {
+    if (!archive.error) return null;
+    if (archive.error.includes('CBR_RAR_UNSUPPORTED')) {
+      return t('reader.cbz.cbrRarUnsupported');
+    }
+    return archive.error;
+  });
 
   // Webtoon virtualized window around currentPage (0-based indices).
   const webtoonRange = $derived.by(() => {
@@ -155,19 +236,50 @@
     sessionStartPercent = endPercentage;
   }
 
-  function commitPage(nextPage: number, userInitiated = true): boolean {
+  function commitPage(
+    nextPage: number,
+    userInitiated = true,
+    nextSplitHalf: CbzSplitHalf | null = null,
+  ): boolean {
     if (archive.pageCount <= 0) return false;
     const clamped = clampPage(nextPage, archive.pageCount);
     if (userInitiated) awaitingFirstMove = false;
     const changed = clamped !== currentPage;
     currentPage = clamped;
+    currentSplitHalf = nextSplitHalf;
     if (changed) {
       panX = 0;
       panY = 0;
+      dismissedNextVolume = false;
       onPageChange?.(clamped, archive.pageCount);
     }
     archive.preloadAround(clamped - 1, 2);
     return changed || clamped === currentPage;
+  }
+
+  function getFrameLayout(
+    pageIndex: number,
+    splitHalf: CbzSplitHalf | null,
+  ): CroppedFrameLayout | null {
+    const dim = archive.getDimensions(pageIndex);
+    if (!dim) return null;
+    const rawCrop = prefs.autoCrop ? archive.getCropBox(pageIndex) : undefined;
+    const effectiveCrop = combineCropWithSplitHalf(rawCrop, splitHalf);
+    if (!hasMeaningfulCrop(effectiveCrop)) return null;
+    return computeCroppedFrameLayout(dim, effectiveCrop);
+  }
+
+  function framedBoxStyle(layout: CroppedFrameLayout, spreadCount: number): string {
+    if (fitMode === 'width') {
+      const widthCss = spreadCount === 2 ? '50%' : '100%';
+      return `width: ${widthCss}; aspect-ratio: ${layout.aspectRatio};`;
+    }
+    const maxCqw = spreadCount === 2 ? '49cqw' : '100cqw';
+    return `width: min(${maxCqw}, calc(100cqh * ${layout.aspectRatio})); height: min(100cqh, calc(${maxCqw} / ${layout.aspectRatio}));`;
+  }
+
+  function framedImgStyle(layout: CroppedFrameLayout): string {
+    return `width: ${layout.imgWidthPct}%; height: ${layout.imgHeightPct}%; max-width: none; max-height: none; transform: translate(${layout.translateXPct}%, ${layout.translateYPct}%);`;
   }
 
   // Open archive whenever bookId or filePath changes; clean up on unmount.
@@ -178,11 +290,15 @@
       scale = 1.0;
       panX = 0;
       panY = 0;
+      currentSplitHalf = null;
+      dismissedNextVolume = false;
+      loadedImageNodes.clear();
       fitMode = prefs.fitMode;
       void archive.open();
     });
     return () => {
       flushReadingSession();
+      loadedImageNodes.clear();
       archive.dispose();
     };
   });
@@ -192,6 +308,24 @@
     fitMode = prefs.fitMode;
   });
 
+  // Reset manual split-half override when mode/autoSplit/direction changes.
+  $effect(() => {
+    void prefs.mode;
+    void prefs.autoSplitSpreads;
+    void prefs.direction;
+    currentSplitHalf = null;
+  });
+
+  // Analyze already-loaded visible images immediately when autoCrop is toggled on.
+  $effect(() => {
+    if (!prefs.autoCrop) return;
+    for (const [pageIdx, img] of loadedImageNodes.entries()) {
+      if (img.complete && img.naturalWidth > 0 && !archive.getCropBox(pageIdx)) {
+        archive.recordCropBox(pageIdx, analyzeImageAutoCrop(img));
+      }
+    }
+  });
+
   // Apply late remote progress restore while user has not yet moved.
   $effect(() => {
     const target = initialPage;
@@ -199,6 +333,7 @@
     const clamped = clampPage(target, archive.pageCount);
     if (clamped !== currentPage) {
       currentPage = clamped;
+      currentSplitHalf = null;
       archive.preloadAround(clamped - 1, 2);
       onPageChange?.(clamped, archive.pageCount);
     }
@@ -348,15 +483,19 @@
   function handleImageLoad(pageIndex: number, event: Event): void {
     const img = event.currentTarget as HTMLImageElement | null;
     if (!img) return;
+    loadedImageNodes.set(pageIndex, img);
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       archive.recordDimensions(pageIndex, img.naturalWidth, img.naturalHeight);
+      if (prefs.autoCrop && !archive.getCropBox(pageIndex)) {
+        archive.recordCropBox(pageIndex, analyzeImageAutoCrop(img));
+      }
     }
   }
 
   // ─── Exported Viewer API (consumed by cbzViewerHandle & ReaderWorkspace) ───
 
   export async function navigateToPage(page: number): Promise<boolean> {
-    const ok = commitPage(page, true);
+    const ok = commitPage(page, true, null);
     if (ok && prefs.mode === 'webtoon') {
       requestAnimationFrame(() => scrollToWebtoonPage(currentPage));
     }
@@ -369,10 +508,23 @@
       const prevIdx = currentSpreadIndex - 1;
       if (prevIdx < 0) return false;
       const targetPage = (spreads[prevIdx]?.pages[0] ?? 0) + 1;
-      return commitPage(targetPage, true);
+      return commitPage(targetPage, true, null);
+    }
+    if (prefs.mode === 'single' && prefs.autoSplitSpreads) {
+      const stepIdx = findStepIndexForPage(singleSteps, currentPage - 1, activeSplitHalf);
+      if (stepIdx <= 0) return false;
+      const target = singleSteps[stepIdx - 1]!;
+      if (target.pageIndex + 1 === currentPage) {
+        awaitingFirstMove = false;
+        currentSplitHalf = target.half;
+        panX = 0;
+        panY = 0;
+        return true;
+      }
+      return commitPage(target.pageIndex + 1, true, target.half);
     }
     if (currentPage <= 1) return false;
-    const ok = commitPage(currentPage - 1, true);
+    const ok = commitPage(currentPage - 1, true, null);
     if (ok && prefs.mode === 'webtoon') {
       requestAnimationFrame(() => scrollToWebtoonPage(currentPage));
     }
@@ -385,10 +537,23 @@
       const nextIdx = currentSpreadIndex + 1;
       if (nextIdx >= spreads.length) return false;
       const targetPage = (spreads[nextIdx]?.pages[0] ?? 0) + 1;
-      return commitPage(targetPage, true);
+      return commitPage(targetPage, true, null);
+    }
+    if (prefs.mode === 'single' && prefs.autoSplitSpreads) {
+      const stepIdx = findStepIndexForPage(singleSteps, currentPage - 1, activeSplitHalf);
+      if (stepIdx + 1 >= singleSteps.length) return false;
+      const target = singleSteps[stepIdx + 1]!;
+      if (target.pageIndex + 1 === currentPage) {
+        awaitingFirstMove = false;
+        currentSplitHalf = target.half;
+        panX = 0;
+        panY = 0;
+        return true;
+      }
+      return commitPage(target.pageIndex + 1, true, target.half);
     }
     if (currentPage >= archive.pageCount) return false;
-    const ok = commitPage(currentPage + 1, true);
+    const ok = commitPage(currentPage + 1, true, null);
     if (ok && prefs.mode === 'webtoon') {
       requestAnimationFrame(() => scrollToWebtoonPage(currentPage));
     }
@@ -435,6 +600,8 @@
   data-testid="cbz-viewer"
   data-cbz-mode={prefs.mode}
   data-cbz-direction={prefs.direction}
+  data-cbz-filter={prefs.colorFilter}
+  data-cbz-split-half={activeSplitHalf ?? ''}
 >
   <PageBookmarkRibbon
     visible={pageBookmarked}
@@ -454,13 +621,13 @@
       ></div>
       <span class="text-sm">{t('reader.cbz.loading')}</span>
     </div>
-  {:else if archive.error}
+  {:else if formattedError}
     <div
       class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-(--color-text-muted)"
       role="alert"
     >
       <p class="text-sm font-medium text-(--color-primary)">{t('reader.cbz.loadError')}</p>
-      <p class="max-w-md text-xs opacity-80">{archive.error}</p>
+      <p class="max-w-md text-xs opacity-80">{formattedError}</p>
     </div>
   {:else if prefs.mode === 'webtoon'}
     <!-- Webtoon continuous vertical scroll (0 px gap between panels) -->
@@ -481,12 +648,28 @@
         {#each Array.from({ length: archive.pageCount }, (_, i) => i) as pageIdx (pageIdx)}
           {@const inWindow = pageIdx >= webtoonRange.start && pageIdx <= webtoonRange.end}
           {@const pageUrl = inWindow ? archive.getPageUrl(pageIdx) : null}
+          {@const frameLayout = pageUrl ? getFrameLayout(pageIdx, null) : null}
           <div
             data-cbz-page={pageIdx}
             class="flex w-full items-center justify-center"
             style="min-height: {pageUrl ? 'auto' : '640px'};"
           >
-            {#if pageUrl}
+            {#if pageUrl && frameLayout}
+              <div
+                class="relative w-full overflow-hidden"
+                style="aspect-ratio: {frameLayout.aspectRatio};"
+              >
+                <img
+                  src={pageUrl}
+                  alt={t('reader.cbz.pageAlt', { page: pageIdx + 1, total: archive.pageCount })}
+                  class="block select-none"
+                  style={framedImgStyle(frameLayout)}
+                  draggable="false"
+                  decoding="async"
+                  onload={(e) => handleImageLoad(pageIdx, e)}
+                />
+              </div>
+            {:else if pageUrl}
               <img
                 src={pageUrl}
                 alt={t('reader.cbz.pageAlt', { page: pageIdx + 1, total: archive.pageCount })}
@@ -507,7 +690,7 @@
       </div>
     </div>
   {:else}
-    <!-- Single LTR, Manga RTL, or Double-page spread viewport -->
+    <!-- Single LTR, Manga RTL, Auto-split Spread, or Double-page spread viewport -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
@@ -517,6 +700,7 @@
           ? 'cursor-grabbing'
           : 'cursor-grab'
         : 'cursor-pointer'}"
+      style="container-type: size;"
       onclick={handleStageClick}
       ondblclick={handleStageDoubleClick}
       onpointerdown={handleStagePointerDown}
@@ -536,7 +720,25 @@
       >
         {#each visibleSpreadPages as pageIdx (pageIdx)}
           {@const pageUrl = archive.getPageUrl(pageIdx)}
-          {#if pageUrl}
+          {@const splitForPage = visibleSpreadPages.length === 1 ? activeSplitHalf : null}
+          {@const frameLayout = pageUrl ? getFrameLayout(pageIdx, splitForPage) : null}
+          {#if pageUrl && frameLayout}
+            <div
+              class="relative shrink-0 overflow-hidden shadow-sm"
+              style={framedBoxStyle(frameLayout, visibleSpreadPages.length)}
+              data-testid="cbz-framed-page"
+            >
+              <img
+                src={pageUrl}
+                alt={t('reader.cbz.pageAlt', { page: pageIdx + 1, total: archive.pageCount })}
+                class="block select-none"
+                style={framedImgStyle(frameLayout)}
+                draggable="false"
+                decoding="async"
+                onload={(e) => handleImageLoad(pageIdx, e)}
+              />
+            </div>
+          {:else if pageUrl}
             <img
               src={pageUrl}
               alt={t('reader.cbz.pageAlt', { page: pageIdx + 1, total: archive.pageCount })}
@@ -562,6 +764,43 @@
             </div>
           {/if}
         {/each}
+      </div>
+    </div>
+  {/if}
+
+  {#if showNextVolumeBanner && nextVolume}
+    <div
+      class="pointer-events-none absolute inset-x-0 bottom-5 z-20 flex justify-center px-4"
+      data-testid="cbz-next-volume-banner"
+    >
+      <div
+        class="pointer-events-auto flex max-w-md items-center gap-1 rounded-full border border-(--color-edge) bg-(--color-reader-chrome)/95 py-1.5 pr-1.5 pl-4 shadow-lg backdrop-blur-md"
+      >
+        <button
+          type="button"
+          class="flex min-w-0 cursor-pointer items-center gap-2 text-sm font-medium text-(--color-primary) transition-colors hover:text-(--color-brand-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
+          data-testid="cbz-next-volume-button"
+          onclick={(e) => {
+            e.stopPropagation();
+            onOpenNextVolume?.();
+          }}
+        >
+          <span class="truncate">
+            {t('reader.cbz.nextVolume', { title: nextVolume.title })}
+          </span>
+          <ArrowRight size={15} strokeWidth={2} class="shrink-0" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--color-text-muted) transition-colors hover:bg-(--color-surface-hover) hover:text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)"
+          aria-label={t('reader.cbz.dismissNextVolume')}
+          onclick={(e) => {
+            e.stopPropagation();
+            dismissedNextVolume = true;
+          }}
+        >
+          <X size={14} strokeWidth={2} aria-hidden="true" />
+        </button>
       </div>
     </div>
   {/if}

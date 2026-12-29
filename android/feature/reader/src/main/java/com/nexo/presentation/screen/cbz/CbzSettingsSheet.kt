@@ -9,12 +9,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -26,9 +30,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nexo.feature.reader.R
 import com.nexo.presentation.viewmodel.reader.cbz.CbzBookPrefs
+import com.nexo.presentation.viewmodel.reader.cbz.CbzColorFilter
+import com.nexo.presentation.viewmodel.reader.cbz.CbzColorFilterPreset
 import com.nexo.presentation.viewmodel.reader.cbz.CbzReadingDirection
 import com.nexo.presentation.viewmodel.reader.cbz.CbzReadingMode
 import com.nexo.ui.theme.nexoColors
+import kotlin.math.roundToInt
 
 private val SHEET_BG = Color(0xFF0D1322)
 private val SHEET_FG = Color(0xFFDDE2F8)
@@ -38,7 +45,10 @@ private val SHEET_MUTED = Color(0xFF94A3B8)
  * Bottom sheet for per-comic reading preferences:
  * - Reading mode: Single page / Double page (Spreads) / Webtoon
  * - Reading direction: LTR / Manga (RTL)
- * - Separate cover toggle (for double-page spreads)
+ * - Auto-split double-page spreads in portrait (single-page mode)
+ * - Separate cover toggle (double-page spreads)
+ * - Auto-crop white margins
+ * - Night / B&W manga color filters + contrast slider (100%..150%)
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -60,6 +70,7 @@ fun CbzSettingsSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 32.dp),
         ) {
@@ -137,35 +148,130 @@ fun CbzSettingsSheet(
                 }
             }
 
+            if (prefs.mode == CbzReadingMode.SINGLE_PAGE) {
+                Spacer(modifier = Modifier.height(20.dp))
+                CbzToggleRow(
+                    title = stringResource(R.string.cbz_settings_auto_split_title),
+                    subtitle = stringResource(R.string.cbz_settings_auto_split_subtitle),
+                    checked = prefs.autoSplitSpreads,
+                    onCheckedChange = { checked -> onPrefsChanged(prefs.copy(autoSplitSpreads = checked)) },
+                )
+            }
+
             if (prefs.mode == CbzReadingMode.DOUBLE_PAGE) {
                 Spacer(modifier = Modifier.height(20.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                        Text(
-                            text = stringResource(R.string.cbz_settings_separate_cover_title),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = SHEET_FG,
-                        )
-                        Text(
-                            text = stringResource(R.string.cbz_settings_separate_cover_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SHEET_MUTED,
-                        )
-                    }
-                    Switch(
-                        checked = prefs.separateCover,
-                        onCheckedChange = { checked ->
-                            onPrefsChanged(prefs.copy(separateCover = checked))
-                        },
-                    )
-                }
+                CbzToggleRow(
+                    title = stringResource(R.string.cbz_settings_separate_cover_title),
+                    subtitle = stringResource(R.string.cbz_settings_separate_cover_subtitle),
+                    checked = prefs.separateCover,
+                    onCheckedChange = { checked -> onPrefsChanged(prefs.copy(separateCover = checked)) },
+                )
             }
+
+            Spacer(modifier = Modifier.height(20.dp))
+            CbzToggleRow(
+                title = stringResource(R.string.cbz_settings_auto_crop_title),
+                subtitle = stringResource(R.string.cbz_settings_auto_crop_subtitle),
+                checked = prefs.autoCrop,
+                onCheckedChange = { checked -> onPrefsChanged(prefs.copy(autoCrop = checked)) },
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = stringResource(R.string.cbz_settings_color_filter_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = SHEET_MUTED,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                CbzOptionChip(
+                    label = stringResource(R.string.cbz_filter_none),
+                    selected = prefs.colorFilter == CbzColorFilterPreset.NONE,
+                    selectedContainer = colors.accentOrange,
+                    selectedLabel = colors.onAccentOrange,
+                    onClick = { onPrefsChanged(prefs.copy(colorFilter = CbzColorFilterPreset.NONE)) },
+                )
+                CbzOptionChip(
+                    label = stringResource(R.string.cbz_filter_soft_ink),
+                    selected = prefs.colorFilter == CbzColorFilterPreset.SOFT_INK,
+                    selectedContainer = colors.accentOrange,
+                    selectedLabel = colors.onAccentOrange,
+                    onClick = { onPrefsChanged(prefs.copy(colorFilter = CbzColorFilterPreset.SOFT_INK)) },
+                )
+                CbzOptionChip(
+                    label = stringResource(R.string.cbz_filter_night_dim),
+                    selected = prefs.colorFilter == CbzColorFilterPreset.NIGHT_DIM,
+                    selectedContainer = colors.accentOrange,
+                    selectedLabel = colors.onAccentOrange,
+                    onClick = { onPrefsChanged(prefs.copy(colorFilter = CbzColorFilterPreset.NIGHT_DIM)) },
+                )
+                CbzOptionChip(
+                    label = stringResource(R.string.cbz_filter_invert_bw),
+                    selected = prefs.colorFilter == CbzColorFilterPreset.INVERT_BW,
+                    selectedContainer = colors.accentOrange,
+                    selectedLabel = colors.onAccentOrange,
+                    onClick = { onPrefsChanged(prefs.copy(colorFilter = CbzColorFilterPreset.INVERT_BW)) },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+            val contrastPercent = (CbzColorFilter.clampContrast(prefs.contrast) * 100f).roundToInt()
+            Text(
+                text = stringResource(R.string.cbz_settings_contrast_label, contrastPercent),
+                style = MaterialTheme.typography.labelLarge,
+                color = SHEET_MUTED,
+            )
+            Slider(
+                value = CbzColorFilter.clampContrast(prefs.contrast),
+                onValueChange = { value ->
+                    onPrefsChanged(prefs.copy(contrast = CbzColorFilter.clampContrast(value)))
+                },
+                valueRange = CbzColorFilter.MIN_CONTRAST..CbzColorFilter.MAX_CONTRAST,
+                steps = 9,
+                colors =
+                    SliderDefaults.colors(
+                        thumbColor = colors.accentOrange,
+                        activeTrackColor = colors.accentOrange,
+                    ),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
+    }
+}
+
+@Composable
+private fun CbzToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = SHEET_FG,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = SHEET_MUTED,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
 

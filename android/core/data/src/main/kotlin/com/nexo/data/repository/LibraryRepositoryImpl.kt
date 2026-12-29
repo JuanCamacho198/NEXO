@@ -321,6 +321,8 @@ class LibraryRepositoryImpl(
                     sourceAddonId = request.sourceAddonId,
                     sourceItemId = request.sourceItemId,
                     isbn13 = resolvedIsbn13,
+                    series = comicInfo?.series?.trim()?.takeIf { it.isNotEmpty() },
+                    seriesIndex = comicInfo?.number?.trim()?.toFloatOrNull(),
                     updatedAtEpochMillis = now,
                 )
 

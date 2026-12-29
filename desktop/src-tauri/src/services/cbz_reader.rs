@@ -17,16 +17,39 @@
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{Cursor, Read, Seek};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use sevenz_rust2::{ArchiveReader as SevenZArchiveReader, Password as SevenZPassword};
 use zip::ZipArchive;
 
 use crate::error::{AppError, AppResult};
 use crate::services::book_metadata::{clean_text, decode_html_xml_entities};
+
+/// Stable error code surfaced when a `.cbr` file is a proprietary RAR archive
+/// (rather than a ZIP-renamed `.cbr`). The frontend maps this code to a
+/// localized suggestion to convert to `.cbz` or `.cb7`.
+pub const ERR_CBR_RAR_UNSUPPORTED: &str = "CBR_RAR_UNSUPPORTED";
+
+/// Underlying container format for an indexed comic archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComicContainer {
+    Zip,
+    SevenZip,
+}
+
+/// Disambiguated comic/ebook archive container type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComicArchiveKind {
+    Epub,
+    Cbz,
+    Cb7,
+    RarUnsupported,
+    Unknown,
+}
 
 /// Maximum uncompressed size allowed for a single CBZ page image (50 MiB).
 pub const MAX_CBZ_PAGE_BYTES: u64 = 50 * 1024 * 1024;
@@ -92,10 +115,11 @@ pub struct CbzOpenResult {
 }
 
 /// Cached archive index kept in `AppState` so per-page reads avoid re-scanning
-/// and re-sorting the ZIP central directory.
+/// and re-sorting the archive directory.
 #[derive(Debug, Clone)]
 pub struct CbzArchiveIndex {
     pub file_path: PathBuf,
+    pub container: ComicContainer,
     pub pages: Vec<CbzPageEntry>,
     pub comic_info: Option<ComicInfoMetadata>,
 }
@@ -259,6 +283,92 @@ fn has_zip_magic(bytes: &[u8]) -> bool {
         && bytes[0] == b'P'
         && bytes[1] == b'K'
         && matches!((bytes[2], bytes[3]), (0x03, 0x04) | (0x05, 0x06) | (0x07, 0x08))
+}
+
+fn has_7z_magic(bytes: &[u8]) -> bool {
+    bytes.len() >= 6 && bytes[..6] == [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]
+}
+
+fn has_rar_magic(bytes: &[u8]) -> bool {
+    // RAR 1.5–4.x: `Rar!\x1A\x07\x00`; RAR 5.0+: `Rar!\x1A\x07\x01\x00`
+    bytes.len() >= 7
+        && bytes[..6] == [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07]
+        && (bytes[6] == 0x00 || (bytes.len() >= 8 && bytes[6] == 0x01 && bytes[7] == 0x00))
+}
+
+fn rar_unsupported_error() -> AppError {
+    AppError::InvalidInput(format!(
+        "{ERR_CBR_RAR_UNSUPPORTED}: RAR-compressed .cbr archives are not supported. Convert to .cbz or .cb7."
+    ))
+}
+
+fn read_magic_header<R: Read + Seek>(reader: &mut R) -> [u8; 8] {
+    let mut header = [0u8; 8];
+    let mut total = 0usize;
+    while total < header.len() {
+        match reader.read(&mut header[total..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => total += n,
+        }
+    }
+    let _ = reader.seek(SeekFrom::Start(0));
+    header
+}
+
+fn detect_7z_has_comic_images<R: Read + Seek>(reader: R) -> bool {
+    let Ok(archive_reader) = SevenZArchiveReader::new(reader, SevenZPassword::empty()) else {
+        return false;
+    };
+    let mut has_comic_image = false;
+    for entry in &archive_reader.archive().files {
+        let name = entry.name();
+        if !is_safe_zip_entry_name(name) {
+            return false;
+        }
+        if !entry.is_directory()
+            && !is_macos_metadata_entry(name)
+            && comic_image_mime_type(name).is_some()
+        {
+            has_comic_image = true;
+        }
+    }
+    has_comic_image
+}
+
+/// Disambiguates a comic/ebook container by inspecting magic bytes and internal
+/// entries (ZIP-backed EPUB/CBZ/ZIP-renamed CBR, 7z-backed CB7, or unsupported
+/// proprietary RAR CBR).
+pub fn detect_comic_archive_kind_from_reader<R: Read + Seek>(mut reader: R) -> ComicArchiveKind {
+    let header = read_magic_header(&mut reader);
+    if has_zip_magic(&header) {
+        return match detect_zip_book_kind_from_reader(reader) {
+            ZipBookKind::Epub => ComicArchiveKind::Epub,
+            ZipBookKind::Cbz => ComicArchiveKind::Cbz,
+            ZipBookKind::Unknown => ComicArchiveKind::Unknown,
+        };
+    }
+    if has_7z_magic(&header) {
+        return if detect_7z_has_comic_images(reader) {
+            ComicArchiveKind::Cb7
+        } else {
+            ComicArchiveKind::Unknown
+        };
+    }
+    if has_rar_magic(&header) {
+        return ComicArchiveKind::RarUnsupported;
+    }
+    ComicArchiveKind::Unknown
+}
+
+pub fn detect_comic_archive_kind_from_bytes(bytes: &[u8]) -> ComicArchiveKind {
+    detect_comic_archive_kind_from_reader(Cursor::new(bytes))
+}
+
+pub fn detect_comic_archive_kind(path: &Path) -> ComicArchiveKind {
+    let Ok(file) = File::open(path) else {
+        return ComicArchiveKind::Unknown;
+    };
+    detect_comic_archive_kind_from_reader(file)
 }
 
 /// Disambiguates a ZIP archive between EPUB and CBZ without trusting the file
@@ -429,13 +539,93 @@ fn read_bounded_entry<R: Read>(entry: R, max_bytes: u64, label: &str) -> AppResu
 
 // ─── Archive Inspection & On-Demand Page Reading ─────────────────────────────
 
-/// Inspects a CBZ reader, validates every entry path against Zip-Slip, enforces
-/// the 50 MiB per-image limit, naturally sorts image entries, and parses
-/// `ComicInfo.xml` when present.
-pub fn inspect_cbz_reader<R: Read + Seek>(
+/// Inspects a `.cb7` (7-Zip) reader, validates every entry path against
+/// Zip-Slip, enforces the 50 MiB per-image limit, naturally sorts image
+/// entries, and parses `ComicInfo.xml` when present.
+pub fn inspect_cb7_reader<R: Read + Seek>(
     reader: R,
     file_path: PathBuf,
 ) -> AppResult<CbzArchiveIndex> {
+    let mut archive_reader = SevenZArchiveReader::new(reader, SevenZPassword::empty())
+        .map_err(|err| AppError::InvalidInput(format!("Invalid CB7 archive: {err}")))?;
+
+    let mut raw_pages: Vec<(String, &'static str, u64)> = Vec::new();
+    let mut comic_info_candidates: Vec<(usize, String, u64)> = Vec::new();
+
+    for entry in &archive_reader.archive().files {
+        let name = entry.name().to_string();
+        if !is_safe_zip_entry_name(&name) {
+            return Err(AppError::InvalidInput(format!(
+                "Unsafe path in CB7 archive (Zip-Slip rejected): {name}"
+            )));
+        }
+        if entry.is_directory() || is_macos_metadata_entry(&name) {
+            continue;
+        }
+        if is_comic_info_entry(&name) {
+            let depth = name.replace('\\', "/").matches('/').count();
+            comic_info_candidates.push((depth, name, entry.size()));
+            continue;
+        }
+        if let Some(mime_type) = comic_image_mime_type(&name) {
+            let size = entry.size();
+            if size > MAX_CBZ_PAGE_BYTES {
+                return Err(AppError::InvalidInput(format!(
+                    "CB7 page {name} exceeds the 50 MiB limit ({size} bytes)"
+                )));
+            }
+            raw_pages.push((name, mime_type, size));
+        }
+    }
+
+    if raw_pages.is_empty() {
+        return Err(AppError::InvalidInput("CB7 archive contains no supported images".to_string()));
+    }
+
+    raw_pages.sort_by(|a, b| natural_cmp(&a.0, &b.0));
+
+    let pages: Vec<CbzPageEntry> = raw_pages
+        .into_iter()
+        .enumerate()
+        .map(|(index, (entry_name, mime_type, byte_size))| CbzPageEntry {
+            index,
+            entry_name,
+            mime_type,
+            byte_size,
+        })
+        .collect();
+
+    comic_info_candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| natural_cmp(&a.1, &b.1)));
+    let comic_info = comic_info_candidates.first().and_then(|(_, entry_name, size)| {
+        if *size > MAX_COMIC_INFO_BYTES {
+            return None;
+        }
+        let bytes = archive_reader.read_file(entry_name).ok()?;
+        if bytes.len() as u64 > MAX_COMIC_INFO_BYTES {
+            return None;
+        }
+        let xml = decode_xml_bytes(&bytes);
+        Some(parse_comic_info_xml(&xml))
+    });
+
+    Ok(CbzArchiveIndex { file_path, container: ComicContainer::SevenZip, pages, comic_info })
+}
+
+/// Inspects a CBZ / CB7 / ZIP-renamed CBR reader, validates every entry path
+/// against Zip-Slip, enforces the 50 MiB per-image limit, naturally sorts
+/// image entries, and parses `ComicInfo.xml` when present.
+pub fn inspect_cbz_reader<R: Read + Seek>(
+    mut reader: R,
+    file_path: PathBuf,
+) -> AppResult<CbzArchiveIndex> {
+    let header = read_magic_header(&mut reader);
+    if has_7z_magic(&header) {
+        return inspect_cb7_reader(reader, file_path);
+    }
+    if has_rar_magic(&header) {
+        return Err(rar_unsupported_error());
+    }
+
     let mut archive = ZipArchive::new(reader)
         .map_err(|err| AppError::InvalidInput(format!("Invalid CBZ archive: {err}")))?;
 
@@ -500,7 +690,7 @@ pub fn inspect_cbz_reader<R: Read + Seek>(
         Some(parse_comic_info_xml(&xml))
     });
 
-    Ok(CbzArchiveIndex { file_path, pages, comic_info })
+    Ok(CbzArchiveIndex { file_path, container: ComicContainer::Zip, pages, comic_info })
 }
 
 pub fn inspect_cbz_path(path: &Path) -> AppResult<CbzArchiveIndex> {
@@ -512,7 +702,7 @@ pub fn inspect_cbz_path(path: &Path) -> AppResult<CbzArchiveIndex> {
     inspect_cbz_reader(file, path.to_path_buf())
 }
 
-/// Reads a single page on demand from an already-indexed CBZ archive.
+/// Reads a single page on demand from an already-indexed CBZ or CB7 archive.
 pub fn read_cbz_page_from_index(
     index: &CbzArchiveIndex,
     page_index: usize,
@@ -529,21 +719,67 @@ pub fn read_cbz_page_from_index(
             page.entry_name
         )));
     }
-    let file = File::open(&index.file_path)
-        .map_err(|err| AppError::NotFound(format!("Failed to open CBZ archive: {err}")))?;
-    let mut archive = ZipArchive::new(file)
-        .map_err(|err| AppError::InvalidInput(format!("Invalid CBZ archive: {err}")))?;
-    let entry = archive.by_name(&page.entry_name).map_err(|err| {
-        AppError::NotFound(format!("CBZ page entry not found ({}): {err}", page.entry_name))
-    })?;
-    if entry.size() > MAX_CBZ_PAGE_BYTES {
+    if page.byte_size > MAX_CBZ_PAGE_BYTES {
         return Err(AppError::InvalidInput(format!(
             "CBZ page {} exceeds the 50 MiB limit",
             page.entry_name
         )));
     }
-    let bytes = read_bounded_entry(entry, MAX_CBZ_PAGE_BYTES, &page.entry_name)?;
-    Ok((bytes, page.mime_type))
+    let file = File::open(&index.file_path)
+        .map_err(|err| AppError::NotFound(format!("Failed to open comic archive: {err}")))?;
+    match index.container {
+        ComicContainer::Zip => {
+            let mut archive = ZipArchive::new(file)
+                .map_err(|err| AppError::InvalidInput(format!("Invalid CBZ archive: {err}")))?;
+            let entry = archive.by_name(&page.entry_name).map_err(|err| {
+                AppError::NotFound(format!("CBZ page entry not found ({}): {err}", page.entry_name))
+            })?;
+            if entry.size() > MAX_CBZ_PAGE_BYTES {
+                return Err(AppError::InvalidInput(format!(
+                    "CBZ page {} exceeds the 50 MiB limit",
+                    page.entry_name
+                )));
+            }
+            let bytes = read_bounded_entry(entry, MAX_CBZ_PAGE_BYTES, &page.entry_name)?;
+            Ok((bytes, page.mime_type))
+        }
+        ComicContainer::SevenZip => {
+            let mut archive = SevenZArchiveReader::new(file, SevenZPassword::empty())
+                .map_err(|err| AppError::InvalidInput(format!("Invalid CB7 archive: {err}")))?;
+            let mut extracted: Option<Vec<u8>> = None;
+            let target_name = page.entry_name.as_str();
+            archive
+                .for_each_entries(|entry, reader| {
+                    if entry.name() == target_name {
+                        if entry.size() > MAX_CBZ_PAGE_BYTES {
+                            return Err(sevenz_rust2::Error::Other(
+                                "page exceeds 50 MiB limit".into(),
+                            ));
+                        }
+                        let mut buf = Vec::new();
+                        reader.take(MAX_CBZ_PAGE_BYTES + 1).read_to_end(&mut buf)?;
+                        if buf.len() as u64 > MAX_CBZ_PAGE_BYTES {
+                            return Err(sevenz_rust2::Error::Other(
+                                "page exceeds 50 MiB limit".into(),
+                            ));
+                        }
+                        extracted = Some(buf);
+                        return Ok(false);
+                    }
+                    Ok(true)
+                })
+                .map_err(|err| {
+                    AppError::InvalidInput(format!(
+                        "Failed to read CB7 page ({}): {err}",
+                        page.entry_name
+                    ))
+                })?;
+            let bytes = extracted.ok_or_else(|| {
+                AppError::NotFound(format!("CB7 page entry not found ({})", page.entry_name))
+            })?;
+            Ok((bytes, page.mime_type))
+        }
+    }
 }
 
 /// Extracts page 0 (first naturally sorted image) as the book's cover.
@@ -727,6 +963,7 @@ mod tests {
         let mk = |name: &str| {
             Arc::new(CbzArchiveIndex {
                 file_path: PathBuf::from(name),
+                container: ComicContainer::Zip,
                 pages: Vec::new(),
                 comic_info: None,
             })
@@ -746,5 +983,93 @@ mod tests {
         cache.remove("a");
         assert!(cache.get("a").is_none());
         assert_eq!(cache.len(), 1);
+    }
+
+    fn build_7z(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ArchiveWriter::new(&mut cursor).unwrap();
+            for (name, data) in entries {
+                let entry = ArchiveEntry::new_file(name);
+                writer.push_archive_entry(entry, Some(Cursor::new(*data))).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn cb7_archive_reads_pages_comic_info_and_cover() {
+        let comic_info = br#"<ComicInfo>
+          <Title>Vol 2</Title>
+          <Series>Starlight</Series>
+          <Number>2</Number>
+          <Manga>Yes</Manga>
+        </ComicInfo>"#;
+        let bytes = build_7z(&[
+            ("ComicInfo.xml", comic_info),
+            ("ch1/10.jpg", b"cb7-page-ten"),
+            ("ch1/2.png", b"cb7-page-two"),
+            ("__MACOSX/._2.png", b"junk"),
+        ]);
+
+        assert_eq!(detect_comic_archive_kind_from_bytes(&bytes), ComicArchiveKind::Cb7);
+
+        let dir = tempfile::tempdir().unwrap();
+        let cb7_path = dir.path().join("starlight_v2.cb7");
+        std::fs::write(&cb7_path, &bytes).unwrap();
+
+        let index = inspect_cbz_path(&cb7_path).unwrap();
+        assert_eq!(index.container, ComicContainer::SevenZip);
+        assert_eq!(index.pages.len(), 2);
+        assert_eq!(index.pages[0].entry_name, "ch1/2.png");
+        assert_eq!(index.pages[1].entry_name, "ch1/10.jpg");
+        let info = index.comic_info.as_ref().expect("ComicInfo in CB7 must be parsed");
+        assert_eq!(info.series.as_deref(), Some("Starlight"));
+        assert_eq!(info.number.as_deref(), Some("2"));
+        assert!(info.manga);
+
+        let (cover, mime) = extract_cbz_cover_bytes(&cb7_path).expect("CB7 cover");
+        assert_eq!(cover, b"cb7-page-two");
+        assert_eq!(mime, "image/png");
+
+        let (p1, p1_mime) = read_cbz_page_from_index(&index, 1).unwrap();
+        assert_eq!(p1, b"cb7-page-ten");
+        assert_eq!(p1_mime, "image/jpeg");
+    }
+
+    #[test]
+    fn cb7_rejects_zip_slip_paths() {
+        let bytes = build_7z(&[("001.jpg", b"ok"), ("../escape.jpg", b"evil")]);
+        assert_eq!(detect_comic_archive_kind_from_bytes(&bytes), ComicArchiveKind::Unknown);
+        let err = inspect_cbz_reader(Cursor::new(bytes), PathBuf::from("bad.cb7"))
+            .expect_err("Zip-Slip in CB7 must be rejected");
+        assert!(err.to_string().contains("Zip-Slip"), "{err}");
+    }
+
+    #[test]
+    fn cbr_zip_renamed_is_accepted_and_proprietary_rar_returns_clear_error() {
+        // Common real-world case: a ZIP archive renamed with `.cbr` extension.
+        let zip_renamed_cbr = build_zip(&[("001.jpg", b"page-one"), ("002.jpg", b"page-two")]);
+        assert_eq!(detect_comic_archive_kind_from_bytes(&zip_renamed_cbr), ComicArchiveKind::Cbz);
+        let index =
+            inspect_cbz_reader(Cursor::new(zip_renamed_cbr), PathBuf::from("renamed.cbr")).unwrap();
+        assert_eq!(index.container, ComicContainer::Zip);
+        assert_eq!(index.pages.len(), 2);
+
+        // RAR4 header
+        let rar4 = b"Rar!\x1a\x07\x00some-rar4-body";
+        assert_eq!(detect_comic_archive_kind_from_bytes(rar4), ComicArchiveKind::RarUnsupported);
+        let err4 = inspect_cbz_reader(Cursor::new(rar4.as_slice()), PathBuf::from("comic.cbr"))
+            .expect_err("RAR4 must return clear unsupported error");
+        assert!(err4.to_string().contains(ERR_CBR_RAR_UNSUPPORTED), "{err4}");
+
+        // RAR5 header
+        let rar5 = b"Rar!\x1a\x07\x01\x00some-rar5-body";
+        assert_eq!(detect_comic_archive_kind_from_bytes(rar5), ComicArchiveKind::RarUnsupported);
+        let err5 = inspect_cbz_reader(Cursor::new(rar5.as_slice()), PathBuf::from("comic5.cbr"))
+            .expect_err("RAR5 must return clear unsupported error");
+        assert!(err5.to_string().contains(ERR_CBR_RAR_UNSUPPORTED), "{err5}");
     }
 }

@@ -69,6 +69,7 @@ export function parseBookFormat(value: string | null | undefined): BookFormat | 
 }
 
 export const AUDIOBOOK_EXTENSIONS = ['m4b', 'mp3'] as const;
+export const COMIC_ARCHIVE_EXTENSIONS = ['cbz', 'cb7', 'cbr'] as const;
 
 export function isAudiobookFileName(name: string | null | undefined): boolean {
   if (typeof name !== 'string') return false;
@@ -78,9 +79,18 @@ export function isAudiobookFileName(name: string | null | undefined): boolean {
   return (AUDIOBOOK_EXTENSIONS as readonly string[]).includes(extension);
 }
 
+export function isComicArchiveFileName(name: string | null | undefined): boolean {
+  if (typeof name !== 'string') return false;
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  const extension = name.slice(dot + 1).toLowerCase();
+  return (COMIC_ARCHIVE_EXTENSIONS as readonly string[]).includes(extension);
+}
+
 export function bookFormatFromFileName(name: string | null | undefined): BookFormat | null {
   if (typeof name !== 'string') return null;
   if (isAudiobookFileName(name)) return 'audiobook';
+  if (isComicArchiveFileName(name)) return 'cbz';
   const dot = name.lastIndexOf('.');
   if (dot < 0) return null;
   const extension = name.slice(dot + 1).toLowerCase();
@@ -90,7 +100,16 @@ export function bookFormatFromFileName(name: string | null | undefined): BookFor
 export function bookFormatFromMimeType(mime: string | null | undefined): BookFormat | null {
   if (typeof mime !== 'string') return null;
   const essence = mime.split(';')[0].trim().toLowerCase();
-  if (essence === 'application/x-cbz') return 'cbz';
+  if (
+    essence === 'application/x-cbz' ||
+    essence === 'application/vnd.comicbook+zip' ||
+    essence === 'application/x-cb7' ||
+    essence === 'application/x-7z-compressed' ||
+    essence === 'application/vnd.comicbook-rar' ||
+    essence === 'application/x-cbr'
+  ) {
+    return 'cbz';
+  }
   return BOOK_FORMATS.find((format) => BOOK_FORMAT_INFO[format].mimeType === essence) ?? null;
 }
 
@@ -98,7 +117,8 @@ export function bookFormatFromMimeType(mime: string | null | undefined): BookFor
 export function stripBookExtension(name: string): string {
   const format = bookFormatFromFileName(name);
   if (!format) return name;
-  return name.slice(0, name.length - BOOK_FORMAT_INFO[format].extension.length - 1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
 }
 
 /**
@@ -113,7 +133,7 @@ export type SimpleImportExtension = (typeof SIMPLE_IMPORT_EXTENSIONS)[number];
 export const IMPORTABLE_BOOK_EXTENSIONS: readonly string[] = [
   BOOK_FORMAT_INFO.epub.extension,
   BOOK_FORMAT_INFO.pdf.extension,
-  BOOK_FORMAT_INFO.cbz.extension,
+  ...COMIC_ARCHIVE_EXTENSIONS,
   ...AUDIOBOOK_EXTENSIONS,
   ...SIMPLE_IMPORT_EXTENSIONS,
 ];

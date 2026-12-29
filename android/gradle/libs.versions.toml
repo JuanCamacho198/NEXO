@@ -59,6 +59,7 @@ readium = "3.2.0"
 sentry = "8.54.0"
 desugar = "2.1.5"
 commonsCompress = "1.27.1"
+tukaaniXz = "1.10"
 sherpaOnnx = "v1.12.25"
 jsoup = "1.18.3"
 commonmark = "0.24.0"
@@ -223,6 +224,7 @@ readium-adapter-pdfium = { group = "org.readium.kotlin-toolkit", name = "readium
 sentry-android = { group = "io.sentry", name = "sentry-android", version.ref = "sentry" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugar" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "tukaaniXz" }
 sherpa-onnx = { group = "com.github.k2-fsa", name = "sherpa-onnx", version.ref = "sherpaOnnx" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 commonmark = { group = "org.commonmark", name = "commonmark", version.ref = "commonmark" }

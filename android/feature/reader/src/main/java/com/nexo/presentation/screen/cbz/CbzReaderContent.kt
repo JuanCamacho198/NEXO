@@ -1,5 +1,12 @@
 package com.nexo.presentation.screen.cbz
 
+import android.content.res.Configuration
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -9,46 +16,71 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.transformations
 import com.nexo.data.cbz.CbzPageRequest
+import com.nexo.feature.reader.R
+import com.nexo.presentation.viewmodel.reader.cbz.CbzAutoCropTransformation
 import com.nexo.presentation.viewmodel.reader.cbz.CbzBookPrefs
+import com.nexo.presentation.viewmodel.reader.cbz.CbzColorFilter
 import com.nexo.presentation.viewmodel.reader.cbz.CbzPageDimensions
 import com.nexo.presentation.viewmodel.reader.cbz.CbzReadingMode
 import com.nexo.presentation.viewmodel.reader.cbz.CbzSpreadPlanner
 import com.nexo.presentation.viewmodel.reader.cbz.CbzTapAction
 import com.nexo.presentation.viewmodel.reader.cbz.CbzTapZones
+import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.theme.nexoColors
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private val CBZ_BG = Color(0xFF0A0D14)
+private val NEXT_VOLUME_SURFACE = Color(0xEE111827)
 private const val PRELOAD_RADIUS = 2
 private const val PRELOAD_DECODE_DIMENSION_PX = 2048
 private const val DEFAULT_WEBTOON_ASPECT_RATIO = 0.7f
 
 /**
  * Native Compose comic/manga reader supporting:
- * - [CbzReadingMode.SINGLE_PAGE]: `HorizontalPager` with `reverseLayout = prefs.isRtl`
+ * - [CbzReadingMode.SINGLE_PAGE]: `HorizontalPager` with `reverseLayout = prefs.isRtl` and
+ *   optional portrait auto-split for wide double-page spreads
  * - [CbzReadingMode.DOUBLE_PAGE]: spread planner with solo cover + automatic wide-splash detection
  * - [CbzReadingMode.WEBTOON]: continuous `0.dp`-gap vertical `LazyColumn`
- *
- * Preloads `current ± 1..2` pages via Coil's `ImageLoader` so page turns feel instantaneous.
+ * - Auto-crop white margins, night/B&W color filters + contrast boost, and a 1-tap
+ *   "Next volume" floating banner on the final page when the next volume is in the library.
  */
 @Composable
 fun CbzReaderContent(
@@ -61,14 +93,21 @@ fun CbzReaderContent(
     onPageChanged: (Int) -> Unit,
     onToggleChrome: () -> Unit,
     modifier: Modifier = Modifier,
+    nextVolumeTitle: String? = null,
+    onOpenNextVolume: (() -> Unit)? = null,
 ) {
     if (totalPages <= 0 || filePath.isBlank()) {
         Box(modifier = modifier.fillMaxSize().background(CBZ_BG))
         return
     }
 
+    val colorFilter =
+        remember(prefs.colorFilter, prefs.contrast) {
+            CbzColorFilter.toComposeColorFilter(prefs.colorFilter, prefs.contrast)
+        }
+
     val context = LocalContext.current
-    LaunchedEffect(filePath, fileModifiedMs, currentPage, totalPages) {
+    LaunchedEffect(filePath, fileModifiedMs, currentPage, totalPages, prefs.autoCrop) {
         val loader = SingletonImageLoader.get(context)
         val start = (currentPage - PRELOAD_RADIUS).coerceAtLeast(0)
         val end = (currentPage + PRELOAD_RADIUS).coerceAtMost(totalPages - 1)
@@ -79,46 +118,119 @@ fun CbzReaderContent(
                     .Builder(context)
                     .data(CbzPageRequest(filePath = filePath, pageIndex = idx, fileModifiedMs = fileModifiedMs))
                     .size(PRELOAD_DECODE_DIMENSION_PX)
-                    .build()
+                    .apply {
+                        if (prefs.autoCrop) {
+                            allowHardware(false)
+                            transformations(CbzAutoCropTransformation())
+                        }
+                    }.build()
             loader.enqueue(req)
         }
     }
 
-    when (prefs.mode) {
-        CbzReadingMode.SINGLE_PAGE ->
-            SinglePageCbzPager(
-                filePath = filePath,
-                fileModifiedMs = fileModifiedMs,
-                totalPages = totalPages,
-                currentPage = currentPage,
-                prefs = prefs,
-                onPageChanged = onPageChanged,
-                onToggleChrome = onToggleChrome,
-                modifier = modifier,
+    var isOnFinalViewport by remember(filePath, prefs.mode) {
+        mutableStateOf(currentPage >= totalPages - 1)
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(CBZ_BG)) {
+        when (prefs.mode) {
+            CbzReadingMode.SINGLE_PAGE ->
+                SinglePageCbzPager(
+                    filePath = filePath,
+                    fileModifiedMs = fileModifiedMs,
+                    totalPages = totalPages,
+                    currentPage = currentPage,
+                    prefs = prefs,
+                    pageDimensions = pageDimensions,
+                    colorFilter = colorFilter,
+                    onPageChanged = onPageChanged,
+                    onFinalViewportChanged = { isOnFinalViewport = it },
+                    onToggleChrome = onToggleChrome,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            CbzReadingMode.DOUBLE_PAGE ->
+                DoublePageCbzPager(
+                    filePath = filePath,
+                    fileModifiedMs = fileModifiedMs,
+                    totalPages = totalPages,
+                    currentPage = currentPage,
+                    prefs = prefs,
+                    pageDimensions = pageDimensions,
+                    colorFilter = colorFilter,
+                    onPageChanged = onPageChanged,
+                    onFinalViewportChanged = { isOnFinalViewport = it },
+                    onToggleChrome = onToggleChrome,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            CbzReadingMode.WEBTOON ->
+                WebtoonCbzList(
+                    filePath = filePath,
+                    fileModifiedMs = fileModifiedMs,
+                    totalPages = totalPages,
+                    currentPage = currentPage,
+                    autoCrop = prefs.autoCrop,
+                    colorFilter = colorFilter,
+                    pageDimensions = pageDimensions,
+                    onPageChanged = onPageChanged,
+                    onFinalViewportChanged = { isOnFinalViewport = it },
+                    onToggleChrome = onToggleChrome,
+                    modifier = Modifier.fillMaxSize(),
+                )
+        }
+
+        val showNextVolume = isOnFinalViewport && !nextVolumeTitle.isNullOrBlank() && onOpenNextVolume != null
+        AnimatedVisibility(
+            visible = showNextVolume,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 72.dp),
+        ) {
+            NextVolumeBanner(
+                title = nextVolumeTitle.orEmpty(),
+                onClick = { onOpenNextVolume?.invoke() },
             )
-        CbzReadingMode.DOUBLE_PAGE ->
-            DoublePageCbzPager(
-                filePath = filePath,
-                fileModifiedMs = fileModifiedMs,
-                totalPages = totalPages,
-                currentPage = currentPage,
-                prefs = prefs,
-                pageDimensions = pageDimensions,
-                onPageChanged = onPageChanged,
-                onToggleChrome = onToggleChrome,
-                modifier = modifier,
+        }
+    }
+}
+
+@Composable
+private fun NextVolumeBanner(
+    title: String,
+    onClick: () -> Unit,
+) {
+    val colors = nexoColors
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        color = NEXT_VOLUME_SURFACE,
+        contentColor = Color(0xFFF1F5F9),
+        border = BorderStroke(1.dp, colors.accentOrange.copy(alpha = 0.7f)),
+        shadowElevation = 8.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.cbz_next_volume_banner, title),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
-        CbzReadingMode.WEBTOON ->
-            WebtoonCbzList(
-                filePath = filePath,
-                fileModifiedMs = fileModifiedMs,
-                totalPages = totalPages,
-                currentPage = currentPage,
-                pageDimensions = pageDimensions,
-                onPageChanged = onPageChanged,
-                onToggleChrome = onToggleChrome,
-                modifier = modifier,
+            Icon(
+                imageVector = NexoIcons.ArrowForward,
+                contentDescription = null,
+                tint = colors.accentOrange,
+                modifier = Modifier.size(18.dp),
             )
+        }
     }
 }
 
@@ -129,26 +241,45 @@ private fun SinglePageCbzPager(
     totalPages: Int,
     currentPage: Int,
     prefs: CbzBookPrefs,
+    pageDimensions: Map<Int, CbzPageDimensions>,
+    colorFilter: ColorFilter?,
     onPageChanged: (Int) -> Unit,
+    onFinalViewportChanged: (Boolean) -> Unit,
     onToggleChrome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val safeInitial = currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-    val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { totalPages })
+    val isPortrait = LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+    val virtualPages =
+        remember(totalPages, prefs.direction, prefs.autoSplitSpreads, isPortrait, pageDimensions) {
+            CbzSpreadPlanner.planSinglePages(
+                totalPages = totalPages,
+                direction = prefs.direction,
+                autoSplitSpreads = prefs.autoSplitSpreads && isPortrait,
+                dimensions = pageDimensions,
+            )
+        }
+    val initialVirtual =
+        remember(virtualPages.size) {
+            CbzSpreadPlanner.virtualIndexForPage(virtualPages, currentPage)
+        }
+    val pagerState = rememberPagerState(initialPage = initialVirtual, pageCount = { virtualPages.size })
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(currentPage, totalPages) {
-        val target = currentPage.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
-        if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
+    LaunchedEffect(currentPage, virtualPages) {
+        val currentVirtual = virtualPages.getOrNull(pagerState.currentPage)
+        if (currentVirtual?.pageIndex != currentPage && !pagerState.isScrollInProgress) {
+            val target = CbzSpreadPlanner.virtualIndexForPage(virtualPages, currentPage)
             pagerState.scrollToPage(target)
         }
     }
 
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, virtualPages) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
-            .collect { settled ->
-                onPageChanged(settled)
+            .collect { settledVirtual ->
+                onFinalViewportChanged(settledVirtual >= virtualPages.lastIndex)
+                val logicalPage = CbzSpreadPlanner.pageIndexForVirtual(virtualPages, settledVirtual)
+                onPageChanged(logicalPage)
             }
     }
 
@@ -157,11 +288,15 @@ private fun SinglePageCbzPager(
         reverseLayout = prefs.isRtl,
         beyondViewportPageCount = PRELOAD_RADIUS,
         modifier = modifier.fillMaxSize().background(CBZ_BG),
-    ) { pageIndex ->
+    ) { virtualIndex ->
+        val virtualPage = virtualPages[virtualIndex]
         CbzZoomablePage(
             filePath = filePath,
-            pageIndex = pageIndex,
+            pageIndex = virtualPage.pageIndex,
             fileModifiedMs = fileModifiedMs,
+            half = virtualPage.half,
+            autoCrop = prefs.autoCrop,
+            colorFilter = colorFilter,
             onTapNormalizedX = { normalizedX ->
                 when (CbzTapZones.resolve(normalizedX, prefs.direction, prefs.mode)) {
                     CbzTapAction.PREVIOUS ->
@@ -169,7 +304,7 @@ private fun SinglePageCbzPager(
                             scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
                         }
                     CbzTapAction.NEXT ->
-                        if (pagerState.currentPage < totalPages - 1) {
+                        if (pagerState.currentPage < virtualPages.lastIndex) {
                             scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                         }
                     CbzTapAction.TOGGLE_CHROME -> onToggleChrome()
@@ -188,7 +323,9 @@ private fun DoublePageCbzPager(
     currentPage: Int,
     prefs: CbzBookPrefs,
     pageDimensions: Map<Int, CbzPageDimensions>,
+    colorFilter: ColorFilter?,
     onPageChanged: (Int) -> Unit,
+    onFinalViewportChanged: (Boolean) -> Unit,
     onToggleChrome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -215,6 +352,7 @@ private fun DoublePageCbzPager(
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { settledSpread ->
+                onFinalViewportChanged(settledSpread >= spreads.lastIndex)
                 val primaryPage = CbzSpreadPlanner.pageIndexForSpread(spreads, settledSpread)
                 onPageChanged(primaryPage)
             }
@@ -251,6 +389,8 @@ private fun DoublePageCbzPager(
                     pageIndex = ordered[0],
                     fileModifiedMs = fileModifiedMs,
                     contentScale = ContentScale.Fit,
+                    autoCrop = prefs.autoCrop,
+                    colorFilter = colorFilter,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -264,6 +404,8 @@ private fun DoublePageCbzPager(
                         pageIndex = ordered[0],
                         fileModifiedMs = fileModifiedMs,
                         contentScale = ContentScale.Fit,
+                        autoCrop = prefs.autoCrop,
+                        colorFilter = colorFilter,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                     CbzPageImage(
@@ -271,6 +413,8 @@ private fun DoublePageCbzPager(
                         pageIndex = ordered[1],
                         fileModifiedMs = fileModifiedMs,
                         contentScale = ContentScale.Fit,
+                        autoCrop = prefs.autoCrop,
+                        colorFilter = colorFilter,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
@@ -285,8 +429,11 @@ private fun WebtoonCbzList(
     fileModifiedMs: Long,
     totalPages: Int,
     currentPage: Int,
+    autoCrop: Boolean,
+    colorFilter: ColorFilter?,
     pageDimensions: Map<Int, CbzPageDimensions>,
     onPageChanged: (Int) -> Unit,
+    onFinalViewportChanged: (Boolean) -> Unit,
     onToggleChrome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -300,10 +447,16 @@ private fun WebtoonCbzList(
         }
     }
 
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collect { visibleIndex ->
+    LaunchedEffect(listState, totalPages) {
+        snapshotFlow {
+            val lastVisible =
+                listState.layoutInfo.visibleItemsInfo
+                    .lastOrNull()
+                    ?.index ?: 0
+            listState.firstVisibleItemIndex to (lastVisible >= totalPages - 1)
+        }.distinctUntilChanged()
+            .collect { (visibleIndex, reachedEnd) ->
+                onFinalViewportChanged(reachedEnd)
                 onPageChanged(visibleIndex)
             }
     }
@@ -337,6 +490,8 @@ private fun WebtoonCbzList(
                 pageIndex = pageIndex,
                 fileModifiedMs = fileModifiedMs,
                 contentScale = ContentScale.FillWidth,
+                autoCrop = autoCrop,
+                colorFilter = colorFilter,
                 modifier =
                     Modifier
                         .fillMaxWidth()

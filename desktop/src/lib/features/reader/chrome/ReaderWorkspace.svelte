@@ -4,12 +4,14 @@
   import type PdfViewerType from '../viewer-pdf/PdfViewer.svelte';
   import type EpubNativeViewerType from '../viewer-epub/EpubNativeViewer.svelte';
   import type CbzViewerType from '../viewer-cbz/CbzViewer.svelte';
+  import type { CbzComicInfo } from '$lib/shared/api/cbzApi';
   import {
     DEFAULT_CBZ_PREFS,
     loadCbzPrefs,
     saveCbzPrefs,
     type CbzBookPrefs,
   } from '../viewer-cbz/cbzPrefs';
+  import { findNextVolumeInSeries } from '../viewer-cbz/cbzSeries';
   import SearchPanel from '../panels/SearchPanel.svelte';
   import { createEpubLiveSearch } from '../viewer-epub/search/useEpubLiveSearch.svelte';
   import type { BookSearchHit } from '../viewer-epub/search/epubBookSearch';
@@ -140,6 +142,8 @@
     dictionaryLookupPort?: DictionaryLookupPort;
     linkedAudiobook?: { id: string; title: string } | null;
     onSwitchToAudiobook?: (audiobookId: string) => void;
+    libraryBooks?: LibraryBookDto[];
+    onOpenBook?: (book: LibraryBookDto) => void;
   };
 
   let {
@@ -171,6 +175,8 @@
     dictionaryLookupPort: dictionaryLookupPortProp = undefined,
     linkedAudiobook = null,
     onSwitchToAudiobook = undefined,
+    libraryBooks = [],
+    onOpenBook = undefined,
   }: Props = $props();
 
   // svelte-ignore state_referenced_locally
@@ -202,8 +208,10 @@
   let cbzRef: CbzViewerType | null = $state(null);
 
   let cbzPrefs = $state<CbzBookPrefs>({ ...DEFAULT_CBZ_PREFS });
+  let cbzComicInfo = $state<CbzComicInfo | null>(null);
   $effect(() => {
     const bookId = activeReadingBook?.id;
+    cbzComicInfo = null;
     if (bookId && viewer.kind === 'cbz') {
       cbzPrefs = loadCbzPrefs(bookId);
     }
@@ -237,6 +245,12 @@
       () => ({ pdf: pdfRef, epub: epubRef, cbz: cbzRef }),
       () => activeReadingBook,
     ),
+  );
+
+  const nextComicVolume = $derived(
+    viewer.kind === 'cbz' && activeReadingBook
+      ? findNextVolumeInSeries(activeReadingBook, libraryBooks, cbzComicInfo)
+      : null,
   );
 
   const spineResolver = createSpineResolver();
@@ -1367,6 +1381,13 @@
               initialPage={Math.max(1, activeReadingBook.currentPage || 1)}
               prefs={cbzPrefs}
               onPrefsAutoDetected={handleCbzPrefsAutoDetected}
+              onComicInfoLoaded={(info) => (cbzComicInfo = info)}
+              nextVolume={nextComicVolume
+                ? { id: nextComicVolume.id, title: nextComicVolume.title }
+                : null}
+              onOpenNextVolume={nextComicVolume && onOpenBook
+                ? () => onOpenBook(nextComicVolume)
+                : undefined}
               readerSettings={localReaderSettings}
               onPageChange={nav.handlePdfPageChange}
               onSessionProgress={onPdfSessionProgress}
