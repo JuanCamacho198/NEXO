@@ -2,7 +2,7 @@ use super::{lock_repository, CommandError};
 use crate::commands::confine::{resolve_within_app_data, AppDataRoot};
 use crate::state::AppState;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 /// The confinement rule lives in `commands::confine`; these wrappers only map
@@ -18,6 +18,16 @@ fn read_failure(context: &str, err: std::io::Error) -> CommandError {
     )))
 }
 
+fn read_regular_file(path: &Path) -> Result<Vec<u8>, CommandError> {
+    if path.is_dir() {
+        return Err(read_failure(
+            "Failed to read file",
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "Path is a directory"),
+        ));
+    }
+    fs::read(path).map_err(|err| read_failure("Failed to read file", err))
+}
+
 #[allow(non_snake_case)]
 #[tauri::command(rename_all = "camelCase")]
 pub async fn getFileBytes(
@@ -28,10 +38,9 @@ pub async fn getFileBytes(
     // A raw body reaches the webview as an ArrayBuffer. Returning `Vec<u8>`
     // serialises one JSON number per byte: a 20 MB PDF became 71 MB of text.
     // Offload to Tokio's blocking pool so large PDF reads never stall async workers.
-    let bytes = tauri::async_runtime::spawn_blocking(move || fs::read(&path))
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_regular_file(&path))
         .await
-        .map_err(|err| read_failure("Failed to read file", std::io::Error::other(err)))?
-        .map_err(|err| read_failure("Failed to read file", err))?;
+        .map_err(|err| read_failure("Failed to read file", std::io::Error::other(err)))??;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -75,7 +84,7 @@ pub async fn readFileRange(
 #[tauri::command(rename_all = "camelCase")]
 pub async fn fileExists(app: tauri::AppHandle, path: String) -> Result<bool, CommandError> {
     let path = confined(&app, &path)?;
-    let exists = tauri::async_runtime::spawn_blocking(move || path.exists())
+    let exists = tauri::async_runtime::spawn_blocking(move || path.is_file())
         .await
         .map_err(|err| read_failure("Failed to check file", std::io::Error::other(err)))?;
     Ok(exists)
@@ -298,6 +307,21 @@ mod tests {
         let path = confined(&root, &missing.to_string_lossy()).expect("inside");
         let err = fs::read(&path).expect_err("the file is absent");
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
-        assert!(!Path::new(&path).exists());
+        assert!(!Path::new(&path).is_file());
+    }
+
+    #[test]
+    fn a_directory_inside_app_data_is_not_a_regular_file() {
+        let root = TempRoot::new();
+        let audio_dir = root.root.join("audiobooks").join("ab-1");
+        std::fs::create_dir_all(&audio_dir).expect("audiobook dir");
+        let path = confined(&root, &audio_dir.to_string_lossy()).expect("inside");
+        assert!(!path.is_file());
+        let err = read_regular_file(&path).expect_err("directory cannot be read as a file");
+        let wire: serde_json::Value = serde_json::from_str(&err.payload()).expect("JSON");
+        assert!(
+            wire["message"].as_str().is_some_and(|m| m.contains("Path is a directory")),
+            "{wire}"
+        );
     }
 }
