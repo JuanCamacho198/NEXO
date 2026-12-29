@@ -23,7 +23,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use sevenz_rust2::{ArchiveReader as SevenZArchiveReader, Password as SevenZPassword};
+use sevenz_rust2::{
+    Archive as SevenZArchive, BlockDecoder as SevenZBlockDecoder, Password as SevenZPassword,
+};
 use zip::ZipArchive;
 
 use crate::error::{AppError, AppResult};
@@ -315,12 +317,12 @@ fn read_magic_header<R: Read + Seek>(reader: &mut R) -> [u8; 8] {
     header
 }
 
-fn detect_7z_has_comic_images<R: Read + Seek>(reader: R) -> bool {
-    let Ok(archive_reader) = SevenZArchiveReader::new(reader, SevenZPassword::empty()) else {
+fn detect_7z_has_comic_images<R: Read + Seek>(mut reader: R) -> bool {
+    let Ok(archive) = SevenZArchive::read(&mut reader, &SevenZPassword::empty()) else {
         return false;
     };
     let mut has_comic_image = false;
-    for entry in &archive_reader.archive().files {
+    for entry in &archive.files {
         let name = entry.name();
         if !is_safe_zip_entry_name(name) {
             return false;
@@ -537,22 +539,94 @@ fn read_bounded_entry<R: Read>(entry: R, max_bytes: u64, label: &str) -> AppResu
     Ok(bytes)
 }
 
+/// Reads a single entry from a parsed 7-Zip archive while enforcing `max_bytes`.
+///
+/// Targets only the compression block containing `target_name` and drains any
+/// preceding entries in that block into `std::io::sink()` so solid archives
+/// (`Solid = +`, 7-Zip's default) keep the shared sequential block decoder and
+/// CRC verification in sync without buffering skipped entries in memory.
+fn read_cb7_entry_bounded<R: Read + Seek>(
+    archive: &SevenZArchive,
+    source: &mut R,
+    target_name: &str,
+    max_bytes: u64,
+    label: &str,
+) -> AppResult<Vec<u8>> {
+    let (file_index, file) = archive
+        .files
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.name() == target_name)
+        .ok_or_else(|| AppError::NotFound(format!("CB7 entry not found ({target_name})")))?;
+
+    if file.size > max_bytes {
+        return Err(AppError::InvalidInput(format!(
+            "CB7 entry {label} exceeds the {} MiB safety limit",
+            max_bytes / (1024 * 1024)
+        )));
+    }
+
+    if !file.has_stream || file.size == 0 {
+        return Ok(Vec::new());
+    }
+
+    let Some(block_index) = archive.stream_map.file_block_index.get(file_index).copied().flatten()
+    else {
+        return Ok(Vec::new());
+    };
+
+    let password = SevenZPassword::empty();
+    let thread_count =
+        std::thread::available_parallelism().map(|n| n.get().clamp(1, 256) as u32).unwrap_or(1);
+    let target_ptr = file as *const _;
+    let mut extracted: Option<Vec<u8>> = None;
+
+    SevenZBlockDecoder::new(thread_count, block_index, archive, &password, source)
+        .for_each_entries(&mut |entry, reader| {
+            if std::ptr::eq(entry, target_ptr) {
+                if entry.size() > max_bytes {
+                    return Err(sevenz_rust2::Error::Other(
+                        format!("{label} exceeds {} MiB limit", max_bytes / (1024 * 1024)).into(),
+                    ));
+                }
+                let mut buf = Vec::new();
+                reader.take(max_bytes + 1).read_to_end(&mut buf)?;
+                if buf.len() as u64 > max_bytes {
+                    return Err(sevenz_rust2::Error::Other(
+                        format!("{label} exceeds {} MiB limit", max_bytes / (1024 * 1024)).into(),
+                    ));
+                }
+                extracted = Some(buf);
+                return Ok(false);
+            }
+            // Solid 7z blocks share one sequential decoder across all entries in the
+            // block; draining skipped entries advances the stream and verifies CRCs.
+            std::io::copy(reader, &mut std::io::sink())?;
+            Ok(true)
+        })
+        .map_err(|err| {
+            AppError::InvalidInput(format!("Failed to read CB7 entry ({label}): {err}"))
+        })?;
+
+    extracted.ok_or_else(|| AppError::NotFound(format!("CB7 entry not found ({target_name})")))
+}
+
 // ─── Archive Inspection & On-Demand Page Reading ─────────────────────────────
 
 /// Inspects a `.cb7` (7-Zip) reader, validates every entry path against
 /// Zip-Slip, enforces the 50 MiB per-image limit, naturally sorts image
 /// entries, and parses `ComicInfo.xml` when present.
 pub fn inspect_cb7_reader<R: Read + Seek>(
-    reader: R,
+    mut reader: R,
     file_path: PathBuf,
 ) -> AppResult<CbzArchiveIndex> {
-    let mut archive_reader = SevenZArchiveReader::new(reader, SevenZPassword::empty())
+    let archive = SevenZArchive::read(&mut reader, &SevenZPassword::empty())
         .map_err(|err| AppError::InvalidInput(format!("Invalid CB7 archive: {err}")))?;
 
     let mut raw_pages: Vec<(String, &'static str, u64)> = Vec::new();
     let mut comic_info_candidates: Vec<(usize, String, u64)> = Vec::new();
 
-    for entry in &archive_reader.archive().files {
+    for entry in &archive.files {
         let name = entry.name().to_string();
         if !is_safe_zip_entry_name(&name) {
             return Err(AppError::InvalidInput(format!(
@@ -600,10 +674,14 @@ pub fn inspect_cb7_reader<R: Read + Seek>(
         if *size > MAX_COMIC_INFO_BYTES {
             return None;
         }
-        let bytes = archive_reader.read_file(entry_name).ok()?;
-        if bytes.len() as u64 > MAX_COMIC_INFO_BYTES {
-            return None;
-        }
+        let bytes = read_cb7_entry_bounded(
+            &archive,
+            &mut reader,
+            entry_name,
+            MAX_COMIC_INFO_BYTES,
+            "ComicInfo.xml",
+        )
+        .ok()?;
         let xml = decode_xml_bytes(&bytes);
         Some(parse_comic_info_xml(&xml))
     });
@@ -725,7 +803,7 @@ pub fn read_cbz_page_from_index(
             page.entry_name
         )));
     }
-    let file = File::open(&index.file_path)
+    let mut file = File::open(&index.file_path)
         .map_err(|err| AppError::NotFound(format!("Failed to open comic archive: {err}")))?;
     match index.container {
         ComicContainer::Zip => {
@@ -744,39 +822,15 @@ pub fn read_cbz_page_from_index(
             Ok((bytes, page.mime_type))
         }
         ComicContainer::SevenZip => {
-            let mut archive = SevenZArchiveReader::new(file, SevenZPassword::empty())
+            let archive = SevenZArchive::read(&mut file, &SevenZPassword::empty())
                 .map_err(|err| AppError::InvalidInput(format!("Invalid CB7 archive: {err}")))?;
-            let mut extracted: Option<Vec<u8>> = None;
-            let target_name = page.entry_name.as_str();
-            archive
-                .for_each_entries(|entry, reader| {
-                    if entry.name() == target_name {
-                        if entry.size() > MAX_CBZ_PAGE_BYTES {
-                            return Err(sevenz_rust2::Error::Other(
-                                "page exceeds 50 MiB limit".into(),
-                            ));
-                        }
-                        let mut buf = Vec::new();
-                        reader.take(MAX_CBZ_PAGE_BYTES + 1).read_to_end(&mut buf)?;
-                        if buf.len() as u64 > MAX_CBZ_PAGE_BYTES {
-                            return Err(sevenz_rust2::Error::Other(
-                                "page exceeds 50 MiB limit".into(),
-                            ));
-                        }
-                        extracted = Some(buf);
-                        return Ok(false);
-                    }
-                    Ok(true)
-                })
-                .map_err(|err| {
-                    AppError::InvalidInput(format!(
-                        "Failed to read CB7 page ({}): {err}",
-                        page.entry_name
-                    ))
-                })?;
-            let bytes = extracted.ok_or_else(|| {
-                AppError::NotFound(format!("CB7 page entry not found ({})", page.entry_name))
-            })?;
+            let bytes = read_cb7_entry_bounded(
+                &archive,
+                &mut file,
+                &page.entry_name,
+                MAX_CBZ_PAGE_BYTES,
+                &page.entry_name,
+            )?;
             Ok((bytes, page.mime_type))
         }
     }
@@ -997,6 +1051,78 @@ mod tests {
             writer.finish().unwrap();
         }
         cursor.into_inner()
+    }
+
+    fn build_solid_7z(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ArchiveWriter::new(&mut cursor).unwrap();
+            let archive_entries: Vec<ArchiveEntry> =
+                entries.iter().map(|(name, _)| ArchiveEntry::new_file(name)).collect();
+            let readers: Vec<SourceReader<Cursor<&[u8]>>> =
+                entries.iter().map(|(_, data)| SourceReader::new(Cursor::new(*data))).collect();
+            writer.push_archive_entries(archive_entries, readers).unwrap();
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn cb7_solid_archive_reads_all_pages_comic_info_and_cover() {
+        let comic_info = br#"<ComicInfo>
+          <Title>Solid Volume</Title>
+          <Series>Chronicle</Series>
+          <Number>3</Number>
+          <Manga>Yes</Manga>
+        </ComicInfo>"#;
+        let bytes = build_solid_7z(&[
+            ("010_page.jpg", b"solid-page-ten-payload"),
+            ("001_page.png", b"solid-page-one-payload"),
+            ("002_page.png", b"solid-page-two-payload"),
+            ("003_page.webp", b"solid-page-three-payload"),
+            ("ComicInfo.xml", comic_info),
+        ]);
+
+        // Verify the fixture truly uses a single solid compression block.
+        let parsed =
+            SevenZArchive::read(&mut Cursor::new(&bytes), &SevenZPassword::empty()).unwrap();
+        assert!(parsed.is_solid, "test fixture must be a solid 7z archive");
+        assert_eq!(parsed.blocks.len(), 1);
+
+        let dir = tempfile::tempdir().unwrap();
+        let cb7_path = dir.path().join("solid_comic.cb7");
+        std::fs::write(&cb7_path, &bytes).unwrap();
+
+        let index = inspect_cbz_path(&cb7_path).unwrap();
+        assert_eq!(index.container, ComicContainer::SevenZip);
+        assert_eq!(index.pages.len(), 4);
+
+        let info = index.comic_info.as_ref().expect("ComicInfo in solid CB7 must be parsed");
+        assert_eq!(info.title.as_deref(), Some("Solid Volume"));
+        assert_eq!(info.series.as_deref(), Some("Chronicle"));
+        assert!(info.manga);
+
+        let expected: &[(&str, &[u8], &str)] = &[
+            ("001_page.png", b"solid-page-one-payload", "image/png"),
+            ("002_page.png", b"solid-page-two-payload", "image/png"),
+            ("003_page.webp", b"solid-page-three-payload", "image/webp"),
+            ("010_page.jpg", b"solid-page-ten-payload", "image/jpeg"),
+        ];
+        for (page_idx, (expected_name, expected_bytes, expected_mime)) in
+            expected.iter().enumerate()
+        {
+            assert_eq!(index.pages[page_idx].entry_name, *expected_name);
+            let (data, mime) = read_cbz_page_from_index(&index, page_idx)
+                .unwrap_or_else(|err| panic!("failed reading solid CB7 page {page_idx}: {err}"));
+            assert_eq!(data.as_slice(), *expected_bytes);
+            assert_eq!(mime, *expected_mime);
+        }
+
+        // Cover extraction reads natural page 0 even when it is not the first entry in the solid block.
+        let (cover, cover_mime) = extract_cbz_cover_bytes(&cb7_path).expect("solid CB7 cover");
+        assert_eq!(cover, b"solid-page-one-payload");
+        assert_eq!(cover_mime, "image/png");
     }
 
     #[test]
