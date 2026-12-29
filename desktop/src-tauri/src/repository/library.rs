@@ -12,7 +12,8 @@ use crate::models::{
 };
 use crate::services::audio_metadata::extract_audio_metadata;
 use crate::services::book_metadata::{
-    extract_local_book_metadata, is_junk_title, normalize_author_name, DescriptiveMetadata,
+    append_series_tag, extract_local_book_metadata, is_junk_title, normalize_author_name,
+    DescriptiveMetadata,
 };
 use crate::services::m4b_chapters::extract_mp4_chapter_info;
 use chrono::Utc;
@@ -103,11 +104,7 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
                 continue;
             }
 
-            let Some(importable) = entry_path
-                .extension()
-                .and_then(|value| value.to_str())
-                .and_then(ImportableFormat::from_extension)
-            else {
+            let Some(importable) = ImportableFormat::from_path(&entry_path) else {
                 skipped_unsupported_count += 1;
                 continue;
             };
@@ -133,10 +130,9 @@ pub fn scan_folder(repo: &LibraryRepository, path: &str) -> AppResult<ScanFolder
 
             let file_name_lower = file_name.to_ascii_lowercase();
             let packaged_epub_name_lower = if importable.needs_epub_packaging() {
-                entry_path
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .map(|stem| format!("{}.epub", stem).to_ascii_lowercase())
+                let clean_stem = ImportableFormat::strip_extension(&file_name);
+                (!clean_stem.is_empty())
+                    .then(|| format!("{}.epub", clean_stem).to_ascii_lowercase())
             } else {
                 None
             };
@@ -532,11 +528,21 @@ pub fn import_book(
         AppError::InvalidInput(format!("Failed to create books directory: {}", err))
     })?;
 
-    let stem = source_path
-        .file_stem()
+    let raw_file_name = source_path
+        .file_name()
         .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
         .to_string_lossy()
         .to_string();
+    let stripped_stem = ImportableFormat::strip_extension(&raw_file_name);
+    let stem = if stripped_stem.is_empty() {
+        source_path
+            .file_stem()
+            .ok_or_else(|| AppError::InvalidInput("Invalid file name".to_string()))?
+            .to_string_lossy()
+            .to_string()
+    } else {
+        stripped_stem.to_string()
+    };
 
     let importable = ImportableFormat::from_path(&source_path);
     let (dest_path, format, packaged_meta) = if let Some(import_fmt) =
@@ -647,11 +653,20 @@ pub fn import_book(
         local_meta.isbn13.clone().or_else(|| packaged_meta.as_ref().and_then(|m| m.isbn13.clone()));
 
     let descriptive = {
-        let desc = local_meta.to_descriptive();
+        let mut desc = local_meta.to_descriptive();
+        if desc.series.is_none() {
+            if let Some(series) = packaged_meta.as_ref().and_then(|m| m.series.clone()) {
+                let series_index = packaged_meta.as_ref().and_then(|m| m.series_index.clone());
+                desc.series = Some(series);
+                desc.series_index = series_index;
+            }
+        }
+        append_series_tag(&mut desc.tags, desc.series.as_deref(), desc.series_index.as_deref());
         if desc.description.is_some()
             || desc.publisher.is_some()
             || !desc.tags.is_empty()
             || desc.chapter_count > 0
+            || desc.series.is_some()
         {
             Some(desc)
         } else {

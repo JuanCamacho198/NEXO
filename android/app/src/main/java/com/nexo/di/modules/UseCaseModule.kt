@@ -1,11 +1,17 @@
 package com.nexo.di.modules
 
+import com.nexo.data.remote.catalog.KtorRemoteCoverDownloader
+import com.nexo.data.remote.catalog.OpenLibraryCoverEnricher
+import com.nexo.data.remote.catalog.OpenLibraryDataSource
 import com.nexo.data.session.UpdatePrefs
+import com.nexo.data.storage.CoverStorage
 import com.nexo.data.update.ApkDownloadEngine
 import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
 import com.nexo.data.update.UpdateFeedService
+import com.nexo.domain.cover.BookCoverEnricher
 import com.nexo.domain.repository.HomeRepository
+import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.repository.ReadingStatsRepository
 import com.nexo.domain.update.CheckForUpdatesUseCase
@@ -24,6 +30,21 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object UseCaseModule {
+    @Provides
+    @Singleton
+    fun provideBookCoverEnricher(
+        openLibraryDataSource: OpenLibraryDataSource,
+        @javax.inject.Named(NetworkModule.CATALOG_HTTP_CLIENT) client: io.ktor.client.HttpClient,
+        coverStorage: CoverStorage,
+        libraryRepository: LibraryRepository,
+    ): BookCoverEnricher =
+        OpenLibraryCoverEnricher(
+            openLibraryDataSource = openLibraryDataSource,
+            downloader = KtorRemoteCoverDownloader(client),
+            coverStorage = coverStorage,
+            libraryRepository = libraryRepository,
+        )
+
     @Provides
     @Singleton
     fun provideUpdateReadingProgressUseCase(

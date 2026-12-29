@@ -37,6 +37,26 @@ class AppInternalCoverStorage(
                 val coverFile = layout.coverFile(userId, bookId)
                 coverFile.parentFile?.mkdirs()
                 coverFile.writeBytes(coverBytes)
+                val generatedFile = layout.generatedCoverFile(userId, bookId)
+                if (generatedFile.exists()) {
+                    generatedFile.delete()
+                }
+                coverFile.absolutePath
+            }
+        }
+
+    override suspend fun saveGeneratedCover(
+        bookId: String,
+        coverBytes: ByteArray,
+    ): Result<String> =
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val userId =
+                    activeUser.currentUserId()
+                        ?: throw IllegalStateException("No active account: covers are not persisted on the anonymous path (D5)")
+                val coverFile = layout.generatedCoverFile(userId, bookId)
+                coverFile.parentFile?.mkdirs()
+                coverFile.writeBytes(coverBytes)
                 coverFile.absolutePath
             }
         }
@@ -48,6 +68,10 @@ class AppInternalCoverStorage(
                 val coverFile = layout.coverFile(userId, bookId)
                 if (coverFile.exists()) {
                     coverFile.delete()
+                }
+                val generatedFile = layout.generatedCoverFile(userId, bookId)
+                if (generatedFile.exists()) {
+                    generatedFile.delete()
                 }
             }
         }

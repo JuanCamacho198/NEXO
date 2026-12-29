@@ -130,19 +130,38 @@ export const SIMPLE_IMPORT_EXTENSIONS = ['txt', 'md', 'markdown', 'html', 'htm']
 
 export type SimpleImportExtension = (typeof SIMPLE_IMPORT_EXTENSIONS)[number];
 
+/**
+ * Non-EPUB e-book container formats converted into canonical EPUB 3 archives
+ * on import (FictionBook 2 and DRM-free MOBI / AZW3 / KF8 / PalmDOC).
+ */
+export const PACKAGED_EBOOK_EXTENSIONS = ['fb2', 'fb2.zip', 'mobi', 'azw3', 'prc'] as const;
+
+export type PackagedEbookExtension = (typeof PACKAGED_EBOOK_EXTENSIONS)[number];
+
+const PACKAGED_IMPORT_EXTENSIONS: readonly string[] = [
+  ...SIMPLE_IMPORT_EXTENSIONS,
+  ...PACKAGED_EBOOK_EXTENSIONS,
+];
+
 export const IMPORTABLE_BOOK_EXTENSIONS: readonly string[] = [
   BOOK_FORMAT_INFO.epub.extension,
   BOOK_FORMAT_INFO.pdf.extension,
   ...COMIC_ARCHIVE_EXTENSIONS,
   ...AUDIOBOOK_EXTENSIONS,
   ...SIMPLE_IMPORT_EXTENSIONS,
+  ...PACKAGED_EBOOK_EXTENSIONS,
 ];
 
 export function importableExtensionFromFileName(name: string | null | undefined): string | null {
   if (typeof name !== 'string') return null;
-  const dot = name.lastIndexOf('.');
-  if (dot < 0) return null;
-  const extension = name.slice(dot + 1).toLowerCase();
+  const trimmed = name.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.endsWith('.fb2.zip') && trimmed.length > '.fb2.zip'.length) {
+    return 'fb2.zip';
+  }
+  const dot = trimmed.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const extension = lower.slice(dot + 1);
   return IMPORTABLE_BOOK_EXTENSIONS.includes(extension) ? extension : null;
 }
 
@@ -152,23 +171,25 @@ export function isImportableBookFileName(name: string | null | undefined): boole
 
 /**
  * Maps any importable file name to the stored `BookFormat` it will become
- * (`epub` for `.epub`, `.txt`, `.md`, `.markdown`, `.html`, `.htm`; `pdf` for
- * `.pdf`; `audiobook` for `.m4b` and `.mp3`). An unknown extension maps to null.
+ * (`epub` for `.epub`, `.txt`, `.md`, `.markdown`, `.html`, `.htm`, `.fb2`,
+ * `.fb2.zip`, `.mobi`, `.azw3`, `.prc`; `pdf` for `.pdf`; `audiobook` for
+ * `.m4b` and `.mp3`). An unknown extension maps to null.
  */
 export function importSourceFormatFromFileName(name: string | null | undefined): BookFormat | null {
   if (!isImportableBookFileName(name)) return null;
   return bookFormatFromFileName(name) ?? 'epub';
 }
 
-/** True when the file is a simple format packaged into EPUB on import. */
+/** True when the file is packaged into canonical EPUB 3 on import. */
 export function isPackagedOnImportFileName(name: string | null | undefined): boolean {
   const ext = importableExtensionFromFileName(name);
-  return ext !== null && (SIMPLE_IMPORT_EXTENSIONS as readonly string[]).includes(ext);
+  return ext !== null && PACKAGED_IMPORT_EXTENSIONS.includes(ext);
 }
 
 /** The file name without any recognised importable book extension. */
 export function stripImportableBookExtension(name: string): string {
-  const ext = importableExtensionFromFileName(name);
+  const trimmed = name.trim();
+  const ext = importableExtensionFromFileName(trimmed);
   if (!ext) return name;
-  return name.slice(0, name.length - ext.length - 1);
+  return trimmed.slice(0, trimmed.length - ext.length - 1);
 }

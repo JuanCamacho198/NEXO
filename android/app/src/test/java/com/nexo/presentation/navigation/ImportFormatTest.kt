@@ -19,6 +19,11 @@ class ImportFormatTest {
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("guide.MARKDOWN", "text/plain"))
         assertEquals(ImportSourceFormat.HTML, importFormatOf("article.html", null))
         assertEquals(ImportSourceFormat.HTML, importFormatOf("legacy.htm", "application/octet-stream"))
+        assertEquals(ImportSourceFormat.FB2, importFormatOf("novel.fb2", "application/octet-stream"))
+        assertEquals(ImportSourceFormat.FB2, importFormatOf("war_and_peace.FB2.ZIP", "application/zip"))
+        assertEquals(ImportSourceFormat.MOBI, importFormatOf("classic.mobi", "application/octet-stream"))
+        assertEquals(ImportSourceFormat.MOBI, importFormatOf("old_doc.prc", null))
+        assertEquals(ImportSourceFormat.AZW3, importFormatOf("kindle_book.azw3", "application/octet-stream"))
     }
 
     @Test
@@ -35,6 +40,9 @@ class ImportFormatTest {
         assertEquals(ImportSourceFormat.MARKDOWN, importFormatOf("doc", "text/x-markdown"))
         assertEquals(ImportSourceFormat.HTML, importFormatOf("page", "text/html"))
         assertEquals(ImportSourceFormat.HTML, importFormatOf("page", "application/xhtml+xml"))
+        assertEquals(ImportSourceFormat.FB2, importFormatOf("book", "application/x-fictionbook+xml"))
+        assertEquals(ImportSourceFormat.MOBI, importFormatOf("book", "application/x-mobipocket-ebook"))
+        assertEquals(ImportSourceFormat.AZW3, importFormatOf("book", "application/vnd.amazon.mobi8-ebook"))
     }
 
     @Test
@@ -46,13 +54,14 @@ class ImportFormatTest {
     @Test
     fun `an unsupported file is rejected instead of imported as epub`() {
         assertNull(importFormatOf("archive.zip", "application/zip"))
+        assertNull(importFormatOf("data.xml", "text/xml"))
         assertNull(importFormatOf("document.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
         assertNull(importFormatOf("imported_book", null))
     }
 
     @Test
     fun `the supported formats label lists every format`() {
-        assertEquals("EPUB, PDF, CBZ, CB7, CBR, TXT, MD, HTML, MP3, M4B", supportedImportFormatsLabel())
+        assertEquals("EPUB, PDF, CBZ, CB7, CBR, TXT, MD, HTML, FB2, MOBI, AZW3, MP3, M4B", supportedImportFormatsLabel())
     }
 
     @Test
@@ -76,5 +85,10 @@ class ImportFormatTest {
         assertTrue("text/x-markdown" in mimes)
         assertTrue("text/html" in mimes)
         assertTrue("application/xhtml+xml" in mimes)
+        assertTrue("application/x-fictionbook+xml" in mimes)
+        assertTrue("application/x-mobipocket-ebook" in mimes)
+        assertTrue("application/vnd.amazon.mobi8-ebook" in mimes)
+        assertTrue("application/octet-stream" in mimes)
+        assertTrue("application/zip" in mimes)
     }
 }

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -62,6 +64,9 @@ internal fun CoverSection(
     sizeLabel: String?,
     onChangeCover: () -> Unit,
     modifier: Modifier = Modifier,
+    coverRefreshKey: Int = 0,
+    isFindingCover: Boolean = false,
+    onFindCover: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     val context = LocalContext.current
@@ -69,11 +74,22 @@ internal fun CoverSection(
     val coverShape = RoundedCornerShape(14.dp)
     val changeCoverLabel = stringResource(R.string.edit_metadata_change_cover)
     val coverRequest =
-        remember(context, density, coverUri, book.coverPath) {
+        remember(context, density, coverUri, book.coverPath, coverRefreshKey) {
+            val cacheKey =
+                if (coverUri == null && !book.coverPath.isNullOrBlank()) {
+                    "${book.coverPath}#$coverRefreshKey"
+                } else {
+                    null
+                }
             ImageRequest
                 .Builder(context)
                 .data(coverUri ?: book.coverPath?.takeIf { it.isNotBlank() })
-                .size(
+                .apply {
+                    if (cacheKey != null) {
+                        memoryCacheKey(cacheKey)
+                        diskCacheKey(cacheKey)
+                    }
+                }.size(
                     width = with(density) { CoverWidth.toPx().toInt() },
                     height = with(density) { CoverHeight.toPx().toInt() },
                 ).placeholder(UiR.drawable.cover_placeholder)
@@ -130,8 +146,42 @@ internal fun CoverSection(
             }
         }
         Spacer(modifier = Modifier.height(14.dp))
-        TextButton(onClick = onChangeCover) {
-            Text(text = changeCoverLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onChangeCover, enabled = !isFindingCover) {
+                Text(text = changeCoverLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            }
+            if (onFindCover != null) {
+                TextButton(onClick = onFindCover, enabled = !isFindingCover) {
+                    if (isFindingCover) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = NexoIcons.Sparkle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text =
+                            stringResource(
+                                if (isFindingCover) {
+                                    R.string.edit_metadata_finding_cover
+                                } else {
+                                    R.string.edit_metadata_find_cover
+                                },
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InfoPill(text = book.format.uppercase())

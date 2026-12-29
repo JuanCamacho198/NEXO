@@ -984,6 +984,11 @@ object NetworkModule {
                             "txt" -> com.nexo.data.epub.SimpleBookFormat.TXT
                             "md", "markdown" -> com.nexo.data.epub.SimpleBookFormat.MARKDOWN
                             "html", "htm", "xhtml" -> com.nexo.data.epub.SimpleBookFormat.HTML
+                            "fb2" -> com.nexo.data.epub.SimpleBookFormat.FB2
+                            "fb2.zip", "fb2+zip" -> com.nexo.data.epub.SimpleBookFormat.FB2_ZIP
+                            "mobi" -> com.nexo.data.epub.SimpleBookFormat.MOBI
+                            "azw3", "kf8" -> com.nexo.data.epub.SimpleBookFormat.AZW3
+                            "prc" -> com.nexo.data.epub.SimpleBookFormat.PRC
                             else -> throw IllegalArgumentException("Unsupported simple format: $format")
                         }
                     sourceFile.inputStream().use { input ->

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import com.nexo.data.cbz.CbzArchive
+import com.nexo.data.epub.EpubMetadata
 import com.nexo.data.epub.EpubParserService
 import com.nexo.data.local.dao.AudiobookTrackDao
 import com.nexo.data.local.dao.BookDao
@@ -152,12 +153,24 @@ class LibraryRepositoryImpl(
             val bookId = UUID.randomUUID().toString()
 
             // Primary: extract cover via Readium Publication.cover()
-            // Fallback: use existing OPF-based cover bytes from metadata
+            // Fallback: use existing OPF-based cover bytes from metadata.
+            // Auto-generated simple-format fallback covers keep their generated
+            // filename marker so Open Library cover enrichment stays offered.
             val coverBytes =
-                extractReadiumCover(request.sourcePath)
-                    ?: metadata.coverImageBytes
+                if (metadata.isGeneratedCover) {
+                    metadata.coverImageBytes ?: extractReadiumCover(request.sourcePath)
+                } else {
+                    extractReadiumCover(request.sourcePath) ?: metadata.coverImageBytes
+                }
 
-            val coverPath = coverBytes?.let { persistCoverNonBlocking(bookId, it) }
+            val coverPath =
+                coverBytes?.let { bytes ->
+                    if (metadata.isGeneratedCover) {
+                        persistGeneratedCoverNonBlocking(bookId, bytes)
+                    } else {
+                        persistCoverNonBlocking(bookId, bytes)
+                    }
+                }
             val parsedFallback = request.fallbackTitle?.let(FilenameMetadataParser::parse)
             val resolvedTitle =
                 metadata.title
@@ -651,26 +664,34 @@ class LibraryRepositoryImpl(
         book: Book,
         userId: String,
     ) {
+        val opfMeta = extractOpfMetadata(book.filePath)
+        val isGenerated = opfMeta?.isGeneratedCover == true
         val bytes =
-            extractReadiumCover(book.filePath)
-                ?: extractOpfCoverBytes(book.filePath)
-                ?: return
-        val coverPath = persistCoverNonBlocking(book.id, bytes) ?: return
+            if (isGenerated) {
+                opfMeta?.coverImageBytes ?: extractReadiumCover(book.filePath)
+            } else {
+                extractReadiumCover(book.filePath) ?: opfMeta?.coverImageBytes
+            } ?: return
+        val coverPath =
+            if (isGenerated) {
+                persistGeneratedCoverNonBlocking(book.id, bytes)
+            } else {
+                persistCoverNonBlocking(book.id, bytes)
+            } ?: return
         bookDao.updateCoverPath(bookId = book.id, userId = userId, coverPath = coverPath)
     }
 
     /**
      * Re-runs the EPUB OPF cover chain ([ZipEpubParserService] — steps 1–4,
-     * mirroring desktop) against a stored EPUB file, returning the bytes of
-     * whatever image the chain resolves. Null when the book truly has no image,
-     * so a cover-less book stays blank instead of receiving a wrong image.
+     * mirroring desktop) against a stored EPUB file, returning the parsed
+     * metadata (cover bytes + whether the cover was auto-generated).
      */
-    private suspend fun extractOpfCoverBytes(filePath: String): ByteArray? =
+    private suspend fun extractOpfMetadata(filePath: String): EpubMetadata? =
         runCatching {
             val file = File(filePath)
             if (!file.exists()) return@runCatching null
             file.inputStream().use { stream ->
-                epubParserService.extractMetadata(stream).getOrNull()?.coverImageBytes
+                epubParserService.extractMetadata(stream).getOrNull()
             }
         }.getOrNull()
 
@@ -736,6 +757,15 @@ class LibraryRepositoryImpl(
         coverBytes: ByteArray,
     ): String? =
         coverStorage.saveCover(bookId = bookId, coverBytes = coverBytes).getOrElse {
+            coverFailureError(correlationId = bookId, bookId = bookId)
+            null
+        }
+
+    private suspend fun persistGeneratedCoverNonBlocking(
+        bookId: String,
+        coverBytes: ByteArray,
+    ): String? =
+        coverStorage.saveGeneratedCover(bookId = bookId, coverBytes = coverBytes).getOrElse {
             coverFailureError(correlationId = bookId, bookId = bookId)
             null
         }

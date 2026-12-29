@@ -10,6 +10,7 @@
   import ErrorFallback from '$lib/shared/ui/feedback/ErrorFallback.svelte';
   import FinishPrompt from '$lib/shared/ui/feedback/FinishPrompt.svelte';
   import ToastHost from '$lib/shared/ui/feedback/ToastHost.svelte';
+  import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import FeedbackDialog from '$lib/shared/ui/feedback/FeedbackDialog.svelte';
   import AddonInstallConfirmDialog from '$lib/shared/ui/addons/AddonInstallConfirmDialog.svelte';
   import AddonCollectionConfirmDialog from '$lib/shared/ui/addons/AddonCollectionConfirmDialog.svelte';
@@ -145,6 +146,20 @@
     transport: defaultAddonTransport(),
   });
   setCollectionDeepLinkHandler((url) => void collectionDeepLink.handleCollectionUrl(url));
+
+  async function findCoverFromOpenLibrary(
+    book: import('$lib/shared/types').LibraryBookDto,
+  ): Promise<'updated' | 'not_found' | 'error'> {
+    const outcome = await libraryState.handleFindOpenLibraryCover(book);
+    if (outcome === 'updated') {
+      pushToast('success', appState.t('shelf.coverUpdated'));
+    } else if (outcome === 'not_found') {
+      pushToast('info', appState.t('shelf.coverNotFound'));
+    } else {
+      pushToast('error', appState.t('shelf.coverLookupFailed'));
+    }
+    return outcome;
+  }
 </script>
 
 <ShelfDetailModal
@@ -166,6 +181,7 @@
   onRemove={(b) => {
     libraryState.pendingRemoveBook = b as unknown as ReaderBook;
   }}
+  onFindCover={(b) => findCoverFromOpenLibrary(b)}
 />
 
 <FinishPrompt t={appState.t} />
@@ -179,6 +195,7 @@
   onSave={(book) => libraryState.handleSaveEditedBook(book)}
   onReplaceCover={(bookId, cover) => libraryState.handleReplaceCover(bookId, cover)}
   onRemoveCover={(book) => libraryState.handleDeleteCover(book)}
+  onFindCover={(book) => findCoverFromOpenLibrary(book)}
   t={appState.t}
 />
 

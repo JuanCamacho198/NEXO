@@ -464,11 +464,25 @@ pub fn parse_filename_metadata(filename: &str) -> FilenameMetadata {
     // Extract basename if a path was passed.
     let base = Path::new(filename).file_name().and_then(|n| n.to_str()).unwrap_or(filename).trim();
 
-    // Strip known book extensions (case-insensitive).
+    // Strip known book extensions (case-insensitive, compound `.fb2.zip` first).
     let mut stem = base.to_string();
-    for ext in
-        [".markdown", ".epub", ".html", ".htm", ".pdf", ".cbz", ".cb7", ".cbr", ".txt", ".md"]
-    {
+    for ext in [
+        ".markdown",
+        ".fb2.zip",
+        ".epub",
+        ".html",
+        ".azw3",
+        ".mobi",
+        ".htm",
+        ".pdf",
+        ".cbz",
+        ".cb7",
+        ".cbr",
+        ".txt",
+        ".fb2",
+        ".prc",
+        ".md",
+    ] {
         if stem.len() > ext.len() && stem[stem.len() - ext.len()..].eq_ignore_ascii_case(ext) {
             stem.truncate(stem.len() - ext.len());
             break;
@@ -980,12 +994,16 @@ fn parse_opf_xml(opf_xml: &str) -> OpfExtracted {
     }
 }
 
-fn normalize_series_index(raw: &str) -> String {
+pub(crate) fn normalize_series_index(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(stripped) = trimmed.strip_suffix(".0") {
         if !stripped.is_empty() && stripped.chars().all(|c| c.is_ascii_digit()) {
             return stripped.to_string();
         }
+    }
+    if trimmed.len() > 1 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        let no_zeros = trimmed.trim_start_matches('0');
+        return if no_zeros.is_empty() { "0".to_string() } else { no_zeros.to_string() };
     }
     trimmed.to_string()
 }
@@ -997,7 +1015,11 @@ fn format_series_tag(series: &str, series_index: Option<&str>) -> String {
     }
 }
 
-fn append_series_tag(tags: &mut Vec<String>, series: Option<&str>, series_index: Option<&str>) {
+pub(crate) fn append_series_tag(
+    tags: &mut Vec<String>,
+    series: Option<&str>,
+    series_index: Option<&str>,
+) {
     let Some(series_name) = series.map(str::trim).filter(|s| !s.is_empty()) else {
         return;
     };

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { toBytes } from '$lib/shared/utils/bytes';
 import { i18n } from '$lib/shared/i18n';
+import type { UiLocale } from '$lib/shared/types';
 import { SyncOutboxDao } from '$lib/shared/outbox/SyncOutboxDao';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { ValidationError, validateBookImportInput } from '$lib/shared/validation/importSchemas';
@@ -54,34 +55,92 @@ const normalizeSourcePath = (value: string): string => {
   return trimmed;
 };
 
-const readImportErrorMessage = (error: unknown): string => {
-  if (error instanceof Error && error.message) {
+export class ImportBookError extends Error {
+  readonly code: string | null;
+
+  constructor(message: string, code: string | null = null) {
+    super(message);
+    this.name = 'ImportBookError';
+    this.code = code;
+  }
+}
+
+const rawErrorString = (error: unknown): string => {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'object' && error !== null) {
+    const obj = error as { code?: unknown; message?: unknown };
+    if (typeof obj.code === 'string' && obj.code.length > 0) {
+      return JSON.stringify({
+        code: obj.code,
+        ...(typeof obj.message === 'string' ? { message: obj.message } : {}),
+      });
+    }
+    return typeof obj.message === 'string' ? obj.message : '';
+  }
+  return '';
+};
+
+export const readImportErrorCode = (error: unknown): string | null => {
+  if (error instanceof ImportBookError) return error.code;
+  if (typeof error === 'object' && error !== null) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && code.length > 0) return code;
+  }
+  const raw = rawErrorString(error);
+  if (raw.length > 0) {
     try {
-      const parsed = JSON.parse(error.message) as {
+      const parsed = JSON.parse(raw) as { code?: unknown };
+      if (typeof parsed.code === 'string' && parsed.code.length > 0) {
+        return parsed.code;
+      }
+    } catch {
+      if (raw.includes('DRM_PROTECTED')) return 'DRM_PROTECTED';
+    }
+  }
+  return null;
+};
+
+export const isDrmProtectedImportError = (error: unknown): boolean => {
+  const code = readImportErrorCode(error);
+  if (code === 'DRM_PROTECTED') return true;
+  const raw = rawErrorString(error).toLowerCase();
+  return raw.includes('drm_protected') || /\bdrm\b/.test(raw);
+};
+
+export const isDuplicateImportError = (error: unknown): boolean => {
+  const code = readImportErrorCode(error);
+  if (code === 'DUPLICATE' || code === 'ALREADY_EXISTS') return true;
+  const raw = rawErrorString(error).toLowerCase();
+  return raw.includes('duplicate') || raw.includes('already exists') || raw.includes('ya exist');
+};
+
+export const readImportErrorMessage = (error: unknown, locale: UiLocale = 'en'): string => {
+  const raw = rawErrorString(error);
+
+  if (raw.length > 0) {
+    try {
+      const parsed = JSON.parse(raw) as {
+        code?: unknown;
         message?: unknown;
       };
+      if (parsed.code === 'DRM_PROTECTED') {
+        return i18n.t(locale, 'import.drmProtected');
+      }
       if (typeof parsed.message === 'string' && parsed.message.length > 0) {
         return parsed.message;
       }
     } catch {
-      return error.message;
+      if (raw.includes('DRM_PROTECTED')) {
+        return i18n.t(locale, 'import.drmProtected');
+      }
+      return raw;
     }
 
-    return error.message;
+    return raw;
   }
 
-  if (typeof error === 'string' && error.length > 0) {
-    return error;
-  }
-
-  if (typeof error === 'object' && error !== null) {
-    const candidate = (error as { message?: unknown }).message;
-    if (typeof candidate === 'string' && candidate.length > 0) {
-      return candidate;
-    }
-  }
-
-  return i18n.t('en', 'errors.importCommandFailed');
+  return i18n.t(locale, 'errors.importCommandFailed');
 };
 
 export async function importBook(
@@ -187,12 +246,14 @@ export async function importBook(
       });
       throw error;
     }
+    const errorCode = readImportErrorCode(error);
+    const resolvedError = readImportErrorMessage(error, locale);
     onProgress?.({
       status: 'error',
-      message: readImportErrorMessage(error),
+      message: resolvedError,
     });
 
-    throw new Error(readImportErrorMessage(error));
+    throw new ImportBookError(resolvedError, errorCode);
   }
 }
 

@@ -31,12 +31,18 @@ enum class SimpleBookFormat(
     TXT(sourceTag = "txt", badgeLabel = "TXT"),
     MARKDOWN(sourceTag = "md", badgeLabel = "MD"),
     HTML(sourceTag = "html", badgeLabel = "HTML"),
+    FB2(sourceTag = "fb2", badgeLabel = "FB2"),
+    FB2_ZIP(sourceTag = "fb2", badgeLabel = "FB2"),
+    MOBI(sourceTag = "mobi", badgeLabel = "MOBI"),
+    AZW3(sourceTag = "azw3", badgeLabel = "AZW3"),
+    PRC(sourceTag = "prc", badgeLabel = "PRC"),
 }
 
 /**
- * Packages `.txt`, `.md`/`.markdown`, and `.html`/`.htm` files into a valid
- * EPUB 3.0 ZIP archive with an uncompressed first `mimetype` entry (as strictly
- * required by Readium and the EPUB 3 specification).
+ * Packages `.txt`, `.md`/`.markdown`, `.html`/`.htm`, `.fb2`/`.fb2.zip`, and
+ * DRM-free `.mobi`/`.azw3`/`.prc` files into a valid EPUB 3.0 ZIP archive with
+ * an uncompressed first `mimetype` entry (as strictly required by Readium and
+ * the EPUB 3 specification).
  */
 object SimpleFormatEpubPackager {
     private const val MIMETYPE_ENTRY = "mimetype"
@@ -62,14 +68,19 @@ object SimpleFormatEpubPackager {
         fallbackTitle: String,
         baseDir: File? = null,
     ): ByteArray {
-        val text = decodeTextWithFallback(input)
         val parsedFallback = FilenameMetadataParser.parse(fallbackTitle)
         val safeFallback = parsedFallback.title.ifBlank { fallbackTitle.trim().ifEmpty { DEFAULT_TITLE } }
         val rawDocument =
             when (format) {
-                SimpleBookFormat.TXT -> TxtConverter.convert(text, safeFallback)
-                SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(text, safeFallback, baseDir)
-                SimpleBookFormat.HTML -> HtmlConverter.convert(text, safeFallback, baseDir)
+                SimpleBookFormat.TXT -> TxtConverter.convert(decodeTextWithFallback(input), safeFallback)
+                SimpleBookFormat.MARKDOWN -> MarkdownConverter.convert(decodeTextWithFallback(input), safeFallback, baseDir)
+                SimpleBookFormat.HTML -> HtmlConverter.convert(decodeTextWithFallback(input), safeFallback, baseDir)
+                SimpleBookFormat.FB2 -> Fb2Converter.convert(input, isZip = false, fallbackTitle = safeFallback)
+                SimpleBookFormat.FB2_ZIP -> Fb2Converter.convert(input, isZip = true, fallbackTitle = safeFallback)
+                SimpleBookFormat.MOBI,
+                SimpleBookFormat.AZW3,
+                SimpleBookFormat.PRC,
+                -> MobiConverter.convert(input, fallbackTitle = safeFallback)
             }
         val document =
             rawDocument.copy(
@@ -81,8 +92,11 @@ object SimpleFormatEpubPackager {
                 author = MetadataSanitizer.normalizeAuthor(rawDocument.author) ?: parsedFallback.author,
                 description = MetadataSanitizer.cleanDescription(rawDocument.description),
                 isbn13 = IsbnExtractor.normalize(rawDocument.isbn13),
+                series = rawDocument.series?.trim()?.takeIf { it.isNotEmpty() },
+                seriesIndex = normalizeSeriesIndex(rawDocument.seriesIndex),
             )
         val bookUid = deterministicBookUid(input)
+        val isGeneratedCover = document.cover == null
         val cover =
             document.cover
                 ?: PackagedCover(
@@ -95,7 +109,7 @@ object SimpleFormatEpubPackager {
                             format = format,
                         ),
                 )
-        return assembleEpub(document, format, bookUid, cover)
+        return assembleEpub(document, format, bookUid, cover, isGeneratedCover)
     }
 
     fun packageToFile(
@@ -128,6 +142,7 @@ object SimpleFormatEpubPackager {
         format: SimpleBookFormat,
         bookUid: String,
         cover: PackagedCover,
+        isGeneratedCover: Boolean,
     ): ByteArray {
         val language = document.language?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_LANGUAGE
         val modified = utcTimestamp()
@@ -152,7 +167,7 @@ object SimpleFormatEpubPackager {
             writeDeflatedEntry(
                 zos,
                 OPF_ENTRY,
-                buildOpf(document, format, bookUid, language, modified, chapters, cover),
+                buildOpf(document, format, bookUid, language, modified, chapters, cover, isGeneratedCover),
             )
 
             // 4. OEBPS/nav.xhtml & OEBPS/toc.ncx
@@ -235,6 +250,7 @@ object SimpleFormatEpubPackager {
         modified: String,
         chapters: List<PackagedChapter>,
         cover: PackagedCover,
+        isGeneratedCover: Boolean,
     ): String =
         buildString {
             appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
@@ -252,8 +268,18 @@ object SimpleFormatEpubPackager {
             document.description?.trim()?.takeIf { it.isNotEmpty() }?.let { description ->
                 appendLine("""    <dc:description>${escapeXml(description)}</dc:description>""")
             }
+            document.series?.trim()?.takeIf { it.isNotEmpty() }?.let { series ->
+                appendLine("""    <meta property="belongs-to-collection" id="collection-1">${escapeXml(series)}</meta>""")
+                appendLine("""    <meta refines="#collection-1" property="collection-type">series</meta>""")
+                normalizeSeriesIndex(document.seriesIndex)?.let { index ->
+                    appendLine("""    <meta refines="#collection-1" property="group-position">${escapeXml(index)}</meta>""")
+                }
+            }
             appendLine("""    <meta property="dcterms:modified">$modified</meta>""")
             appendLine("""    <meta name="nexo:source-format" content="${escapeXmlAttr(format.sourceTag)}"/>""")
+            if (isGeneratedCover) {
+                appendLine("""    <meta name="nexo:generated-cover" content="true"/>""")
+            }
             appendLine("""    <meta name="cover" content="cover-image"/>""")
             appendLine("""  </metadata>""")
             appendLine("""  <manifest>""")
@@ -344,7 +370,7 @@ object SimpleFormatEpubPackager {
         buildString {
             appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
             appendLine("""<!DOCTYPE html>""")
-            appendLine("""<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${escapeXmlAttr(language)}">""")
+            appendLine("""<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXmlAttr(language)}">""")
             appendLine("""<head>""")
             appendLine("""  <meta charset="UTF-8"/>""")
             appendLine("""  <title>${escapeXml(title)}</title>""")
@@ -411,6 +437,20 @@ object SimpleFormatEpubPackager {
           max-width: 100%;
           height: auto;
         }
+        figure.fb2-image {
+          margin: 1em 0;
+          text-align: center;
+        }
+        .fb2-epigraph {
+          font-style: italic;
+          margin: 1em 0 1em 2em;
+        }
+        .fb2-poem {
+          margin: 1em 0 1em 1.5em;
+        }
+        .fb2-text-author {
+          text-align: right;
+        }
         """.trimIndent()
 }
 
@@ -420,11 +460,34 @@ internal data class PackagedDocument(
     val language: String? = null,
     val description: String? = null,
     val isbn13: String? = null,
+    val series: String? = null,
+    val seriesIndex: String? = null,
     val chapters: List<PackagedChapter>,
     val tocEntries: List<TocEntry>,
     val assets: List<PackagedAsset> = emptyList(),
     val cover: PackagedCover? = null,
 )
+
+/**
+ * Normalizes a series/collection position string so leading zeroes and trailing
+ * `.0` decimals collapse to canonical numbers (`"01"` -> `"1"`, `"2.0"` -> `"2"`,
+ * `"00"` -> `"0"`, `"2.5"` -> `"2.5"`).
+ */
+internal fun normalizeSeriesIndex(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val withoutPointZero =
+        if (trimmed.endsWith(".0")) {
+            val prefix = trimmed.removeSuffix(".0")
+            if (prefix.isNotEmpty() && prefix.all { it in '0'..'9' }) prefix else trimmed
+        } else {
+            trimmed
+        }
+    return if (withoutPointZero.length > 1 && withoutPointZero.all { it in '0'..'9' }) {
+        withoutPointZero.trimStart('0').ifEmpty { "0" }
+    } else {
+        withoutPointZero
+    }
+}
 
 internal data class PackagedChapter(
     val fileName: String,

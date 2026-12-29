@@ -65,6 +65,7 @@ import com.nexo.data.update.UpdateDownloader
 import com.nexo.debug.DebugPrefs
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
+import com.nexo.domain.cover.BookCoverEnricher
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookFormat
 import com.nexo.domain.notification.NotificationStore
@@ -203,6 +204,7 @@ fun NexoNavHost(
     definitionHistoryRepository: DefinitionHistoryRepository,
     notificationPreferencesStore: NotificationPreferencesStore,
     coverStorage: CoverStorage,
+    bookCoverEnricher: BookCoverEnricher? = null,
     checkForUpdatesUseCase: CheckForUpdatesUseCase,
     updatePrefs: UpdatePrefs,
     updateNetworkGate: UpdateNetworkGate,
@@ -696,6 +698,7 @@ fun NexoNavHost(
                                 collectionRepository = collectionRepository,
                                 activeUserProvider = activeUserProvider,
                                 coverStorage = coverStorage,
+                                bookCoverEnricher = bookCoverEnricher,
                                 readerViewModel = readerViewModel,
                                 contentPadding = innerPadding,
                                 onSelectBook = { id, path, format ->

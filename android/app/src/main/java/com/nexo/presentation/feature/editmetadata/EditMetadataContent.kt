@@ -40,6 +40,7 @@ import com.nexo.ui.util.formatSizeMb
 internal fun EditMetadataContent(
     state: EditBookMetadataUiState,
     onChangeCover: () -> Unit,
+    onFindCover: (() -> Unit)? = null,
     onTitleChange: (String) -> Unit,
     onAuthorChange: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
@@ -66,9 +67,12 @@ internal fun EditMetadataContent(
         CoverSection(
             book = book,
             coverUri = state.coverUri,
+            coverRefreshKey = state.coverRefreshKey,
             // Unknown size (file missing) hides the pill rather than showing a dash.
             sizeLabel = remember(book.filePath) { formatSizeMb(book.filePath, fallback = "").ifEmpty { null } },
+            isFindingCover = state.isFindingCover,
             onChangeCover = onChangeCover,
+            onFindCover = onFindCover,
             modifier = Modifier.staggeredEnter(entrance, 0),
         )
 

@@ -1,5 +1,6 @@
 package com.nexo.data.storage
 
+import com.nexo.domain.cover.hasRealBookCover
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.testutil.OTHER_USER_ID
 import com.nexo.testutil.TEST_USER_ID
@@ -101,5 +102,24 @@ class AppInternalCoverStorageTest {
             storage.deleteCover("book-1").getOrThrow()
 
             assertTrue("the anonymous path must not delete another account's cover", File(path).isFile)
+        }
+
+    @Test
+    fun saveGeneratedCover_usesGeneratedSuffixAndIsReplacedByRealCover() =
+        runBlocking {
+            activeUser.set(TEST_USER_ID)
+            val generatedPath = storage.saveGeneratedCover("book-dune", byteArrayOf(1, 2, 3)).getOrThrow()
+
+            assertTrue(File(generatedPath).isFile)
+            assertTrue("expected .generated.png suffix, got: $generatedPath", generatedPath.endsWith("book-dune.generated.png"))
+            assertFalse("generated cover must not count as a real cover", hasRealBookCover(generatedPath))
+
+            val realPath = storage.saveCover("book-dune", byteArrayOf(4, 5, 6)).getOrThrow()
+            assertTrue(File(realPath).isFile)
+            assertTrue("real cover must count as a real cover", hasRealBookCover(realPath))
+            assertFalse("saving a real cover must remove the stale generated placeholder", File(generatedPath).exists())
+
+            storage.deleteCover("book-dune").getOrThrow()
+            assertFalse(File(realPath).exists())
         }
 }

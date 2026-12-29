@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nexo.domain.cover.hasRealBookCover
 import com.nexo.domain.model.Book
 import com.nexo.feature.bookdetail.R
 import com.nexo.ui.components.atoms.CoverThumbnail
@@ -83,8 +86,11 @@ internal fun BookHeroSection(
     onRatingChanged: (Int?) -> Unit,
     onContinueReading: (String, String?, String) -> Unit,
     topInset: Dp = 0.dp,
+    isFindingCover: Boolean = false,
+    onFindCover: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
+    val showFindCover = onFindCover != null && !hasRealBookCover(book.coverPath)
     Box(modifier = Modifier.fillMaxWidth()) {
         HeroBackdrop(coverPath = book.coverPath)
         Column(
@@ -95,7 +101,42 @@ internal fun BookHeroSection(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             AnimatedCover(book = book)
-            Spacer(modifier = Modifier.height(22.dp))
+            if (showFindCover) {
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = { onFindCover?.invoke() },
+                    enabled = !isFindingCover,
+                ) {
+                    if (isFindingCover) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = NexoIcons.Sparkle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text =
+                            stringResource(
+                                if (isFindingCover) {
+                                    R.string.book_detail_finding_cover
+                                } else {
+                                    R.string.book_detail_find_cover
+                                },
+                            ),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            } else {
+                Spacer(modifier = Modifier.height(22.dp))
+            }
             Text(
                 text = book.title,
                 style = MaterialTheme.typography.headlineSmall,
