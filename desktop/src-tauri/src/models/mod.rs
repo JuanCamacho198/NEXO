@@ -357,6 +357,12 @@ pub struct BookDto {
     pub source_item_id: Option<String>,
     #[serde(default)]
     pub isbn13: Option<String>,
+    /// Canonical HTTPS source URL for books saved as web articles (derived from provenance).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    /// Estimated reading time in minutes (~200 words/min) for saved web articles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_read_minutes: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -505,6 +511,12 @@ pub struct LibraryBookDto {
     pub source_item_id: Option<String>,
     #[serde(default)]
     pub isbn13: Option<String>,
+    /// Canonical HTTPS source URL for books saved as web articles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    /// Estimated reading time in minutes (~200 words/min) for saved web articles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_read_minutes: Option<i32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

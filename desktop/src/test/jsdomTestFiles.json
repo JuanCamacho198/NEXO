@@ -37,6 +37,7 @@
     "src/test/unit/components/HomeStreakDialog.test.ts",
     "src/test/unit/components/HomeWelcome.test.ts",
     "src/test/unit/components/LibraryHighlightsIcons.test.ts",
+    "src/test/unit/components/LibraryShelfArticlesFilter.test.ts",
     "src/test/unit/components/LibraryShelfScreen.states.test.ts",
     "src/test/unit/components/LibraryShelfSmartQuery.test.ts",
     "src/test/unit/components/MetricCard.test.ts",

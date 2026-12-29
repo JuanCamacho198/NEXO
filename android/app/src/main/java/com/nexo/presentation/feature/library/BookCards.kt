@@ -33,7 +33,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.estimatedReadMinutes
 import com.nexo.domain.model.isAudiobook
+import com.nexo.domain.model.isWebArticle
+import com.nexo.domain.model.webArticleSourceDomain
 import com.nexo.ui.components.atoms.CoverThumbnail
 import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.components.molecules.BookContextMenuTrigger
@@ -123,6 +126,7 @@ fun BookListCard(
                 overflow = TextOverflow.Ellipsis,
             )
             AudiobookCardMeta(book = book, modifier = Modifier.padding(top = 4.dp))
+            WebArticleCardMeta(book = book, showDomain = true, modifier = Modifier.padding(top = 4.dp))
             BookProgressLine(fraction = fraction, minutesRead = minutesRead, modifier = Modifier.padding(top = 6.dp))
         }
         BookContextMenuTrigger(
@@ -209,6 +213,7 @@ fun BookGridCard(
             overflow = TextOverflow.Ellipsis,
         )
         AudiobookCardMeta(book = book, modifier = Modifier.padding(top = 4.dp))
+        WebArticleCardMeta(book = book, showDomain = false, modifier = Modifier.padding(top = 4.dp))
         BookProgressLine(fraction = fraction, minutesRead = minutesRead, modifier = Modifier.padding(top = 8.dp))
     }
 }
@@ -241,6 +246,47 @@ private fun AudiobookCardMeta(
                 maxLines = 1,
             )
         }
+    }
+}
+
+/** Compact estimated reading time (`~X min`) + optional source domain for saved web articles. */
+@Composable
+private fun WebArticleCardMeta(
+    book: Book,
+    showDomain: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!book.isWebArticle()) return
+    val colors = nexoColors
+    val minutes = book.estimatedReadMinutes()
+    val domain = if (showDomain) book.webArticleSourceDomain() else null
+    val label =
+        when {
+            minutes != null && domain != null ->
+                stringResource(R.string.web_article_read_time_with_domain, minutes, domain)
+            minutes != null ->
+                stringResource(R.string.web_article_read_time_minutes, minutes)
+            domain != null -> domain
+            else -> stringResource(R.string.library_tab_articles)
+        }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = if (minutes != null) NexoIcons.Clock else NexoIcons.Language,
+            contentDescription = stringResource(R.string.web_article_badge_content_description),
+            tint = colors.accentOrange,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

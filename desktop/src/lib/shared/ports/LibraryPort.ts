@@ -8,6 +8,7 @@ import type {
   UpsertBookCoverInput,
   ScanFolderResult,
 } from '$lib/shared/types';
+import type { RssFeedDto } from '$lib/shared/services/rss/RssFeedsStore';
 
 export type PerBookSize = {
   id: string;
@@ -43,6 +44,7 @@ export interface LibraryPort {
   listBooks(): Promise<BookDto[]>;
   scanFolder(path: string): Promise<ScanFolderResult>;
   importWebArticle(input: ImportWebArticleInput): Promise<BookDto>;
+  fetchRssFeed(url: string): Promise<RssFeedDto>;
   upsertBook(book: UpsertBookInput): Promise<void>;
   hideBook(bookId: string): Promise<void>;
   updateBookDescriptiveMetadata(

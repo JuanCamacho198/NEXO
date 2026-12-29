@@ -1,9 +1,11 @@
 <script lang="ts">
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
+  import ExternalLink from 'lucide-svelte/icons/external-link';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import SquarePen from 'lucide-svelte/icons/square-pen';
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
+  import { getWebArticleSourceUrl, openOriginalSourceUrl } from '$lib/shared/books/webArticleMeta';
   import { invoke } from '$lib/shared/api/invokeWrapper';
   import BookSynopsis from '$lib/shared/ui/books/BookSynopsis.svelte';
   import ShelfDetailCollections from './components/ShelfDetailCollections.svelte';
@@ -261,6 +263,17 @@
         {#snippet leadingIcon()}<SquarePen size={14} strokeWidth={1.8} />{/snippet}
         {t('shelf.editMetadata' as MessageKey)}
       </Button>
+      {#if getWebArticleSourceUrl(shelfDetail)}
+        <Button
+          size="sm"
+          variant="ghost"
+          onclick={() =>
+            void openOriginalSourceUrl(getWebArticleSourceUrl(shelfDetail)).catch(() => {})}
+        >
+          {#snippet leadingIcon()}<ExternalLink size={14} strokeWidth={1.8} />{/snippet}
+          {t('reader.openOriginalSource' as MessageKey)}
+        </Button>
+      {/if}
       {#if shelfDetail.filePath}
         <Button size="sm" variant="ghost" onclick={() => revealFile(shelfDetail)}>
           {#snippet leadingIcon()}<FolderOpen size={14} strokeWidth={1.8} />{/snippet}

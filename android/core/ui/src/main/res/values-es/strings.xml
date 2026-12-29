@@ -31,6 +31,7 @@
     <string name="export_highlights_empty">No hay subrayados para exportar</string>
     <string name="export_highlights_default_title">Subrayados</string>
     <string name="export_highlights_note_label">Nota</string>
+    <string name="export_highlights_source_label">Fuente</string>
     <string name="export_highlights_default_filename">subrayados</string>
     <string name="export_highlights_color_yellow">Amarillo</string>
     <string name="export_highlights_color_green">Verde</string>

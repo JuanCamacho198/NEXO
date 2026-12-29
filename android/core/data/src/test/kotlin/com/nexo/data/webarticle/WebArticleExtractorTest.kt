@@ -67,4 +67,74 @@ class WebArticleExtractorTest {
             assertEquals(WebArticleErrorCode.NO_READABLE_CONTENT, err.code)
         }
     }
+
+    @Test
+    fun `falls back to JSON-LD articleBody when SPA DOM content is empty or under 150 chars`() {
+        val bodyParagraph1 =
+            "Single-page newsrooms frequently hydrate their article DOM on the client, " +
+                "leaving the initial HTML shell nearly empty for lightweight HTTP fetchers."
+        val bodyParagraph2 =
+            "Fortunately, structured Schema.org JSON-LD blocks embed the complete articleBody " +
+                "for search engines and offline readers to extract cleanly."
+        val spaHtml =
+            """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <title>SPA Newsroom Essay</title>
+              <script type="application/ld+json">
+                {
+                  "@context": "https://schema.org",
+                  "@type": "NewsArticle",
+                  "headline": "Resilient Offline Reading for SPA Sites",
+                  "author": { "@type": "Person", "name": "Grace Hopper" },
+                  "publisher": { "@type": "Organization", "name": "Systems Weekly" },
+                  "articleBody": "$bodyParagraph1\n\n$bodyParagraph2"
+                }
+              </script>
+            </head>
+            <body>
+              <div id="root"><p>Loading article…</p></div>
+            </body>
+            </html>
+            """.trimIndent()
+
+        val extracted = WebArticleExtractor.extract(spaHtml, "https://news.example.com/spa-essay")
+
+        assertEquals("Resilient Offline Reading for SPA Sites", extracted.title)
+        assertEquals("Grace Hopper", extracted.author)
+        assertEquals("Systems Weekly", extracted.siteName)
+        assertTrue(extracted.bodyXhtml.contains("Single-page newsrooms frequently hydrate"))
+        assertTrue(extracted.bodyXhtml.contains("structured Schema.org JSON-LD blocks"))
+        assertTrue(extracted.textLength >= WebArticleExtractor.MIN_ARTICLE_TEXT_CHARS)
+        assertTrue(extracted.wordCount >= 30)
+        assertEquals(1, extracted.estimatedReadMinutes)
+    }
+
+    @Test
+    fun `findAmpHtmlUrl resolves relative amphtml link and ignores self or unsafe links`() {
+        val htmlWithAmp =
+            """
+            <html>
+              <head>
+                <link rel="amphtml" href="/amp/story-42" />
+              </head>
+              <body><div id="app"></div></body>
+            </html>
+            """.trimIndent()
+
+        assertEquals(
+            "https://news.example.com/amp/story-42",
+            WebArticleExtractor.findAmpHtmlUrl(htmlWithAmp, "https://news.example.com/story-42"),
+        )
+
+        val htmlWithUnsafeAmp =
+            """
+            <html><head><link rel="amphtml" href="javascript:alert(1)" /></head><body></body></html>
+            """.trimIndent()
+        assertEquals(
+            null,
+            WebArticleExtractor.findAmpHtmlUrl(htmlWithUnsafeAmp, "https://news.example.com/story-42"),
+        )
+    }
 }

@@ -3,6 +3,7 @@
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import CloudOff from 'lucide-svelte/icons/cloud-off';
   import Download from 'lucide-svelte/icons/download';
+  import ExternalLink from 'lucide-svelte/icons/external-link';
   import Headphones from 'lucide-svelte/icons/headphones';
   import Maximize from 'lucide-svelte/icons/maximize';
   import Minimize from 'lucide-svelte/icons/minimize';
@@ -23,6 +24,8 @@
     isOffline?: boolean;
     highlightCount?: number;
     readAloudActive?: boolean;
+    sourceUrl?: string | null;
+    sourceDomain?: string | null;
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
     onBackToHome: () => void;
     onToggleToc: () => void;
@@ -31,6 +34,7 @@
     onToggleFullscreen: () => void;
     onExportHighlights?: () => void;
     onToggleReadAloud?: () => void;
+    onOpenSourceUrl?: () => void;
   };
 
   let {
@@ -44,6 +48,8 @@
     isOffline = false,
     highlightCount = 0,
     readAloudActive = false,
+    sourceUrl = null,
+    sourceDomain = null,
     t,
     onBackToHome,
     onToggleToc,
@@ -52,6 +58,7 @@
     onToggleFullscreen,
     onExportHighlights,
     onToggleReadAloud,
+    onOpenSourceUrl,
   }: Props = $props();
 
   const barTransform = $derived(visible ? 'translate-y-0' : '-translate-y-full');
@@ -73,6 +80,11 @@
     highlightCount > 0
       ? t('highlightsExport.openAction')
       : t('highlightsExport.noHighlightsInBook'),
+  );
+  const openSourceLabel = $derived(
+    sourceDomain
+      ? `${t('reader.openOriginalSource')} (${sourceDomain})`
+      : t('reader.openOriginalSource'),
   );
 </script>
 
@@ -184,6 +196,18 @@
           data-testid="reader-export-highlights-button"
         >
           <Download size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
+        </button>
+      {/if}
+      {#if sourceUrl && onOpenSourceUrl}
+        <button
+          type="button"
+          onclick={onOpenSourceUrl}
+          class={chromeIconButton('toggle', false)}
+          aria-label={t('reader.openOriginalSource')}
+          title={openSourceLabel}
+          data-testid="reader-open-source-button"
+        >
+          <ExternalLink size={16} strokeWidth={2} class="h-4 w-4" aria-hidden="true" />
         </button>
       {/if}
     </div>

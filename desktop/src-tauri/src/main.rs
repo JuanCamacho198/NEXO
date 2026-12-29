@@ -300,6 +300,7 @@ fn main() {
             commands::hasBookTextIndex,
             commands::importBook,
             commands::importWebArticle,
+            commands::fetchRssFeed,
             commands::deleteBook,
             commands::saveAudiobookTracks,
             commands::getAudiobookTracks,

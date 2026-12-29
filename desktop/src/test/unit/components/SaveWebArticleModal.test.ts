@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import SaveWebArticleModal from '$lib/features/library/components/SaveWebArticleModal.svelte';
+import { createRssFeedsStore } from '$lib/shared/services/rss/RssFeedsStore';
 import { messagesEn } from '$lib/shared/i18n/messages.en';
 import type { MessageKey } from '$lib/shared/i18n';
 import type { BookDto } from '$lib/shared/types';
@@ -115,5 +116,60 @@ describe('SaveWebArticleModal', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The website returned an error (HTTP 404).',
     );
+  });
+
+  it('switches to RSS Feeds tab, subscribes to a feed, and saves an entry with 1 click', async () => {
+    const user = userEvent.setup();
+    const memory = new Map<string, string>();
+    const rssStore = createRssFeedsStore({
+      getItem: (k) => memory.get(k) ?? null,
+      setItem: (k, v) => {
+        memory.set(k, v);
+      },
+      removeItem: (k) => {
+        memory.delete(k);
+      },
+    });
+    const onFetchFeed = vi.fn().mockResolvedValue({
+      feedUrl: 'https://quietcraft.substack.com/feed',
+      title: 'Quiet Craft Weekly',
+      siteUrl: 'https://quietcraft.substack.com/',
+      description: 'Essays on reading',
+      entries: [
+        {
+          id: 'post-101',
+          title: 'Why Offline Libraries Matter',
+          url: 'https://quietcraft.substack.com/p/why-offline-libraries-matter',
+          publishedAt: '2026-04-15T09:00:00Z',
+          author: 'Elena Vance',
+          summary: 'Personal archives outlive link rot.',
+        },
+      ],
+    });
+    const onSave = vi.fn().mockResolvedValue(sampleBook);
+    const onImported = vi.fn();
+
+    render(SaveWebArticleModal, {
+      props: { open: true, onClose: vi.fn(), onSave, onImported, onFetchFeed, rssStore, t },
+    });
+
+    await user.click(screen.getByTestId('web-article-tab-rss'));
+    expect(screen.getByTestId('rss-feeds-panel')).toBeInTheDocument();
+
+    const feedInput = screen.getByLabelText('Blog or RSS / Atom feed URL');
+    await user.type(feedInput, 'https://quietcraft.substack.com/feed');
+    await user.click(screen.getByTestId('rss-add-feed-button'));
+
+    expect(onFetchFeed).toHaveBeenCalledWith('https://quietcraft.substack.com/feed');
+    expect(await screen.findByText('Why Offline Libraries Matter')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('rss-save-entry-post-101'));
+    expect(onSave).toHaveBeenCalledWith({
+      url: 'https://quietcraft.substack.com/p/why-offline-libraries-matter',
+      includeImages: true,
+    });
+    await waitFor(() => {
+      expect(onImported).toHaveBeenCalledWith(sampleBook);
+    });
   });
 });

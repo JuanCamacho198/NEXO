@@ -128,6 +128,7 @@
       exportTitle: t('highlightsExport.exportDocumentTitle'),
       noteLabel: t('highlightsExport.noteLabel'),
       pagePrefix: t('highlightsExport.pagePrefix'),
+      sourceLabel: t('highlightsExport.sourceLabel'),
       highlightCount: (count) =>
         count === 1
           ? t('highlightsExport.highlightCountOne')

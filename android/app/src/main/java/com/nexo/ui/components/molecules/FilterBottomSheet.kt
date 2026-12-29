@@ -2,7 +2,8 @@ package com.nexo.ui.components.molecules
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +23,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.LIBRARY_FORMAT_FILTER_ARTICLES
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.theme.nexoColors
 
@@ -50,7 +52,7 @@ import com.nexo.ui.theme.nexoColors
  * **Recomposition**: recomposes when `selectedFormat` or
  * `onFormatSelected` changes.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FilterBottomSheet(
     selectedFormat: String,
@@ -83,8 +85,9 @@ fun FilterBottomSheet(
                 modifier = Modifier.padding(bottom = 8.dp),
             )
 
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 FormatChip(
@@ -104,6 +107,11 @@ fun FilterBottomSheet(
                         onClick = { onFormatSelected(format.id) },
                     )
                 }
+                FormatChip(
+                    label = stringResource(R.string.library_filter_format_articles),
+                    isSelected = selectedFormat == LIBRARY_FORMAT_FILTER_ARTICLES,
+                    onClick = { onFormatSelected(LIBRARY_FORMAT_FILTER_ARTICLES) },
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))

@@ -16,6 +16,7 @@ import {
   type ShelfSortKey,
   type ShelfTabCode,
 } from '$lib/shared/stores/HomeState';
+import { isWebArticleBook } from '$lib/shared/books/webArticleMeta';
 
 /**
  * Single filter + sort engine for Estantería. The Estantería search field
@@ -52,6 +53,7 @@ const TOKEN_SORT_TO_SORT: Record<ShelfSortKey, ShelfSort> = {
 function matchesFilter(book: ShelfBook, filter: ShelfFilter): boolean {
   const progress = getSafeProgressPercentage(book);
   if (filter === 'all') return true;
+  if (filter === 'articles') return isWebArticleBook(book);
   if (filter === 'favorites') return Boolean(book.collectionIds?.includes(FAVORITES_COLLECTION_ID));
   if (filter === 'reading') return progress > 0 && progress < 100;
   if (filter === 'completed') return book.readingStatus === 'completed' || progress >= 100;

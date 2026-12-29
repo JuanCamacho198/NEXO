@@ -1905,3 +1905,16 @@ export const importWebArticle = async (input: {
     return attachCommandError(error);
   }
 };
+
+export const fetchRssFeed = async (
+  url: string,
+): Promise<import('$lib/shared/services/rss/RssFeedsStore').RssFeedDto> => {
+  try {
+    return await invoke<import('$lib/shared/services/rss/RssFeedsStore').RssFeedDto>(
+      'fetchRssFeed',
+      { url },
+    );
+  } catch (error) {
+    return attachCommandError(error);
+  }
+};

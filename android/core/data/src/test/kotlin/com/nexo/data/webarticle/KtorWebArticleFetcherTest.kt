@@ -277,4 +277,116 @@ class KtorWebArticleFetcherTest {
             assertNull(fetcher.fetchImage("https://cdn.example.com/missing.png", maxBytes = 1024))
             assertNull(fetcher.fetchImage("https://127.0.0.1/secret.png", maxBytes = 1024))
         }
+
+    @Test
+    fun `fetchArticleOrPdf accepts direct application pdf and octet-stream with PDF magic bytes`() =
+        runTest {
+            val pdfPayload = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF".toByteArray(Charsets.US_ASCII)
+            val client =
+                buildClient { request ->
+                    when (request.url.encodedPath) {
+                        "/paper.pdf" ->
+                            respond(
+                                content = pdfPayload,
+                                status = HttpStatusCode.OK,
+                                headers =
+                                    Headers.build {
+                                        append(HttpHeaders.ContentType, "application/pdf")
+                                        append(HttpHeaders.ContentDisposition, """inline; filename="research-paper.pdf"""")
+                                    },
+                            )
+                        "/magic" ->
+                            respond(
+                                content = pdfPayload,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+                            )
+                        "/binary" ->
+                            respond(
+                                content = byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x05),
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/octet-stream"),
+                            )
+                        else ->
+                            respond(
+                                content = pdfPayload + ByteArray(2048) { 0x41 },
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/pdf"),
+                            )
+                    }
+                }
+            val fetcher =
+                KtorWebArticleFetcher(
+                    client = client,
+                    resolveHost = { listOf(publicIp) },
+                    maxPdfBytes = 1024,
+                )
+
+            val directPdf = fetcher.fetchArticleOrPdf("https://papers.example.com/paper.pdf")
+            assertTrue(directPdf is FetchedWebResource.Pdf)
+            val pdfRes = directPdf as FetchedWebResource.Pdf
+            assertEquals("research-paper.pdf", pdfRes.suggestedFileName)
+            assertTrue(pdfRes.bytes.contentEquals(pdfPayload))
+
+            val magicPdf = fetcher.fetchArticleOrPdf("https://papers.example.com/magic")
+            assertTrue(magicPdf is FetchedWebResource.Pdf)
+
+            try {
+                fetcher.fetchArticleOrPdf("https://papers.example.com/binary")
+                throw AssertionError("Expected NOT_HTML for non-PDF octet-stream")
+            } catch (err: WebArticleException) {
+                assertEquals(WebArticleErrorCode.NOT_HTML, err.code)
+            }
+
+            try {
+                fetcher.fetchArticleOrPdf("https://papers.example.com/oversized.pdf")
+                throw AssertionError("Expected TOO_LARGE for oversized PDF")
+            } catch (err: WebArticleException) {
+                assertEquals(WebArticleErrorCode.TOO_LARGE, err.code)
+            }
+        }
+
+    @Test
+    fun `fetchFeed enforces 2 MiB cap and blocks private addresses`() =
+        runTest {
+            val client =
+                buildClient { request ->
+                    if (request.url.encodedPath == "/huge.xml") {
+                        respond(
+                            content = "<rss>" + "x".repeat(2048) + "</rss>",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/rss+xml"),
+                        )
+                    } else {
+                        respond(
+                            content = "<rss version=\"2.0\"><channel><title>Blog</title></channel></rss>",
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/rss+xml"),
+                        )
+                    }
+                }
+            val fetcher =
+                KtorWebArticleFetcher(
+                    client = client,
+                    resolveHost = { listOf(publicIp) },
+                    maxFeedBytes = 512,
+                )
+
+            val ok = fetcher.fetchFeed("https://blog.example.com/feed.xml")
+            assertTrue(ok.body.contains("<title>Blog</title>"))
+
+            try {
+                fetcher.fetchFeed("https://blog.example.com/huge.xml")
+                throw AssertionError("Expected TOO_LARGE for oversized RSS feed")
+            } catch (err: WebArticleException) {
+                assertEquals(WebArticleErrorCode.TOO_LARGE, err.code)
+            }
+
+            try {
+                fetcher.fetchFeed("https://127.0.0.1/feed.xml")
+                throw AssertionError("Expected BLOCKED_ADDRESS for loopback RSS feed")
+            } catch (err: WebArticleException) {
+                assertEquals(WebArticleErrorCode.BLOCKED_ADDRESS, err.code)
+            }
+        }
 }

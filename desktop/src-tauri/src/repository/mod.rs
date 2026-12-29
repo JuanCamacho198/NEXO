@@ -434,23 +434,31 @@ impl LibraryRepository {
         &self,
         app: &tauri::AppHandle,
         dest_path: &Path,
+        format: crate::models::BookFormat,
         title: &str,
         author: Option<&str>,
         language: Option<&str>,
         description: Option<&str>,
         publisher: Option<&str>,
         publication_date: Option<&str>,
+        source_url: &str,
+        estimated_read_minutes: Option<i32>,
+        total_pages: i32,
     ) -> AppResult<BookDto> {
         library::register_web_article_book(
             self,
             app,
             dest_path,
+            format,
             title,
             author,
             language,
             description,
             publisher,
             publication_date,
+            source_url,
+            estimated_read_minutes,
+            total_pages,
         )
     }
 

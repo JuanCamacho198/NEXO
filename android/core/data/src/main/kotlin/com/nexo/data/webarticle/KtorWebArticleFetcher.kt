@@ -33,6 +33,47 @@ data class FetchedHtmlPage(
     val contentType: String?,
 )
 
+sealed interface FetchedWebResource {
+    val finalUrl: String
+    val contentType: String?
+
+    data class Html(
+        override val finalUrl: String,
+        val html: String,
+        override val contentType: String?,
+    ) : FetchedWebResource
+
+    data class Pdf(
+        override val finalUrl: String,
+        val bytes: ByteArray,
+        override val contentType: String?,
+        val suggestedFileName: String? = null,
+    ) : FetchedWebResource {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Pdf) return false
+            return finalUrl == other.finalUrl &&
+                contentType == other.contentType &&
+                suggestedFileName == other.suggestedFileName &&
+                bytes.contentEquals(other.bytes)
+        }
+
+        override fun hashCode(): Int {
+            var result = finalUrl.hashCode()
+            result = 31 * result + bytes.contentHashCode()
+            result = 31 * result + (contentType?.hashCode() ?: 0)
+            result = 31 * result + (suggestedFileName?.hashCode() ?: 0)
+            return result
+        }
+    }
+}
+
+data class FetchedFeedPage(
+    val finalUrl: String,
+    val body: String,
+    val contentType: String?,
+)
+
 data class FetchedImageAsset(
     val url: String,
     val mediaType: String,
@@ -43,6 +84,24 @@ data class FetchedImageAsset(
 interface WebArticleFetcher {
     suspend fun fetchHtml(url: String): FetchedHtmlPage
 
+    suspend fun fetchArticleOrPdf(url: String): FetchedWebResource {
+        val page = fetchHtml(url)
+        return FetchedWebResource.Html(
+            finalUrl = page.finalUrl,
+            html = page.html,
+            contentType = page.contentType,
+        )
+    }
+
+    suspend fun fetchFeed(url: String): FetchedFeedPage {
+        val page = fetchHtml(url)
+        return FetchedFeedPage(
+            finalUrl = page.finalUrl,
+            body = page.html,
+            contentType = page.contentType,
+        )
+    }
+
     suspend fun fetchImage(
         url: String,
         maxBytes: Int = MAX_IMAGE_BYTES,
@@ -50,6 +109,8 @@ interface WebArticleFetcher {
 
     companion object {
         const val MAX_HTML_BYTES = 5 * 1024 * 1024
+        const val MAX_PDF_BYTES = 50 * 1024 * 1024
+        const val MAX_FEED_BYTES = 2 * 1024 * 1024
         const val MAX_IMAGE_BYTES = 2 * 1024 * 1024
         const val MAX_TOTAL_IMAGE_BYTES = 10 * 1024 * 1024
         const val MAX_IMAGES = 25
@@ -58,7 +119,8 @@ interface WebArticleFetcher {
 }
 
 /**
- * Strict anti-SSRF HTTP fetcher for web articles and their offline images.
+ * Strict anti-SSRF HTTP fetcher for web articles, direct PDF links, RSS/Atom
+ * feeds, and offline article images.
  *
  * Security invariants:
  * - Always enforces `allowLocal = false` through [AddonNetworkGuard] and the
@@ -67,8 +129,9 @@ interface WebArticleFetcher {
  *   schemes or downgrade redirects.
  * - Manually follows at most [MAX_REDIRECTS] hops (301/302/303/307/308),
  *   re-running the HTTPS + SSRF guard on every hop.
- * - Streams response bodies with hard byte caps ([WebArticleFetcher.MAX_HTML_BYTES]
- *   for HTML, per-image and total caps for offline images) and never sends cookies.
+ * - Streams response bodies with hard byte caps (5 MiB HTML, 50 MiB PDF,
+ *   2 MiB RSS/Atom feeds, per-image and total caps for offline images) and
+ *   never sends cookies.
  */
 class KtorWebArticleFetcher(
     private val client: HttpClient,
@@ -77,34 +140,98 @@ class KtorWebArticleFetcher(
         withContext(Dispatchers.IO) { InetAddress.getAllByName(host).toList() }
     },
     private val maxHtmlBytes: Int = WebArticleFetcher.MAX_HTML_BYTES,
+    private val maxPdfBytes: Int = WebArticleFetcher.MAX_PDF_BYTES,
+    private val maxFeedBytes: Int = WebArticleFetcher.MAX_FEED_BYTES,
     private val imageTimeoutMs: Long = WebArticleFetcher.IMAGE_TIMEOUT_MS,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : WebArticleFetcher {
     override suspend fun fetchHtml(url: String): FetchedHtmlPage {
         val initialUrl = WebArticleUrlNormalizer.normalize(url)
-        return try {
+        return runGuardedFetch("Failed to fetch web article") {
             val response =
                 executeGuardedRequest(
                     initialUrl = initialUrl,
                     acceptHeader = HTML_ACCEPT_HEADER,
-                    maxBytes = maxHtmlBytes,
-                    validateContentType = ::validateHtmlContentType,
+                    resolveLimit = { contentType ->
+                        validateHtmlContentType(contentType)
+                        maxHtmlBytes
+                    },
                 )
-            val decoded = decodeHtmlBytes(response.bytes, response.contentType)
             FetchedHtmlPage(
                 finalUrl = response.finalUrl,
-                html = decoded,
+                html = decodeHtmlBytes(response.bytes, response.contentType),
                 contentType = response.contentType,
             )
-        } catch (err: CancellationException) {
-            throw err
-        } catch (err: WebArticleException) {
-            throw err
-        } catch (err: Throwable) {
-            throw WebArticleException(
-                code = WebArticleErrorCode.NETWORK,
-                message = err.message ?: "Failed to fetch web article",
-                cause = err,
+        }
+    }
+
+    override suspend fun fetchArticleOrPdf(url: String): FetchedWebResource {
+        val initialUrl = WebArticleUrlNormalizer.normalize(url)
+        return runGuardedFetch("Failed to fetch web article") {
+            var detectedKind = ResourceKind.HTML
+            val response =
+                executeGuardedRequest(
+                    initialUrl = initialUrl,
+                    acceptHeader = ARTICLE_OR_PDF_ACCEPT_HEADER,
+                    perHopTimeoutMs = PDF_REQUEST_TIMEOUT_MS,
+                    resolveLimit = { contentType ->
+                        detectedKind = classifyArticleOrPdfContentType(contentType)
+                        when (detectedKind) {
+                            ResourceKind.PDF, ResourceKind.OCTET_STREAM -> maxPdfBytes
+                            ResourceKind.HTML -> maxHtmlBytes
+                        }
+                    },
+                    validatePrefix = { prefix ->
+                        if (detectedKind == ResourceKind.OCTET_STREAM && !hasPdfMagic(prefix)) {
+                            throw WebArticleException(
+                                WebArticleErrorCode.NOT_HTML,
+                                "Unsupported binary content type",
+                            )
+                        }
+                    },
+                )
+            val isPdf =
+                when (detectedKind) {
+                    ResourceKind.PDF -> hasPdfMagic(response.bytes)
+                    ResourceKind.OCTET_STREAM -> hasPdfMagic(response.bytes)
+                    ResourceKind.HTML -> false
+                }
+            if (detectedKind == ResourceKind.PDF && !isPdf) {
+                throw WebArticleException(
+                    WebArticleErrorCode.NOT_HTML,
+                    "Response declared application/pdf without valid PDF header",
+                )
+            }
+            if (isPdf) {
+                FetchedWebResource.Pdf(
+                    finalUrl = response.finalUrl,
+                    bytes = response.bytes,
+                    contentType = response.contentType,
+                    suggestedFileName = extractFilenameFromContentDisposition(response.contentDisposition),
+                )
+            } else {
+                FetchedWebResource.Html(
+                    finalUrl = response.finalUrl,
+                    html = decodeHtmlBytes(response.bytes, response.contentType),
+                    contentType = response.contentType,
+                )
+            }
+        }
+    }
+
+    override suspend fun fetchFeed(url: String): FetchedFeedPage {
+        val initialUrl = WebArticleUrlNormalizer.normalize(url)
+        return runGuardedFetch("Failed to fetch RSS feed") {
+            val response =
+                executeGuardedRequest(
+                    initialUrl = initialUrl,
+                    acceptHeader = FEED_ACCEPT_HEADER,
+                    resolveLimit = { maxFeedBytes },
+                )
+            FetchedFeedPage(
+                finalUrl = response.finalUrl,
+                body = decodeHtmlBytes(response.bytes, response.contentType),
+                contentType = response.contentType,
             )
         }
     }
@@ -124,9 +251,8 @@ class KtorWebArticleFetcher(
                         executeGuardedRequest(
                             initialUrl = normalizedUrl,
                             acceptHeader = IMAGE_ACCEPT_HEADER,
-                            maxBytes = boundedMax,
                             perHopTimeoutMs = imageTimeoutMs,
-                            validateContentType = null,
+                            resolveLimit = { boundedMax },
                         )
                     val (extension, mediaType) = detectImageType(response.contentType, response.bytes) ?: return@withTimeoutOrNull null
                     FetchedImageAsset(
@@ -145,9 +271,34 @@ class KtorWebArticleFetcher(
         }
     }
 
+    private suspend inline fun <T> runGuardedFetch(
+        fallbackMessage: String,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (err: CancellationException) {
+            throw err
+        } catch (err: WebArticleException) {
+            throw err
+        } catch (err: Throwable) {
+            throw WebArticleException(
+                code = WebArticleErrorCode.NETWORK,
+                message = err.message ?: fallbackMessage,
+                cause = err,
+            )
+        }
+
+    private enum class ResourceKind {
+        HTML,
+        PDF,
+        OCTET_STREAM,
+    }
+
     private data class GuardedResponse(
         val finalUrl: String,
         val contentType: String?,
+        val contentDisposition: String?,
         val bytes: ByteArray,
     )
 
@@ -164,9 +315,9 @@ class KtorWebArticleFetcher(
     private suspend fun executeGuardedRequest(
         initialUrl: String,
         acceptHeader: String,
-        maxBytes: Int,
         perHopTimeoutMs: Long? = null,
-        validateContentType: ((String?) -> Unit)? = null,
+        resolveLimit: (String?) -> Int,
+        validatePrefix: ((ByteArray) -> Unit)? = null,
     ): GuardedResponse {
         var currentUrl = initialUrl
         var redirectsFollowed = 0
@@ -181,7 +332,7 @@ class KtorWebArticleFetcher(
                         if (perHopTimeoutMs != null && client.pluginOrNull(HttpTimeout) != null) {
                             timeout {
                                 requestTimeoutMillis = perHopTimeoutMs
-                                socketTimeoutMillis = perHopTimeoutMs
+                                socketTimeoutMillis = perHopTimeoutMs.coerceAtMost(PDF_SOCKET_TIMEOUT_MS)
                             }
                         }
                     }.execute { response ->
@@ -203,7 +354,7 @@ class KtorWebArticleFetcher(
                             )
                         }
                         val contentType = response.headers[HttpHeaders.ContentType]
-                        validateContentType?.invoke(contentType)
+                        val maxBytes = resolveLimit(contentType)
 
                         val declaredLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                         if (declaredLength != null && declaredLength > maxBytes.toLong()) {
@@ -212,11 +363,12 @@ class KtorWebArticleFetcher(
                                 "Response exceeds maximum allowed size",
                             )
                         }
-                        val bytes = readBoundedBytes(response.bodyAsChannel(), maxBytes)
+                        val bytes = readBoundedBytes(response.bodyAsChannel(), maxBytes, validatePrefix)
                         HopOutcome.Body(
                             GuardedResponse(
                                 finalUrl = currentUrl,
                                 contentType = contentType,
+                                contentDisposition = response.headers[HttpHeaders.ContentDisposition],
                                 bytes = bytes,
                             ),
                         )
@@ -314,13 +466,46 @@ class KtorWebArticleFetcher(
         }
     }
 
+    private fun classifyArticleOrPdfContentType(contentType: String?): ResourceKind {
+        val mime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+        return when {
+            mime in ALLOWED_HTML_MIME_TYPES -> ResourceKind.HTML
+            mime in ALLOWED_PDF_MIME_TYPES -> ResourceKind.PDF
+            mime.isNullOrEmpty() || mime == OCTET_STREAM_MIME -> ResourceKind.OCTET_STREAM
+            else ->
+                throw WebArticleException(
+                    WebArticleErrorCode.NOT_HTML,
+                    "Unsupported content type: $mime",
+                )
+        }
+    }
+
+    private fun hasPdfMagic(bytes: ByteArray): Boolean {
+        if (bytes.size < PDF_MAGIC_BYTES.size) return false
+        for (i in PDF_MAGIC_BYTES.indices) {
+            if (bytes[i] != PDF_MAGIC_BYTES[i]) return false
+        }
+        return true
+    }
+
+    private fun extractFilenameFromContentDisposition(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val match = CONTENT_DISPOSITION_FILENAME_REGEX.find(header) ?: return null
+        return match.groupValues[1]
+            .trim()
+            .trim('"', '\'')
+            .takeIf { it.isNotEmpty() }
+    }
+
     private suspend fun readBoundedBytes(
         channel: ByteReadChannel,
         maxBytes: Int,
+        validatePrefix: ((ByteArray) -> Unit)? = null,
     ): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         var total = 0
+        var prefixChecked = false
         while (true) {
             val read = channel.readAvailable(buffer, 0, buffer.size)
             if (read == -1) break
@@ -333,9 +518,17 @@ class KtorWebArticleFetcher(
                     )
                 }
                 output.write(buffer, 0, read)
+                if (!prefixChecked && validatePrefix != null && total >= PDF_MAGIC_BYTES.size) {
+                    validatePrefix(output.toByteArray())
+                    prefixChecked = true
+                }
             }
         }
-        return output.toByteArray()
+        val result = output.toByteArray()
+        if (!prefixChecked && validatePrefix != null) {
+            validatePrefix(result)
+        }
+        return result
     }
 
     internal fun decodeHtmlBytes(
@@ -426,11 +619,18 @@ class KtorWebArticleFetcher(
     companion object {
         const val WEB_ARTICLE_USER_AGENT = "Mozilla/5.0 (compatible; NEXO/1.0; +https://nexo.app)"
         private const val HTML_ACCEPT_HEADER = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"
+        private const val ARTICLE_OR_PDF_ACCEPT_HEADER =
+            "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8"
+        private const val FEED_ACCEPT_HEADER =
+            "application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,text/html;q=0.5,*/*;q=0.2"
         private const val IMAGE_ACCEPT_HEADER = "image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.5"
+        private const val OCTET_STREAM_MIME = "application/octet-stream"
         private const val MAX_REDIRECTS = 5
         private const val HTTP_OK_START = 200
         private const val HTTP_OK_END = 299
         private const val STREAM_BUFFER_SIZE = 8192
+        private const val PDF_REQUEST_TIMEOUT_MS = 60_000L
+        private const val PDF_SOCKET_TIMEOUT_MS = 30_000L
         private const val PNG_MAGIC_LEN = 4
         private const val PNG_BYTE_0 = 0x89.toByte()
         private const val PNG_BYTE_1 = 0x50.toByte()
@@ -444,8 +644,12 @@ class KtorWebArticleFetcher(
         private const val WEBP_MAGIC_LEN = 12
         private const val WEBP_TAG_OFFSET = 8
 
+        private val PDF_MAGIC_BYTES = "%PDF-".toByteArray(Charsets.US_ASCII)
         private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         private val ALLOWED_HTML_MIME_TYPES = setOf("text/html", "application/xhtml+xml")
+        private val ALLOWED_PDF_MIME_TYPES = setOf("application/pdf", "application/x-pdf")
         private val CHARSET_REGEX = Regex("""charset\s*=\s*([^\s;]+)""", RegexOption.IGNORE_CASE)
+        private val CONTENT_DISPOSITION_FILENAME_REGEX =
+            Regex("""filename\*?=(?:UTF-8''|utf-8'')?("[^"]+"|[^;\s]+)""", RegexOption.IGNORE_CASE)
     }
 }

@@ -133,6 +133,7 @@ fun ExportHighlightsBottomSheet(
     // Resolve all strings in composition so click/result callbacks never call context.getString.
     val exportTitle = stringResource(R.string.export_highlights_default_title)
     val noteLabel = stringResource(R.string.export_highlights_note_label)
+    val sourceLabel = stringResource(R.string.export_highlights_source_label)
     val defaultFileName = stringResource(R.string.export_highlights_default_filename)
     val copiedMessage = stringResource(R.string.export_highlights_copied)
     val savedMessage = stringResource(R.string.export_highlights_saved)
@@ -160,6 +161,7 @@ fun ExportHighlightsBottomSheet(
         remember(
             exportTitle,
             noteLabel,
+            sourceLabel,
             oneHighlightLabel,
             oneBookLabel,
             highlightPluralTemplate,
@@ -168,6 +170,7 @@ fun ExportHighlightsBottomSheet(
             HighlightExportLabels(
                 exportTitle = exportTitle,
                 noteLabel = noteLabel,
+                sourceLabel = sourceLabel,
                 highlightCountLabel = { count ->
                     if (count == 1) oneHighlightLabel else highlightPluralTemplate.replaceFirst("2", count.toString())
                 },

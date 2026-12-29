@@ -12,6 +12,7 @@ import com.nexo.domain.model.ExportableHighlightItem
 import com.nexo.domain.model.Highlight
 import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.model.HighlightExportFormat
+import com.nexo.domain.model.webArticleSourceUrl
 import java.io.File
 
 /**
@@ -115,6 +116,7 @@ object HighlightExportHelper {
                     bookTitle = book?.title?.takeIf { it.isNotBlank() } ?: defaultBookTitle,
                     author = book?.author?.takeIf { it.isNotBlank() },
                     highlights = items,
+                    sourceUrl = book?.webArticleSourceUrl(),
                 )
             }
     }

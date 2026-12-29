@@ -7,6 +7,10 @@ import {
 } from '$lib/features/reader/highlight/highlightColors';
 import type { HighlightDto, LibraryBookDto } from '$lib/shared/types';
 import type { MessageKey } from '$lib/shared/i18n';
+import {
+  getWebArticleSourceDomain,
+  getWebArticleSourceUrl,
+} from '$lib/shared/books/webArticleMeta';
 
 export type HighlightExportFormat = 'markdown' | 'plain_text';
 
@@ -31,6 +35,7 @@ export type ExportableBookHighlights = {
   bookId: string;
   bookTitle: string;
   author?: string | null;
+  sourceUrl?: string | null;
   highlights: ExportableHighlightItem[];
 };
 
@@ -38,6 +43,7 @@ export type HighlightExportStrings = {
   exportTitle?: string;
   noteLabel?: string;
   pagePrefix?: string;
+  sourceLabel?: string;
   highlightCount?: (count: number) => string;
   bookCount?: (count: number) => string;
   exportDate?: string;
@@ -177,11 +183,26 @@ export function formatHighlightsForExport(
   const exportTitle = strings.exportTitle?.trim() || 'Subrayados y notas';
   const noteLabel = strings.noteLabel?.trim() || 'Nota';
   const pagePrefix = strings.pagePrefix?.trim() || 'Pág.';
+  const sourceLabel = strings.sourceLabel?.trim() || 'Fuente';
   const highlightCountFn = strings.highlightCount ?? defaultHighlightCount;
   const bookCountFn = strings.bookCount ?? defaultBookCount;
   const date = strings.exportDate?.trim() || todayIsoDate();
 
   const totalHighlights = nonEmptyBooks.reduce((sum, b) => sum + b.highlights.length, 0);
+
+  const formatMarkdownSourceLine = (sourceUrl?: string | null): string | null => {
+    const safeUrl = getWebArticleSourceUrl({ sourceUrl });
+    if (!safeUrl) return null;
+    const domain = getWebArticleSourceDomain(safeUrl) ?? safeUrl;
+    return `**${sourceLabel}:** [${domain}](${safeUrl})`;
+  };
+
+  const formatPlainSourceLine = (sourceUrl?: string | null): string | null => {
+    const safeUrl = getWebArticleSourceUrl({ sourceUrl });
+    if (!safeUrl) return null;
+    const domain = getWebArticleSourceDomain(safeUrl);
+    return domain ? `${sourceLabel}: ${safeUrl} (${domain})` : `${sourceLabel}: ${safeUrl}`;
+  };
 
   if (options.format === 'markdown') {
     if (nonEmptyBooks.length === 1) {
@@ -194,12 +215,15 @@ export function formatHighlightsForExport(
       ]
         .filter((part): part is string => Boolean(part))
         .join(' · ');
+      const sourceLine = formatMarkdownSourceLine(book.sourceUrl);
 
       const items = book.highlights
         .map((item) => formatMarkdownItem(item, options, noteLabel, pagePrefix))
         .join('\n\n---\n\n');
 
-      return [`# ${book.bookTitle.trim()}`, metaLine, '---', items].join('\n\n');
+      return [`# ${book.bookTitle.trim()}`, metaLine, sourceLine, '---', items]
+        .filter((part): part is string => Boolean(part))
+        .join('\n\n');
     }
 
     const summaryLine = [
@@ -210,9 +234,10 @@ export function formatHighlightsForExport(
 
     const bookSections = nonEmptyBooks.map((book) => {
       const author = book.author?.trim();
-      const header = author
-        ? `## ${book.bookTitle.trim()}\n\n*${author}*`
-        : `## ${book.bookTitle.trim()}`;
+      const sourceLine = formatMarkdownSourceLine(book.sourceUrl);
+      const header = [`## ${book.bookTitle.trim()}`, author ? `*${author}*` : null, sourceLine]
+        .filter((part): part is string => Boolean(part))
+        .join('\n\n');
       const items = book.highlights
         .map((item) => formatMarkdownItem(item, options, noteLabel, pagePrefix))
         .join('\n\n---\n\n');
@@ -230,12 +255,16 @@ export function formatHighlightsForExport(
     const metaLine = [author || null, highlightCountFn(book.highlights.length), date]
       .filter((part): part is string => Boolean(part))
       .join(' | ');
+    const sourceLine = formatPlainSourceLine(book.sourceUrl);
+    const headerBlock = sourceLine
+      ? `${title}\n${underline(title, '=')}\n${metaLine}\n${sourceLine}`
+      : `${title}\n${underline(title, '=')}\n${metaLine}`;
 
     const items = book.highlights
       .map((item) => formatPlainTextItem(item, options, noteLabel, pagePrefix))
       .join('\n\n---\n\n');
 
-    return `${title}\n${underline(title, '=')}\n${metaLine}\n\n${items}`;
+    return `${headerBlock}\n\n${items}`;
   }
 
   const summaryLine = [
@@ -247,10 +276,14 @@ export function formatHighlightsForExport(
   const bookSections = nonEmptyBooks.map((book) => {
     const author = book.author?.trim();
     const heading = author ? `${book.bookTitle.trim()} — ${author}` : book.bookTitle.trim();
+    const sourceLine = formatPlainSourceLine(book.sourceUrl);
+    const sectionHeader = sourceLine
+      ? `${heading}\n${underline(heading, '-')}\n${sourceLine}`
+      : `${heading}\n${underline(heading, '-')}`;
     const items = book.highlights
       .map((item) => formatPlainTextItem(item, options, noteLabel, pagePrefix))
       .join('\n\n---\n\n');
-    return `${heading}\n${underline(heading, '-')}\n\n${items}`;
+    return `${sectionHeader}\n\n${items}`;
   });
 
   return `${exportTitle}\n${underline(exportTitle, '=')}\n${summaryLine}\n\n${bookSections.join('\n\n')}`;
@@ -322,10 +355,12 @@ export function groupHighlightsByBook(
     let entry = grouped.get(h.bookId);
     if (!entry) {
       const book = bookMap.get(h.bookId);
+      const sourceUrl = getWebArticleSourceUrl(book);
       entry = {
         bookId: h.bookId,
         bookTitle: book?.title || t('settings.unknownBook'),
         author: book?.author || null,
+        ...(sourceUrl ? { sourceUrl } : {}),
         highlights: [],
       };
       grouped.set(h.bookId, entry);

@@ -4,10 +4,12 @@
   import type { MessageKey } from '$lib/shared/i18n';
   import { getSafeProgressPercentage } from '$lib/shared/stores/HomeState';
   import SafeCover from './SafeCover.svelte';
+  import Clock from 'lucide-svelte/icons/clock';
   import FileText from 'lucide-svelte/icons/file-text';
   import Headphones from 'lucide-svelte/icons/headphones';
   import Play from 'lucide-svelte/icons/play';
   import { audiobookBadgeKey, isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
+  import { getEstimatedReadMinutes, isWebArticleBook } from '$lib/shared/books/webArticleMeta';
 
   type Variant = 'shelf' | 'continue-reading';
 
@@ -37,6 +39,8 @@
 
   const progress = $derived(Math.round(getSafeProgressPercentage(book)));
   const isAudiobook = $derived(isAudiobookFormat(book.format));
+  const isArticle = $derived(isWebArticleBook(book));
+  const articleReadMinutes = $derived(isArticle ? getEstimatedReadMinutes(book) : null);
   const isContinue = $derived(variant === 'continue-reading');
   const showProgress = $derived(isContinue || book.readingStatus === 'completed');
   // The Continue Reading variant consumes the dedicated carousel key
@@ -147,6 +151,16 @@
                 <FileText size={15} strokeWidth={1.8} aria-hidden="true" />
               {/if}
               {book.format.toUpperCase()}
+              {#if articleReadMinutes !== null}
+                <span aria-hidden="true">·</span>
+                <span
+                  data-testid="library-card-article-read-time"
+                  class="inline-flex items-center gap-1 text-(--color-brand-text) tabular-nums"
+                >
+                  <Clock size={12} strokeWidth={1.8} aria-hidden="true" />
+                  {t('shelf.articleReadTime', { minutes: articleReadMinutes })}
+                </span>
+              {/if}
             {/if}
           </p>
 

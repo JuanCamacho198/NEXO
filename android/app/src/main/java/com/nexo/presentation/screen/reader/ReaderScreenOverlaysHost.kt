@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import com.nexo.R
 import com.nexo.domain.model.BookLayout
 import com.nexo.domain.model.Bookmark
+import com.nexo.domain.model.webArticleSourceUrl
 import com.nexo.presentation.feature.highlights.HighlightsSheet
 import com.nexo.presentation.feature.highlights.utils.ChapterLocation
 import com.nexo.presentation.screen.PageBookmarkRibbon
@@ -99,6 +100,7 @@ fun ReaderScreenOverlaysHost(
     if (annotationUiState.showHighlightsSheet) {
         var resolvedTitle by remember(sessionUiState.selectedBookId) { mutableStateOf("") }
         var resolvedAuthor by remember(sessionUiState.selectedBookId) { mutableStateOf<String?>(null) }
+        var resolvedSourceUrl by remember(sessionUiState.selectedBookId) { mutableStateOf<String?>(null) }
         LaunchedEffect(sessionUiState.selectedBookId, sessionUiState.readiumPublication) {
             val book = viewModel.loadQuoteBook()
             val pubMeta = sessionUiState.readiumPublication?.metadata
@@ -113,6 +115,7 @@ fun ReaderScreenOverlaysHost(
                         ?.mapNotNull { it.name.takeIf { name -> name.isNotBlank() } }
                         ?.joinToString(", ")
                         ?.takeIf { it.isNotBlank() }
+            resolvedSourceUrl = book?.webArticleSourceUrl()
         }
         HighlightsSheet(
             highlights = annotationUiState.highlights,
@@ -121,6 +124,7 @@ fun ReaderScreenOverlaysHost(
             chapters = sessionUiState.chapters.map { ChapterLocation(it.index, it.title, it.href) },
             bookTitle = resolvedTitle,
             bookAuthor = resolvedAuthor,
+            bookSourceUrl = resolvedSourceUrl,
         )
     }
 

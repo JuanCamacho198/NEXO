@@ -45,7 +45,7 @@ class SaveWebArticleUseCase(
             val tags =
                 mutableMapOf(
                     "source" to "web_article",
-                    "format" to "epub",
+                    "format" to (result.getOrNull()?.format ?: "epub"),
                     "platform" to "android",
                 )
             if (exception != null) {

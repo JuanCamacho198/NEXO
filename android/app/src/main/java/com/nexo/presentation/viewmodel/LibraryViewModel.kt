@@ -11,14 +11,18 @@ import com.nexo.domain.error.AppError
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.BookStatus
+import com.nexo.domain.model.LIBRARY_FORMAT_FILTER_ARTICLES
 import com.nexo.domain.model.UserBookRow
 import com.nexo.domain.model.effectiveStatus
+import com.nexo.domain.model.isWebArticle
 import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.repository.ReaderRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.GetBookProgressUseCase
 import com.nexo.domain.usecase.ImportEpubBookUseCase
+import com.nexo.domain.webarticle.NoOpRssFeedRepository
 import com.nexo.domain.webarticle.NoOpWebArticleRepository
+import com.nexo.domain.webarticle.RssFeedRepository
 import com.nexo.domain.webarticle.SaveWebArticleUseCase
 import com.nexo.presentation.util.StringResolver
 import com.nexo.presentation.viewmodel.library.BookActionStateHolder
@@ -26,6 +30,7 @@ import com.nexo.presentation.viewmodel.library.BookFilterStateHolder
 import com.nexo.presentation.viewmodel.library.BookImportState
 import com.nexo.presentation.viewmodel.library.BookImportStateHolder
 import com.nexo.presentation.viewmodel.library.CatalogPollingHolder
+import com.nexo.presentation.viewmodel.library.RssFeedsStateHolder
 import com.nexo.presentation.viewmodel.library.SaveWebArticleUiState
 import com.nexo.presentation.viewmodel.library.WebArticleSaveStateHolder
 import com.nexo.presentation.viewmodel.library.isImporting
@@ -138,6 +143,8 @@ private fun filterBooks(
                 val eff = it.effectiveStatus(readingMinutesByBook[it.id] ?: 0L)
                 eff == BookStatus.COMPLETED
             }
+        LIBRARY_FORMAT_FILTER_ARTICLES ->
+            books.filter { it.isWebArticle() }
         else -> books
     }
 
@@ -216,6 +223,7 @@ class LibraryViewModel
         private val getBookProgressUseCase: GetBookProgressUseCase,
         private val activeUser: ActiveUserProvider,
         private val saveWebArticleUseCase: SaveWebArticleUseCase = SaveWebArticleUseCase(NoOpWebArticleRepository),
+        private val rssFeedRepository: RssFeedRepository = NoOpRssFeedRepository,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(LibraryUiState())
 
@@ -254,10 +262,10 @@ class LibraryViewModel
                 .map { state ->
                     val byStatus = filterBooks(state.books, state.statusFilter, state.readingMinutesByBook)
                     val byFormat =
-                        if (state.filterFormat == "all") {
-                            byStatus
-                        } else {
-                            byStatus.filter { it.format == state.filterFormat }
+                        when (state.filterFormat) {
+                            "all" -> byStatus
+                            LIBRARY_FORMAT_FILTER_ARTICLES -> byStatus.filter { it.isWebArticle() }
+                            else -> byStatus.filter { it.format == state.filterFormat }
                         }
                     val bySearch =
                         if (state.debouncedSearchQuery.isBlank()) {
@@ -358,6 +366,21 @@ class LibraryViewModel
 
         /** UI state driving the "Save web article" dialog. */
         val webArticleState: StateFlow<SaveWebArticleUiState> = webArticleSaveStateHolder.state
+
+        /** State holder for the "RSS Feeds" tab inside the Save Web Article dialog. */
+        val rssFeedsHolder: RssFeedsStateHolder =
+            RssFeedsStateHolder(
+                rssFeedRepository = rssFeedRepository,
+                saveWebArticleUseCase = saveWebArticleUseCase,
+                activeUser = activeUser,
+                scope = viewModelScope,
+                onArticleSaved = { book ->
+                    webArticleSaveStateHolder.dismiss()
+                    mutableImportEvents.tryEmit(LibraryImportEvent.Success(book.title))
+                    mutableOpenWebArticleEvents.tryEmit(book)
+                },
+                mainDispatcher = mainDispatcher,
+            )
 
         private val bookActionStateHolder =
             BookActionStateHolder(
@@ -602,7 +625,10 @@ class LibraryViewModel
 
         fun openSaveWebArticleDialog(initialUrl: String = "") = webArticleSaveStateHolder.open(initialUrl)
 
-        fun dismissSaveWebArticleDialog() = webArticleSaveStateHolder.dismiss()
+        fun dismissSaveWebArticleDialog() {
+            rssFeedsHolder.cancelActiveWork()
+            webArticleSaveStateHolder.dismiss()
+        }
 
         fun onWebArticleUrlChanged(url: String) = webArticleSaveStateHolder.onUrlChanged(url)
 

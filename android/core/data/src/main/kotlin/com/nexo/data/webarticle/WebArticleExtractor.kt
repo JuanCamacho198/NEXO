@@ -1,7 +1,9 @@
 package com.nexo.data.webarticle
 
 import com.nexo.data.epub.XhtmlSanitizer
+import com.nexo.data.epub.escapeXml
 import com.nexo.data.metadata.MetadataSanitizer
+import com.nexo.domain.model.estimateReadMinutesFromWordCount
 import com.nexo.domain.webarticle.WebArticleErrorCode
 import com.nexo.domain.webarticle.WebArticleException
 import com.nexo.domain.webarticle.WebArticleUrlNormalizer
@@ -30,6 +32,8 @@ data class ExtractedWebArticle(
     val bodyXhtml: String,
     val imageUrls: List<String>,
     val textLength: Int,
+    val wordCount: Int = 0,
+    val estimatedReadMinutes: Int = 1,
 )
 
 private data class JsonLdMetadata(
@@ -40,6 +44,7 @@ private data class JsonLdMetadata(
     val publishedDate: String? = null,
     val siteName: String? = null,
     val coverImageUrl: String? = null,
+    val articleBody: String? = null,
 )
 
 /**
@@ -48,12 +53,14 @@ private data class JsonLdMetadata(
  * 2. Prunes boilerplate (`nav`, `footer`, `aside`, ads, comments, scripts, forms).
  * 3. Scores content containers using Readability heuristics (text length,
  *    comma count, semantic tag/class weights, and link-density penalty).
- * 4. Resolves relative `<a href>` and `<img src>` URLs via `absUrl`.
- * 5. Sanitizes output to valid XHTML through [XhtmlSanitizer].
+ * 4. Falls back to JSON-LD `articleBody` (`Article`/`NewsArticle`/`BlogPosting`)
+ *    when DOM extraction is empty or below [MIN_ARTICLE_TEXT_CHARS] (SPA/JS sites).
+ * 5. Resolves relative `<a href>` and `<img src>` URLs via `absUrl`.
+ * 6. Sanitizes output to valid XHTML through [XhtmlSanitizer].
  */
 object WebArticleExtractor {
     private const val MIN_PARAGRAPH_CHARS = 25
-    private const val MIN_ARTICLE_TEXT_CHARS = 80
+    internal const val MIN_ARTICLE_TEXT_CHARS = 150
     private const val MAX_LENGTH_BONUS = 3.0
     private const val LENGTH_BONUS_DIVISOR = 100.0
     private const val GRANDPARENT_WEIGHT = 0.5
@@ -71,7 +78,7 @@ object WebArticleExtractor {
 
     private val jsonParser = Json { ignoreUnknownKeys = true }
 
-    private val ARTICLE_JSON_LD_TYPES =
+    private val PRIMARY_ARTICLE_JSON_LD_TYPES =
         setOf(
             "article",
             "newsarticle",
@@ -79,8 +86,9 @@ object WebArticleExtractor {
             "techarticle",
             "scholarlyarticle",
             "report",
-            "webpage",
         )
+
+    private val ARTICLE_JSON_LD_TYPES = PRIMARY_ARTICLE_JSON_LD_TYPES + "webpage"
 
     private val PRUNE_TAGS_SELECTOR =
         "script, style, noscript, iframe, object, embed, form, input, button, select, textarea, " +
@@ -119,6 +127,9 @@ object WebArticleExtractor {
 
     private val TITLE_SITE_SEPARATOR_REGEX = Regex("""\s+[|\-–—·•:]\s+""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val BLANK_LINE_SPLIT_REGEX = Regex("""\r?\n\s*\r?\n+""")
+    private val SINGLE_LINE_SPLIT_REGEX = Regex("""\r?\n+""")
+    private val HTML_TAG_REGEX = Regex("""<(?:p|div|br|h[1-6]|blockquote|ul|ol|li)\b""", RegexOption.IGNORE_CASE)
 
     fun extract(
         html: String,
@@ -152,17 +163,33 @@ object WebArticleExtractor {
         val winner = selectMainContentElement(workingDoc)
         val contentRoot = winner.clone()
         cleanSelectedContent(contentRoot, title)
-        val imageUrls = resolveLinksAndImages(contentRoot, sourceUrl)
+        var imageUrls = resolveLinksAndImages(contentRoot, sourceUrl)
 
         val sanitizedDoc = XhtmlSanitizer.parseCleanedBody(contentRoot.html())
-        val sanitizedBody = sanitizedDoc.body()
-        val plainText = sanitizedBody.text().replace(WHITESPACE_REGEX, " ").trim()
+        var finalBodyXhtml = sanitizedDoc.body().html()
+        var plainText =
+            sanitizedDoc
+                .body()
+                .text()
+                .replace(WHITESPACE_REGEX, " ")
+                .trim()
+
         if (plainText.length < MIN_ARTICLE_TEXT_CHARS) {
-            throw WebArticleException(
-                WebArticleErrorCode.NO_READABLE_CONTENT,
-                "Could not extract readable article content from this page",
-            )
+            val fallbackBody = buildJsonLdFallbackBody(jsonLd.articleBody)
+            if (fallbackBody != null && fallbackBody.second.length >= MIN_ARTICLE_TEXT_CHARS) {
+                finalBodyXhtml = fallbackBody.first
+                plainText = fallbackBody.second
+                imageUrls = emptyList()
+            } else {
+                throw WebArticleException(
+                    WebArticleErrorCode.NO_READABLE_CONTENT,
+                    "Could not extract readable article content from this page",
+                )
+            }
         }
+
+        val wordCount = countWords(plainText)
+        val readMinutes = estimateReadMinutesFromWordCount(wordCount) ?: 1
 
         return ExtractedWebArticle(
             sourceUrl = sourceUrl,
@@ -173,60 +200,156 @@ object WebArticleExtractor {
             language = language,
             description = description,
             coverImageUrl = coverImageUrl,
-            bodyXhtml = sanitizedBody.html(),
+            bodyXhtml = finalBodyXhtml,
             imageUrls = imageUrls,
             textLength = plainText.length,
+            wordCount = wordCount,
+            estimatedReadMinutes = readMinutes,
         )
     }
+
+    /**
+     * Looks up `<link rel="amphtml" href="...">` in [html] and returns its
+     * normalized `https://` URL resolved against [baseUrl], or `null` when
+     * absent, invalid, or identical to [baseUrl].
+     */
+    fun findAmpHtmlUrl(
+        html: String,
+        baseUrl: String,
+    ): String? {
+        val doc = Jsoup.parse(html, baseUrl)
+        val links = doc.select("link[rel][href]")
+        val normalizedBase = runCatching { WebArticleUrlNormalizer.normalize(baseUrl) }.getOrNull() ?: baseUrl
+        for (link in links) {
+            val relTokens = link.attr("rel").lowercase(Locale.US).split(WHITESPACE_REGEX)
+            if ("amphtml" !in relTokens) continue
+            val href = link.attr("href").trim()
+            val resolved = resolveOptionalUrl(href, baseUrl) ?: continue
+            if (!resolved.equals(normalizedBase, ignoreCase = true)) {
+                return resolved
+            }
+        }
+        return null
+    }
+
+    private fun buildJsonLdFallbackBody(rawArticleBody: String?): Pair<String, String>? {
+        val trimmed = rawArticleBody?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val htmlFragment =
+            if (HTML_TAG_REGEX.containsMatchIn(trimmed)) {
+                trimmed
+            } else {
+                val paragraphs =
+                    BLANK_LINE_SPLIT_REGEX
+                        .split(trimmed)
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .ifEmpty {
+                            SINGLE_LINE_SPLIT_REGEX
+                                .split(trimmed)
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                        }
+                if (paragraphs.isEmpty()) return null
+                paragraphs.joinToString("\n") { paragraph ->
+                    val normalized = paragraph.replace(WHITESPACE_REGEX, " ").trim()
+                    "<p>${escapeXml(normalized)}</p>"
+                }
+            }
+        val sanitizedBody = XhtmlSanitizer.parseCleanedBody(htmlFragment).body()
+        val plainText = sanitizedBody.text().replace(WHITESPACE_REGEX, " ").trim()
+        if (plainText.isEmpty()) return null
+        return sanitizedBody.html() to plainText
+    }
+
+    private fun countWords(plainText: String): Int =
+        plainText
+            .trim()
+            .takeIf { it.isNotEmpty() }
+            ?.split(WHITESPACE_REGEX)
+            ?.count { it.isNotEmpty() }
+            ?: 0
 
     private fun extractJsonLdMetadata(
         doc: Document,
         baseUrl: String,
     ): JsonLdMetadata {
         val scripts = doc.select("script[type~=(?i)^application/ld\\+json$]")
+        val candidates = mutableListOf<JsonObject>()
         for (script in scripts) {
             val raw = script.data().trim()
             if (raw.isEmpty()) continue
             val root = runCatching { jsonParser.parseToJsonElement(raw) }.getOrNull() ?: continue
-            val candidate = findArticleJsonObject(root) ?: continue
-            return JsonLdMetadata(
-                title = cleanText(jsonString(candidate["headline"]) ?: jsonString(candidate["name"])),
-                author = MetadataSanitizer.normalizeAuthor(extractJsonLdAuthor(candidate["author"])),
-                description = cleanText(jsonString(candidate["description"])),
-                language = cleanText(jsonString(candidate["inLanguage"])),
-                publishedDate = cleanText(jsonString(candidate["datePublished"])),
-                siteName = cleanText(extractJsonLdName(candidate["publisher"])),
-                coverImageUrl = resolveOptionalUrl(extractJsonLdImageUrl(candidate["image"]), baseUrl),
-            )
+            collectArticleJsonObjects(root, candidates)
         }
-        return JsonLdMetadata()
+        if (candidates.isEmpty()) return JsonLdMetadata()
+
+        val sorted =
+            candidates.sortedWith(
+                compareByDescending<JsonObject> { hasNonEmptyArticleBody(it) }
+                    .thenByDescending { isPrimaryArticleJsonObject(it) },
+            )
+
+        var merged = JsonLdMetadata()
+        for (candidate in sorted) {
+            val bodyCandidate =
+                if (isPrimaryArticleJsonObject(candidate)) {
+                    jsonString(candidate["articleBody"])?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            merged =
+                merged.copy(
+                    title = merged.title ?: cleanText(jsonString(candidate["headline"]) ?: jsonString(candidate["name"])),
+                    author = merged.author ?: MetadataSanitizer.normalizeAuthor(extractJsonLdAuthor(candidate["author"])),
+                    description = merged.description ?: cleanText(jsonString(candidate["description"])),
+                    language = merged.language ?: cleanText(jsonString(candidate["inLanguage"])),
+                    publishedDate = merged.publishedDate ?: cleanText(jsonString(candidate["datePublished"])),
+                    siteName = merged.siteName ?: cleanText(extractJsonLdName(candidate["publisher"])),
+                    coverImageUrl =
+                        merged.coverImageUrl
+                            ?: resolveOptionalUrl(extractJsonLdImageUrl(candidate["image"]), baseUrl),
+                    articleBody = merged.articleBody ?: bodyCandidate,
+                )
+        }
+        return merged
     }
 
-    private fun findArticleJsonObject(element: JsonElement): JsonObject? {
+    private fun collectArticleJsonObjects(
+        element: JsonElement,
+        out: MutableList<JsonObject>,
+    ) {
         when (element) {
             is JsonObject -> {
-                if (isArticleJsonObject(element)) return element
-                element["@graph"]?.let { graph ->
-                    findArticleJsonObject(graph)?.let { return it }
+                if (isArticleJsonObject(element)) {
+                    out.add(element)
                 }
+                element["@graph"]?.let { graph -> collectArticleJsonObjects(graph, out) }
             }
             is JsonArray -> {
                 for (item in element) {
-                    findArticleJsonObject(item)?.let { return it }
+                    collectArticleJsonObjects(item, out)
                 }
             }
             else -> Unit
         }
-        return null
     }
 
-    private fun isArticleJsonObject(obj: JsonObject): Boolean {
+    private fun hasNonEmptyArticleBody(obj: JsonObject): Boolean = isPrimaryArticleJsonObject(obj) && !jsonString(obj["articleBody"]).isNullOrBlank()
+
+    private fun isPrimaryArticleJsonObject(obj: JsonObject): Boolean = hasJsonLdTypeIn(obj, PRIMARY_ARTICLE_JSON_LD_TYPES)
+
+    private fun isArticleJsonObject(obj: JsonObject): Boolean = hasJsonLdTypeIn(obj, ARTICLE_JSON_LD_TYPES)
+
+    private fun hasJsonLdTypeIn(
+        obj: JsonObject,
+        allowed: Set<String>,
+    ): Boolean {
         val typeEl = obj["@type"] ?: return false
         return when (typeEl) {
-            is JsonPrimitive -> typeEl.contentOrNull?.lowercase(Locale.US) in ARTICLE_JSON_LD_TYPES
+            is JsonPrimitive -> typeEl.contentOrNull?.lowercase(Locale.US) in allowed
             is JsonArray ->
                 typeEl.any { item ->
-                    (item as? JsonPrimitive)?.contentOrNull?.lowercase(Locale.US) in ARTICLE_JSON_LD_TYPES
+                    (item as? JsonPrimitive)?.contentOrNull?.lowercase(Locale.US) in allowed
                 }
             else -> false
         }
@@ -565,7 +688,7 @@ object WebArticleExtractor {
             .orEmpty()
     }
 
-    private fun resolveOptionalUrl(
+    internal fun resolveOptionalUrl(
         raw: String?,
         baseUrl: String,
     ): String? {

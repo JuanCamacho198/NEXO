@@ -23,17 +23,23 @@ use crate::commands::addon_fetch::{
 use crate::services::epub_packager::{decode_text_bytes, WebArticleImage, WebArticleInput};
 
 pub const ARTICLE_MAX_HTML_BYTES: u64 = 5 * 1024 * 1024;
+pub const ARTICLE_MAX_PDF_BYTES: u64 = 50 * 1024 * 1024;
 pub const ARTICLE_MAX_TOTAL_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 pub const ARTICLE_MAX_SINGLE_IMAGE_BYTES: u64 = 2 * 1024 * 1024;
 pub const ARTICLE_MAX_IMAGES: usize = 25;
 pub const ARTICLE_MAX_REDIRECTS: usize = 5;
 
-const HTML_CONNECT_TIMEOUT_SECS: u64 = 10;
-const HTML_REQUEST_TIMEOUT_SECS: u64 = 30;
+pub const WEB_ARTICLE_SOURCE_ADDON_PREFIX: &str = "web-article";
+pub const WEB_ARTICLE_WORDS_PER_MINUTE: usize = 200;
+
+pub(crate) const HTML_CONNECT_TIMEOUT_SECS: u64 = 10;
+pub(crate) const HTML_REQUEST_TIMEOUT_SECS: u64 = 30;
+const PDF_REQUEST_TIMEOUT_SECS: u64 = 90;
 const IMAGE_CONNECT_TIMEOUT_SECS: u64 = 5;
 const IMAGE_REQUEST_TIMEOUT_SECS: u64 = 8;
 const MAX_URL_LENGTH: usize = 4096;
 const MIN_READABLE_TEXT_CHARS: usize = 80;
+const FALLBACK_TRIGGER_TEXT_CHARS: usize = 150;
 const MAX_READABILITY_ELEMENTS: usize = 100_000;
 
 pub const ERR_INVALID_URL: &str = "ARTICLE_INVALID_URL";
@@ -131,6 +137,120 @@ pub fn validate_html_content_type(content_type: Option<&str>) -> Result<(), WebA
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebResourceKind {
+    Html,
+    Pdf,
+}
+
+/// Returns true when the byte buffer begins with a PDF `%PDF-` signature
+/// (tolerating optional leading UTF-8 BOM or ASCII whitespace per common PDF files).
+pub fn looks_like_pdf_bytes(bytes: &[u8]) -> bool {
+    let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let start = trimmed
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0C))
+        .unwrap_or(trimmed.len());
+    trimmed[start..].starts_with(b"%PDF-")
+}
+
+/// Classify a fetched web resource as HTML or direct PDF using `Content-Type`
+/// and/or leading `%PDF-` magic bytes.
+pub fn classify_web_resource_content_type(
+    content_type: Option<&str>,
+    sniffed_prefix: &[u8],
+) -> Result<WebResourceKind, WebArticleError> {
+    let media_type =
+        content_type.map(|raw| raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase());
+
+    match media_type.as_deref() {
+        Some("application/pdf" | "application/x-pdf") => Ok(WebResourceKind::Pdf),
+        Some("text/html" | "application/xhtml+xml" | "application/xhtml") => {
+            if looks_like_pdf_bytes(sniffed_prefix) {
+                Ok(WebResourceKind::Pdf)
+            } else {
+                Ok(WebResourceKind::Html)
+            }
+        }
+        Some("application/octet-stream" | "binary/octet-stream") | None => {
+            if looks_like_pdf_bytes(sniffed_prefix) {
+                Ok(WebResourceKind::Pdf)
+            } else {
+                Err(WebArticleError::new(
+                    ERR_UNSUPPORTED_CONTENT_TYPE,
+                    format!(
+                        "Unsupported Content-Type: {}",
+                        media_type.as_deref().unwrap_or("missing")
+                    ),
+                ))
+            }
+        }
+        Some(other) => {
+            if looks_like_pdf_bytes(sniffed_prefix) {
+                Ok(WebResourceKind::Pdf)
+            } else {
+                Err(WebArticleError::new(
+                    ERR_UNSUPPORTED_CONTENT_TYPE,
+                    format!("Unsupported Content-Type: {other}"),
+                ))
+            }
+        }
+    }
+}
+
+/// Count whitespace-delimited words in plain text.
+pub fn count_words(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+/// Estimate reading time in minutes at ~200 words/min (minimum 1 min for non-empty text).
+pub fn estimate_read_minutes_from_words(word_count: usize) -> Option<i32> {
+    if word_count == 0 {
+        return None;
+    }
+    let mins = word_count.div_ceil(WEB_ARTICLE_WORDS_PER_MINUTE).max(1);
+    Some(mins.min(i32::MAX as usize) as i32)
+}
+
+/// Encode web-article provenance + optional estimated reading minutes into the
+/// existing `books.source_addon_id` column (`"web-article"` or `"web-article:<mins>"`).
+pub fn encode_web_article_source_addon_id(estimated_read_minutes: Option<i32>) -> String {
+    match estimated_read_minutes {
+        Some(mins) if mins > 0 => format!("{WEB_ARTICLE_SOURCE_ADDON_PREFIX}:{mins}"),
+        _ => WEB_ARTICLE_SOURCE_ADDON_PREFIX.to_string(),
+    }
+}
+
+/// Decode web-article `(source_url, estimated_read_minutes)` from persisted
+/// `(source_addon_id, source_item_id)` columns without any schema migration.
+pub fn decode_web_article_meta(
+    source_addon_id: Option<&str>,
+    source_item_id: Option<&str>,
+) -> (Option<String>, Option<i32>) {
+    let Some(addon_id) = source_addon_id.map(str::trim) else {
+        return (None, None);
+    };
+    let is_web_article = addon_id == WEB_ARTICLE_SOURCE_ADDON_PREFIX
+        || addon_id.starts_with(&format!("{WEB_ARTICLE_SOURCE_ADDON_PREFIX}:"));
+    if !is_web_article {
+        return (None, None);
+    }
+
+    let estimated_minutes = addon_id
+        .strip_prefix(&format!("{WEB_ARTICLE_SOURCE_ADDON_PREFIX}:"))
+        .and_then(|raw| raw.parse::<i32>().ok())
+        .filter(|&mins| mins > 0);
+
+    let source_url = source_item_id
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .and_then(|raw| Url::parse(raw).ok())
+        .filter(|parsed| parsed.scheme() == "https")
+        .map(|parsed| parsed.to_string());
+
+    (source_url, estimated_minutes)
+}
+
 /// Enforce the streaming byte cap as chunks arrive without buffering past `max_bytes`.
 pub fn push_bounded_chunk(
     buf: &mut Vec<u8>,
@@ -218,13 +338,13 @@ fn build_hop_client(
     })
 }
 
-struct FetchedPayload {
-    final_url: Url,
-    content_type: Option<String>,
-    bytes: Vec<u8>,
+pub(crate) struct FetchedPayload {
+    pub(crate) final_url: Url,
+    pub(crate) content_type: Option<String>,
+    pub(crate) bytes: Vec<u8>,
 }
 
-async fn fetch_guarded_bytes(
+pub(crate) async fn fetch_guarded_bytes(
     initial_url: &str,
     accept_header: &str,
     max_bytes: u64,
@@ -299,6 +419,135 @@ async fn fetch_guarded_bytes(
     }
 }
 
+struct FetchedWebResourcePayload {
+    final_url: Url,
+    kind: WebResourceKind,
+    bytes: Vec<u8>,
+}
+
+async fn fetch_guarded_article_or_pdf(
+    initial_url: &str,
+) -> Result<FetchedWebResourcePayload, WebArticleError> {
+    let mut current = validate_article_url(initial_url)?;
+    let mut redirects_followed = 0usize;
+
+    loop {
+        let pinned = vet_article_target(&current).await?;
+        let client = build_hop_client(pinned, HTML_CONNECT_TIMEOUT_SECS, PDF_REQUEST_TIMEOUT_SECS)?;
+
+        let response = client
+            .get(current.as_str())
+            .header(
+                reqwest::header::ACCEPT,
+                "text/html,application/xhtml+xml;q=0.9,application/pdf;q=0.8,*/*;q=0.1",
+            )
+            .send()
+            .await
+            .map_err(|err| WebArticleError::new(ERR_NETWORK, format!("Request failed: {err}")))?;
+
+        let status = response.status();
+        if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+            if redirects_followed >= ARTICLE_MAX_REDIRECTS {
+                return Err(WebArticleError::new(ERR_NETWORK, "Too many redirects"));
+            }
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| {
+                    WebArticleError::new(ERR_NETWORK, "Redirect response missing Location header")
+                })?;
+            current = resolve_article_redirect(&current, location)?;
+            redirects_followed += 1;
+            continue;
+        }
+
+        if !status.is_success() {
+            return Err(WebArticleError::http_status(status.as_u16()));
+        }
+
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+
+        let media_type = content_type
+            .as_deref()
+            .map(|raw| raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase());
+
+        // Pre-validate declared Content-Type before streaming body bytes.
+        let mut resolved_kind: Option<WebResourceKind> = match media_type.as_deref() {
+            Some("application/pdf" | "application/x-pdf") => Some(WebResourceKind::Pdf),
+            Some("text/html" | "application/xhtml+xml" | "application/xhtml") => {
+                Some(WebResourceKind::Html)
+            }
+            // Allow sniffing first chunk for `%PDF-` magic bytes on generic/missing headers.
+            Some("application/octet-stream" | "binary/octet-stream") | None => None,
+            Some(other) => {
+                return Err(WebArticleError::new(
+                    ERR_UNSUPPORTED_CONTENT_TYPE,
+                    format!("Unsupported Content-Type: {other}"),
+                ));
+            }
+        };
+
+        let initial_cap = match resolved_kind {
+            Some(WebResourceKind::Html) => ARTICLE_MAX_HTML_BYTES,
+            Some(WebResourceKind::Pdf) | None => ARTICLE_MAX_PDF_BYTES,
+        };
+
+        if let Some(declared_len) = response.content_length() {
+            if declared_len > initial_cap {
+                return Err(WebArticleError::new(
+                    ERR_TOO_LARGE,
+                    format!("Declared content length {declared_len} exceeds {initial_cap} bytes"),
+                ));
+            }
+        }
+
+        let mut bytes = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|err| {
+                WebArticleError::new(ERR_NETWORK, format!("Stream failed: {err}"))
+            })?;
+            let current_cap = match resolved_kind {
+                Some(WebResourceKind::Html) => ARTICLE_MAX_HTML_BYTES,
+                Some(WebResourceKind::Pdf) | None => ARTICLE_MAX_PDF_BYTES,
+            };
+            push_bounded_chunk(&mut bytes, current_cap, &chunk)?;
+
+            if resolved_kind.is_none() && bytes.len() >= 8 {
+                let kind = classify_web_resource_content_type(content_type.as_deref(), &bytes)?;
+                resolved_kind = Some(kind);
+                if kind == WebResourceKind::Html && bytes.len() as u64 > ARTICLE_MAX_HTML_BYTES {
+                    return Err(WebArticleError::new(
+                        ERR_TOO_LARGE,
+                        format!(
+                            "Response exceeds maximum allowed size of {ARTICLE_MAX_HTML_BYTES} bytes"
+                        ),
+                    ));
+                }
+            }
+        }
+
+        let final_kind = match resolved_kind {
+            Some(kind) => kind,
+            None => classify_web_resource_content_type(content_type.as_deref(), &bytes)?,
+        };
+
+        if final_kind == WebResourceKind::Pdf && !looks_like_pdf_bytes(&bytes) {
+            return Err(WebArticleError::new(
+                ERR_UNSUPPORTED_CONTENT_TYPE,
+                "Response declared PDF content type but payload is not a valid PDF document",
+            ));
+        }
+
+        return Ok(FetchedWebResourcePayload { final_url: current, kind: final_kind, bytes });
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct SupplementalMeta {
     cover_image_url: Option<String>,
@@ -308,6 +557,132 @@ struct SupplementalMeta {
     site_name: Option<String>,
     published_time: Option<String>,
     language: Option<String>,
+    article_body: Option<String>,
+}
+
+fn json_ld_type_is_article(val: &serde_json::Value) -> bool {
+    match val {
+        serde_json::Value::String(s) => {
+            let short = s.rsplit('/').next().unwrap_or(s).trim().to_ascii_lowercase();
+            matches!(
+                short.as_str(),
+                "article"
+                    | "newsarticle"
+                    | "blogposting"
+                    | "techarticle"
+                    | "scholarlyarticle"
+                    | "reportagenewsarticle"
+                    | "analysisnewsarticle"
+                    | "opinionnewsarticle"
+                    | "reviewnewsarticle"
+                    | "liveblogposting"
+                    | "socialmediaposting"
+            )
+        }
+        serde_json::Value::Array(items) => items.iter().any(json_ld_type_is_article),
+        _ => false,
+    }
+}
+
+fn normalized_text_len(text: &str) -> usize {
+    let mut count = 0usize;
+    let mut in_ws = true;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            if !in_ws {
+                count += 1;
+                in_ws = true;
+            }
+        } else {
+            count += 1;
+            in_ws = false;
+        }
+    }
+    if in_ws && count > 0 {
+        count - 1
+    } else {
+        count
+    }
+}
+
+fn escape_html_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn article_body_to_html(body: &str) -> String {
+    let trimmed = body.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("<p") || lower.contains("<div") || lower.contains("<br") {
+        return trimmed.to_string();
+    }
+
+    let normalized = trimmed.replace("\r\n", "\n").replace('\r', "\n");
+    let paragraphs: Vec<String> = if normalized.contains("\n\n") {
+        normalized
+            .split("\n\n")
+            .map(|p| {
+                p.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+            })
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("<p>{}</p>", escape_html_text(&p)))
+            .collect()
+    } else {
+        normalized
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|p| format!("<p>{}</p>", escape_html_text(p)))
+            .collect()
+    };
+
+    if paragraphs.is_empty() {
+        format!("<p>{}</p>", escape_html_text(trimmed))
+    } else {
+        paragraphs.join("\n")
+    }
+}
+
+/// Extract an SSRF-validated HTTPS `<link rel="amphtml" href="...">` URL from HTML,
+/// returning `None` if absent, invalid, non-HTTPS, private/local, or equal to `base`.
+pub fn extract_amphtml_url(raw_html: &str, base: &Url) -> Option<Url> {
+    let doc = Document::from(raw_html);
+    for node in doc.select("link[rel][href]").iter() {
+        let Some(rel) = node.attr("rel") else {
+            continue;
+        };
+        let is_amp = rel.split_whitespace().any(|token| token.eq_ignore_ascii_case("amphtml"));
+        if !is_amp {
+            continue;
+        }
+        let Some(href) = node.attr("href") else {
+            continue;
+        };
+        let trimmed = href.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(joined) = base.join(trimmed) else {
+            continue;
+        };
+        let Ok(validated) = validate_article_url(joined.as_str()) else {
+            continue;
+        };
+        if validated.as_str() != base.as_str() {
+            return Some(validated);
+        }
+    }
+    None
 }
 
 fn resolve_optional_url(base: &Url, candidate: &str) -> Option<String> {
@@ -389,6 +764,17 @@ fn inspect_json_ld_value(value: &serde_json::Value, base: &Url, meta: &mut Suppl
                     meta.site_name = Some(pub_name);
                 }
             }
+            if map.get("@type").is_some_and(json_ld_type_is_article) {
+                if let Some(body) = map.get("articleBody").and_then(json_ld_string) {
+                    let is_longer = meta
+                        .article_body
+                        .as_deref()
+                        .is_none_or(|prev| normalized_text_len(&body) > normalized_text_len(prev));
+                    if is_longer {
+                        meta.article_body = Some(body);
+                    }
+                }
+            }
         }
         _ => {}
     }
@@ -450,6 +836,23 @@ fn extract_supplemental_metadata(html: &str, base: &Url) -> SupplementalMeta {
         }
     }
 
+    if meta.title.is_none() {
+        let doc_title = doc.select("title").text();
+        let trimmed = doc_title.trim();
+        if !trimmed.is_empty() {
+            meta.title = Some(trimmed.to_string());
+        }
+    }
+
+    if meta.language.is_none() {
+        if let Some(lang) = doc.select("html").attr("lang") {
+            let trimmed = lang.trim();
+            if !trimmed.is_empty() {
+                meta.language = Some(trimmed.to_string());
+            }
+        }
+    }
+
     meta
 }
 
@@ -474,44 +877,14 @@ pub struct ExtractedWebArticle {
     pub published_time: Option<String>,
     pub sanitized_html: String,
     pub text_len: usize,
+    pub word_count: usize,
+    pub estimated_read_minutes: Option<i32>,
     pub cover_image_url: Option<String>,
     pub inline_image_urls: Vec<String>,
 }
 
-/// Extract readable article HTML, metadata, cover candidate, and inline image URLs
-/// from raw HTML offline (no network I/O).
-pub fn extract_article_from_html(
-    raw_html: &str,
-    source_url: &Url,
-) -> Result<ExtractedWebArticle, WebArticleError> {
-    let supplemental = extract_supplemental_metadata(raw_html, source_url);
-
-    let config = ReadabilityConfig {
-        max_elements_to_parse: MAX_READABILITY_ELEMENTS,
-        ..ReadabilityConfig::default()
-    };
-    let mut readability = Readability::new(raw_html, Some(source_url.as_str()), Some(config))
-        .map_err(|err| WebArticleError::new(ERR_INVALID_URL, err.to_string()))?;
-
-    let article = readability.parse().map_err(|_| {
-        WebArticleError::new(
-            ERR_EMPTY_CONTENT,
-            "No readable article content could be extracted from this page",
-        )
-    })?;
-
-    let plain_len = article.text_content.chars().filter(|c| !c.is_whitespace()).count();
-    if plain_len < MIN_READABLE_TEXT_CHARS {
-        return Err(WebArticleError::new(
-            ERR_EMPTY_CONTENT,
-            "Extracted article content is too short or empty",
-        ));
-    }
-
-    let sanitized_html = sanitize_article_html(article.content.as_ref());
-
-    // Collect unique HTTPS inline image URLs in document order (capped to ARTICLE_MAX_IMAGES).
-    let content_doc = Document::from(sanitized_html.as_str());
+fn collect_inline_image_urls(sanitized_html: &str, source_url: &Url) -> Vec<String> {
+    let content_doc = Document::from(sanitized_html);
     let mut seen_urls = HashSet::new();
     let mut inline_image_urls = Vec::new();
     for img in content_doc.select("img[src]").iter() {
@@ -531,6 +904,99 @@ pub fn extract_article_from_html(
             }
         }
     }
+    inline_image_urls
+}
+
+fn build_json_ld_fallback_article(
+    supplemental: SupplementalMeta,
+    source_url: &Url,
+) -> Option<ExtractedWebArticle> {
+    let body = supplemental.article_body?;
+    let plain_len = normalized_text_len(&body);
+    if plain_len < MIN_READABLE_TEXT_CHARS {
+        return None;
+    }
+
+    let raw_html = article_body_to_html(&body);
+    let sanitized_html = sanitize_article_html(&raw_html);
+    let plain_text = Document::from(sanitized_html.as_str()).select("body").text();
+    let word_count = count_words(if plain_text.trim().is_empty() { &body } else { &plain_text });
+    let estimated_read_minutes = estimate_read_minutes_from_words(word_count);
+    let inline_image_urls = collect_inline_image_urls(&sanitized_html, source_url);
+
+    let title = supplemental
+        .title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| source_url.host_str().unwrap_or("Untitled Article").to_string());
+
+    let site_name = supplemental
+        .site_name
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| source_url.host_str().map(str::to_string));
+
+    Some(ExtractedWebArticle {
+        source_url: source_url.to_string(),
+        title,
+        author: supplemental.author,
+        site_name,
+        language: supplemental.language,
+        description: supplemental.description,
+        published_time: supplemental.published_time,
+        sanitized_html,
+        text_len: plain_len,
+        word_count,
+        estimated_read_minutes,
+        cover_image_url: supplemental.cover_image_url,
+        inline_image_urls,
+    })
+}
+
+/// Extract readable article HTML, metadata, cover candidate, and inline image URLs
+/// from raw HTML offline (no network I/O).
+///
+/// Falls back to JSON-LD `articleBody` (`Article` / `NewsArticle` / `BlogPosting`)
+/// when `dom_smoothie` yields empty or `< 150` chars of readable content.
+pub fn extract_article_from_html(
+    raw_html: &str,
+    source_url: &Url,
+) -> Result<ExtractedWebArticle, WebArticleError> {
+    let supplemental = extract_supplemental_metadata(raw_html, source_url);
+
+    let config = ReadabilityConfig {
+        max_elements_to_parse: MAX_READABILITY_ELEMENTS,
+        ..ReadabilityConfig::default()
+    };
+    let mut readability = Readability::new(raw_html, Some(source_url.as_str()), Some(config))
+        .map_err(|err| WebArticleError::new(ERR_INVALID_URL, err.to_string()))?;
+
+    let parsed_article = readability.parse().ok();
+    let readability_len = parsed_article
+        .as_ref()
+        .map(|article| normalized_text_len(article.text_content.as_ref()))
+        .unwrap_or(0);
+
+    // If Readability yielded empty or < 150 chars, try JSON-LD `articleBody` first.
+    if readability_len < FALLBACK_TRIGGER_TEXT_CHARS {
+        if let Some(fallback) = build_json_ld_fallback_article(supplemental.clone(), source_url) {
+            if fallback.text_len > readability_len {
+                return Ok(fallback);
+            }
+        }
+    }
+
+    let Some(article) = parsed_article.filter(|_| readability_len >= MIN_READABLE_TEXT_CHARS)
+    else {
+        return Err(WebArticleError::new(
+            ERR_EMPTY_CONTENT,
+            "No readable article content could be extracted from this page",
+        ));
+    };
+    let plain_len = readability_len;
+
+    let sanitized_html = sanitize_article_html(article.content.as_ref());
+    let word_count = count_words(article.text_content.as_ref());
+    let estimated_read_minutes = estimate_read_minutes_from_words(word_count);
+    let inline_image_urls = collect_inline_image_urls(&sanitized_html, source_url);
 
     let title = {
         let t = article.title.trim();
@@ -545,12 +1011,14 @@ pub fn extract_article_from_html(
 
     let author = article
         .byline
+        .as_ref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or(supplemental.author);
 
     let site_name = article
         .site_name
+        .as_ref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or(supplemental.site_name)
@@ -558,18 +1026,21 @@ pub fn extract_article_from_html(
 
     let language = article
         .lang
+        .as_ref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or(supplemental.language);
 
     let description = article
         .excerpt
+        .as_ref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or(supplemental.description);
 
     let published_time = article
         .published_time
+        .as_ref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .or(supplemental.published_time);
@@ -590,9 +1061,46 @@ pub fn extract_article_from_html(
         published_time,
         sanitized_html,
         text_len: plain_len,
+        word_count,
+        estimated_read_minutes,
         cover_image_url,
         inline_image_urls,
     })
+}
+
+/// Extract article from HTML, falling back to fetching `<link rel="amphtml">` via
+/// `fetch_amp_html` when primary extraction (Readability + JSON-LD) yields empty or `< 150` chars.
+async fn extract_article_with_amp_fallback<F, Fut>(
+    raw_html: &str,
+    canonical_url: &Url,
+    fetch_amp_html: F,
+) -> Result<ExtractedWebArticle, WebArticleError>
+where
+    F: FnOnce(Url) -> Fut,
+    Fut: std::future::Future<Output = Result<(Url, String), WebArticleError>>,
+{
+    match extract_article_from_html(raw_html, canonical_url) {
+        Ok(extracted) if extracted.text_len >= FALLBACK_TRIGGER_TEXT_CHARS => Ok(extracted),
+        primary_result => {
+            let Some(amp_url) = extract_amphtml_url(raw_html, canonical_url) else {
+                return primary_result;
+            };
+            let Ok((final_amp_url, amp_html)) = fetch_amp_html(amp_url).await else {
+                return primary_result;
+            };
+            match extract_article_from_html(&amp_html, &final_amp_url) {
+                Ok(mut amp_extracted) => {
+                    // Preserve canonical source URL so "Open original source" links to the main page.
+                    amp_extracted.source_url = canonical_url.to_string();
+                    match primary_result {
+                        Ok(primary) if primary.text_len >= amp_extracted.text_len => Ok(primary),
+                        _ => Ok(amp_extracted),
+                    }
+                }
+                Err(_) => primary_result,
+            }
+        }
+    }
 }
 
 /// Detect supported raster image media type from Content-Type header or magic bytes.
@@ -646,26 +1154,44 @@ async fn try_download_image(url: &str, max_bytes: u64) -> Option<WebArticleImage
     })
 }
 
-/// Full pipeline: fetch public HTTPS web page, extract article, optionally download
-/// bounded offline images (non-fatal on failure), and build `WebArticleInput` ready
-/// for `epub_packager::package_web_article_to_epub`.
-pub async fn fetch_and_extract_web_article(
-    raw_url: &str,
+#[derive(Debug, Clone)]
+pub struct DirectPdfArticle {
+    pub source_url: String,
+    pub title: String,
+    pub site_name: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub enum FetchedWebResource {
+    Article { input: Box<WebArticleInput>, word_count: usize, estimated_read_minutes: Option<i32> },
+    Pdf(DirectPdfArticle),
+}
+
+fn infer_pdf_title_from_url(url: &Url) -> String {
+    let segment = url
+        .path_segments()
+        .and_then(|mut segments| segments.rfind(|s| !s.is_empty()))
+        .unwrap_or("");
+    let decoded = segment.replace("%20", " ").replace(['_', '-'], " ");
+    let trimmed = decoded.trim();
+    let without_ext =
+        if trimmed.len() > 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".pdf") {
+            trimmed[..trimmed.len() - 4].trim()
+        } else {
+            trimmed
+        };
+    if without_ext.is_empty() {
+        url.host_str().unwrap_or("Web PDF").to_string()
+    } else {
+        without_ext.to_string()
+    }
+}
+
+async fn download_article_images(
+    extracted: &ExtractedWebArticle,
     include_images: bool,
-) -> Result<WebArticleInput, WebArticleError> {
-    let payload = fetch_guarded_bytes(
-        raw_url,
-        "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
-        ARTICLE_MAX_HTML_BYTES,
-        HTML_CONNECT_TIMEOUT_SECS,
-        HTML_REQUEST_TIMEOUT_SECS,
-        true,
-    )
-    .await?;
-
-    let html = decode_text_bytes(&payload.bytes);
-    let extracted = extract_article_from_html(&html, &payload.final_url)?;
-
+) -> (Vec<WebArticleImage>, Option<WebArticleImage>) {
     let mut downloaded_by_url: HashMap<String, WebArticleImage> = HashMap::new();
     let mut total_image_bytes: u64 = 0;
     let mut cover: Option<WebArticleImage> = None;
@@ -709,18 +1235,81 @@ pub async fn fetch_and_extract_web_article(
         .filter_map(|u| downloaded_by_url.get(u).cloned())
         .collect();
 
-    Ok(WebArticleInput {
-        source_url: extracted.source_url,
-        title: extracted.title,
-        author: extracted.author,
-        site_name: extracted.site_name,
-        language: extracted.language,
-        description: extracted.description,
-        published_time: extracted.published_time,
-        body_html: extracted.sanitized_html,
-        images,
-        cover,
+    (images, cover)
+}
+
+/// Full pipeline: fetch public HTTPS web page or direct `.pdf` URL, extract article
+/// (with Readability -> JSON-LD `articleBody` -> `<link rel="amphtml">` fallback),
+/// optionally download bounded offline images (non-fatal on failure), and return
+/// either an extracted EPUB-ready article or direct PDF bytes.
+pub async fn fetch_and_extract_web_resource(
+    raw_url: &str,
+    include_images: bool,
+) -> Result<FetchedWebResource, WebArticleError> {
+    let payload = fetch_guarded_article_or_pdf(raw_url).await?;
+
+    if payload.kind == WebResourceKind::Pdf {
+        let title = infer_pdf_title_from_url(&payload.final_url);
+        let site_name = payload.final_url.host_str().map(str::to_string);
+        return Ok(FetchedWebResource::Pdf(DirectPdfArticle {
+            source_url: payload.final_url.to_string(),
+            title,
+            site_name,
+            bytes: payload.bytes,
+        }));
+    }
+
+    let html = decode_text_bytes(&payload.bytes);
+    let extracted =
+        extract_article_with_amp_fallback(&html, &payload.final_url, |amp_url| async move {
+            let amp_payload = fetch_guarded_bytes(
+                amp_url.as_str(),
+                "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
+                ARTICLE_MAX_HTML_BYTES,
+                HTML_CONNECT_TIMEOUT_SECS,
+                HTML_REQUEST_TIMEOUT_SECS,
+                true,
+            )
+            .await?;
+            let amp_html = decode_text_bytes(&amp_payload.bytes);
+            Ok((amp_payload.final_url, amp_html))
+        })
+        .await?;
+
+    let (images, cover) = download_article_images(&extracted, include_images).await;
+    let word_count = extracted.word_count;
+    let estimated_read_minutes = extracted.estimated_read_minutes;
+
+    Ok(FetchedWebResource::Article {
+        input: Box::new(WebArticleInput {
+            source_url: extracted.source_url,
+            title: extracted.title,
+            author: extracted.author,
+            site_name: extracted.site_name,
+            language: extracted.language,
+            description: extracted.description,
+            published_time: extracted.published_time,
+            body_html: extracted.sanitized_html,
+            images,
+            cover,
+        }),
+        word_count,
+        estimated_read_minutes,
     })
+}
+
+/// Full pipeline returning an EPUB-ready `WebArticleInput` (HTML pages only).
+pub async fn fetch_and_extract_web_article(
+    raw_url: &str,
+    include_images: bool,
+) -> Result<WebArticleInput, WebArticleError> {
+    match fetch_and_extract_web_resource(raw_url, include_images).await? {
+        FetchedWebResource::Article { input, .. } => Ok(*input),
+        FetchedWebResource::Pdf(_) => Err(WebArticleError::new(
+            ERR_UNSUPPORTED_CONTENT_TYPE,
+            "Expected an HTML article but received a PDF document",
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -1082,5 +1671,171 @@ mod tests {
         );
         assert_eq!(detect_raster_image_type(Some("image/png"), b"<html>404</html>"), None);
         assert_eq!(detect_raster_image_type(Some("image/svg+xml"), b"<svg></svg>"), None);
+    }
+
+    #[test]
+    fn classifies_direct_pdf_by_content_type_and_magic_bytes() {
+        assert_eq!(
+            classify_web_resource_content_type(Some("application/pdf"), b"%PDF-1.7\n").unwrap(),
+            WebResourceKind::Pdf
+        );
+        assert_eq!(
+            classify_web_resource_content_type(
+                Some("application/pdf; charset=binary"),
+                b"%PDF-1.4\n"
+            )
+            .unwrap(),
+            WebResourceKind::Pdf
+        );
+        assert_eq!(
+            classify_web_resource_content_type(
+                Some("application/octet-stream"),
+                b"  \n%PDF-1.5\n..."
+            )
+            .unwrap(),
+            WebResourceKind::Pdf
+        );
+        assert_eq!(
+            classify_web_resource_content_type(None, b"%PDF-2.0\n").unwrap(),
+            WebResourceKind::Pdf
+        );
+        assert_eq!(
+            classify_web_resource_content_type(
+                Some("text/html; charset=utf-8"),
+                b"<!DOCTYPE html>"
+            )
+            .unwrap(),
+            WebResourceKind::Html
+        );
+        assert_eq!(
+            classify_web_resource_content_type(Some("application/json"), b"{}").unwrap_err().code,
+            ERR_UNSUPPORTED_CONTENT_TYPE
+        );
+        assert!(!looks_like_pdf_bytes(b"<html><body>404 Not Found</body></html>"));
+        assert!(looks_like_pdf_bytes(b"%PDF-1.7\n%binary"));
+    }
+
+    #[test]
+    fn falls_back_to_json_ld_article_body_for_spa_pages() {
+        let spa_with_json_ld = r#"<!DOCTYPE html>
+<html lang="es">
+<head>
+  <title>Arquitectura de lectores offline</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "NewsArticle",
+    "headline": "Arquitectura de lectores offline",
+    "author": { "@type": "Person", "name": "Lucía Méndez" },
+    "publisher": { "@type": "Organization", "name": "Revista Bitácora" },
+    "datePublished": "2026-05-01T10:00:00Z",
+    "articleBody": "Cuando una aplicación moderna renderiza el cuerpo principal mediante JavaScript, el HTML inicial suele contener muy poco texto visible.\n\nSin embargo, muchos medios y blogs estructurados publican el texto íntegro dentro de un bloque JSON-LD con articleBody para indexación y accesibilidad.\n\nAprovechar este respaldo permite guardar artículos completos sin necesidad de ejecutar scripts remotos ni sacrificar seguridad."
+  }
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <noscript>Enable JavaScript.</noscript>
+</body>
+</html>"#;
+
+        let url = Url::parse("https://bitacora.example.com/arquitectura-offline").unwrap();
+        let extracted = extract_article_from_html(spa_with_json_ld, &url).unwrap();
+        assert_eq!(extracted.title, "Arquitectura de lectores offline");
+        assert_eq!(extracted.author.as_deref(), Some("Lucía Méndez"));
+        assert_eq!(extracted.site_name.as_deref(), Some("Revista Bitácora"));
+        assert!(extracted.sanitized_html.contains("respaldo permite guardar artículos completos"));
+        assert!(extracted.word_count >= 40);
+        assert_eq!(extracted.estimated_read_minutes, Some(1));
+    }
+
+    #[test]
+    fn extracts_amphtml_link_and_rejects_unsafe_amp_targets() {
+        let base = Url::parse("https://news.example.com/2026/story").unwrap();
+        let html_rel = r#"<!DOCTYPE html><html><head>
+            <link rel="amphtml" href="/amp/2026/story" />
+        </head><body><div id="app"></div></body></html>"#;
+        assert_eq!(
+            extract_amphtml_url(html_rel, &base).unwrap().as_str(),
+            "https://news.example.com/amp/2026/story"
+        );
+
+        let html_ssrf = r#"<!DOCTYPE html><html><head>
+            <link rel="amphtml" href="https://127.0.0.1/internal-amp" />
+        </head><body></body></html>"#;
+        assert_eq!(extract_amphtml_url(html_ssrf, &base), None);
+
+        let html_http = r#"<!DOCTYPE html><html><head>
+            <link rel="amphtml" href="http://news.example.com/amp/story" />
+        </head><body></body></html>"#;
+        assert_eq!(extract_amphtml_url(html_http, &base), None);
+    }
+
+    #[tokio::test]
+    async fn amphtml_fallback_recovers_article_and_preserves_canonical_source_url() {
+        let canonical = Url::parse("https://news.example.com/story").unwrap();
+        let spa_shell = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>SPA Story</title>
+  <link rel="amphtml" href="https://news.example.com/story/amp" />
+</head>
+<body><div id="root">Loading...</div></body>
+</html>"#;
+
+        let amp_page = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Recovered AMP Story</title>
+  <meta name="author" content="Ada Lovelace" />
+</head>
+<body>
+  <article>
+    <h1>Recovered AMP Story</h1>
+    <p>When a single-page application ships an empty shell to non-JavaScript clients, an alternate AMP document often holds the complete static article markup ready for extraction.</p>
+    <p>Fetching that AMP document through the exact same SSRF-guarded transport lets NEXO preserve the reading experience without weakening network boundaries.</p>
+  </article>
+</body>
+</html>"#;
+
+        let extracted =
+            extract_article_with_amp_fallback(spa_shell, &canonical, |amp_url| async move {
+                assert_eq!(amp_url.as_str(), "https://news.example.com/story/amp");
+                Ok((amp_url, amp_page.to_string()))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(extracted.title, "Recovered AMP Story");
+        assert_eq!(extracted.author.as_deref(), Some("Ada Lovelace"));
+        assert_eq!(extracted.source_url, "https://news.example.com/story");
+        assert!(extracted.sanitized_html.contains("exact same SSRF-guarded transport"));
+    }
+
+    #[test]
+    fn reading_time_and_web_article_metadata_round_trip() {
+        assert_eq!(estimate_read_minutes_from_words(0), None);
+        assert_eq!(estimate_read_minutes_from_words(50), Some(1));
+        assert_eq!(estimate_read_minutes_from_words(200), Some(1));
+        assert_eq!(estimate_read_minutes_from_words(201), Some(2));
+        assert_eq!(estimate_read_minutes_from_words(1000), Some(5));
+
+        let encoded = encode_web_article_source_addon_id(Some(6));
+        assert_eq!(encoded, "web-article:6");
+        let (url, mins) =
+            decode_web_article_meta(Some(&encoded), Some("https://example.com/essay"));
+        assert_eq!(url.as_deref(), Some("https://example.com/essay"));
+        assert_eq!(mins, Some(6));
+
+        // Non-web-article addon rows must decode to (None, None).
+        assert_eq!(
+            decode_web_article_meta(Some("org.example.gutendex"), Some("gutenberg:1342")),
+            (None, None)
+        );
+        // Non-HTTPS URLs are rejected even for web-article rows.
+        assert_eq!(
+            decode_web_article_meta(Some("web-article:3"), Some("http://insecure.example.com")),
+            (None, Some(3))
+        );
     }
 }

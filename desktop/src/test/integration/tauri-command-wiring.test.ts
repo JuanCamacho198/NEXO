@@ -70,4 +70,14 @@ describe('tauri command wiring compatibility', () => {
     expect(webArticleRs.includes(`pub async fn ${symbol}`)).toBe(true);
     expect(commandMod.includes('pub use web_article::*;')).toBe(true);
   });
+
+  it('registers fetchRssFeed end-to-end', () => {
+    const mainRs = readFileSync(resolve(root, 'main.rs'), 'utf8');
+    const commandMod = readFileSync(resolve(root, 'commands/mod.rs'), 'utf8');
+    const rssFeedRs = readFileSync(resolve(root, 'commands/rss_feed.rs'), 'utf8');
+    const symbol = 'fetchRssFeed';
+    expect(mainRs.includes(`commands::${symbol}`)).toBe(true);
+    expect(rssFeedRs.includes(`pub async fn ${symbol}`)).toBe(true);
+    expect(commandMod.includes('pub use rss_feed::*;')).toBe(true);
+  });
 });

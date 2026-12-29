@@ -266,4 +266,58 @@ class HighlightExportTest {
             HighlightExporter.suggestedFileName(multi, HighlightExportFormat.PLAIN_TEXT),
         )
     }
+
+    @Test
+    fun `markdown export includes source domain link for web articles and ignores unsafe urls`() {
+        val articleBook =
+            ExportableBookHighlights(
+                bookTitle = "Why Offline Reading Matters",
+                author = "Ada Lovelace",
+                highlights = listOf(sampleItem1),
+                sourceUrl = "https://www.journal.example.com/posts/offline-reading",
+            )
+        val unsafeBook =
+            ExportableBookHighlights(
+                bookTitle = "Unsafe",
+                author = null,
+                highlights = listOf(sampleItem2),
+                sourceUrl = "javascript:alert(1)",
+            )
+
+        val singleMd =
+            HighlightExporter.format(
+                books = listOf(articleBook),
+                options = HighlightExportOptions(format = HighlightExportFormat.MARKDOWN),
+                labels = spanishLabels,
+                exportDate = "2026-04-20",
+            )
+        assertTrue(
+            singleMd.contains(
+                "Fuente: [journal.example.com](https://www.journal.example.com/posts/offline-reading)",
+            ),
+        )
+
+        val multiMd =
+            HighlightExporter.format(
+                books = listOf(articleBook, unsafeBook),
+                options = HighlightExportOptions(format = HighlightExportFormat.MARKDOWN),
+                labels = spanishLabels,
+                exportDate = "2026-04-20",
+            )
+        assertTrue(
+            multiMd.contains(
+                "Fuente: [journal.example.com](https://www.journal.example.com/posts/offline-reading)",
+            ),
+        )
+        assertFalse(multiMd.contains("javascript:alert(1)"))
+
+        val singleTxt =
+            HighlightExporter.format(
+                books = listOf(articleBook),
+                options = HighlightExportOptions(format = HighlightExportFormat.PLAIN_TEXT),
+                labels = spanishLabels,
+                exportDate = "2026-04-20",
+            )
+        assertTrue(singleTxt.contains("Fuente: https://www.journal.example.com/posts/offline-reading"))
+    }
 }

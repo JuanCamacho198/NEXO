@@ -1095,6 +1095,8 @@ mod tests {
                 source_addon_id: None,
                 source_item_id: None,
                 isbn13: None,
+                source_url: None,
+                estimated_read_minutes: None,
             },
         )
         .unwrap();

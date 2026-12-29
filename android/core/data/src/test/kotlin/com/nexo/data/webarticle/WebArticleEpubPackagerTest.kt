@@ -163,6 +163,149 @@ class WebArticleEpubPackagerTest {
             val epubFile = File(requestSlot.captured.sourcePath)
             assertTrue("Persisted EPUB file should exist", epubFile.exists())
             assertTrue(epubFile.parentFile?.name == "user-42")
+            assertEquals("https://journal.example.com/posts/offline-reading", requestSlot.captured.sourceItemId)
+            assertTrue(requestSlot.captured.sourceAddonId?.startsWith("web-article:") == true)
+        }
+
+    @Test
+    fun `repository imports direct PDF url via LibraryRepository importBookFromPdf`() =
+        runTest {
+            val pdfBytes = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF".toByteArray(Charsets.US_ASCII)
+            val fakeFetcher =
+                object : WebArticleFetcher {
+                    override suspend fun fetchHtml(url: String): FetchedHtmlPage = error("fetchHtml should not be called for direct PDF")
+
+                    override suspend fun fetchArticleOrPdf(url: String): FetchedWebResource =
+                        FetchedWebResource.Pdf(
+                            finalUrl = "https://arxiv.example.org/pdf/2604.01234.pdf",
+                            bytes = pdfBytes,
+                            contentType = "application/pdf",
+                            suggestedFileName = "attention_is_all_you_need.pdf",
+                        )
+
+                    override suspend fun fetchImage(
+                        url: String,
+                        maxBytes: Int,
+                    ): FetchedImageAsset? = null
+                }
+
+            val libraryRepository = mockk<LibraryRepository>()
+            val requestSlot = slot<BookImportRequest>()
+            val fileSlot = slot<File>()
+            coEvery { libraryRepository.importBookFromPdf(any(), capture(requestSlot), capture(fileSlot)) } answers {
+                val req = secondArg<BookImportRequest>()
+                Result.success(
+                    Book(
+                        id = "imported-pdf-1",
+                        title = req.fallbackTitle ?: "Untitled",
+                        author = null,
+                        coverPath = null,
+                        filePath = req.sourcePath,
+                        format = "pdf",
+                        sourceAddonId = req.sourceAddonId,
+                        sourceItemId = req.sourceItemId,
+                        updatedAtEpochMillis = 1L,
+                    ),
+                )
+            }
+
+            val booksDir = tempFolder.newFolder("books-pdf")
+            val repo =
+                WebArticleRepositoryImpl(
+                    fetcher = fakeFetcher,
+                    importEpubBookUseCase = ImportEpubBookUseCase(libraryRepository),
+                    booksDir = booksDir,
+                    libraryRepository = libraryRepository,
+                )
+
+            val result = repo.saveArticle("user-42", SaveWebArticleRequest("https://arxiv.example.org/pdf/2604.01234.pdf"))
+
+            assertTrue(result.isSuccess)
+            val savedBook = result.getOrThrow()
+            assertEquals("pdf", savedBook.format)
+            assertEquals("attention is all you need", savedBook.title)
+            assertEquals("web-article", requestSlot.captured.sourceAddonId)
+            assertEquals("https://arxiv.example.org/pdf/2604.01234.pdf", requestSlot.captured.sourceItemId)
+            assertTrue(fileSlot.captured.exists())
+            assertTrue(fileSlot.captured.name.endsWith(".pdf"))
+        }
+
+    @Test
+    fun `repository falls back to SSRF-safe amphtml refetch when primary SPA html has no content`() =
+        runTest {
+            val primaryHtml =
+                """
+                <!DOCTYPE html>
+                <html>
+                  <head>
+                    <title>SPA Shell</title>
+                    <link rel="amphtml" href="/amp/offline-reading" />
+                  </head>
+                  <body><div id="root"></div></body>
+                </html>
+                """.trimIndent()
+            val ampHtml = loadFixture("blog_post_jsonld.html")
+            val fetchedAmpUrls = mutableListOf<String>()
+
+            val fakeFetcher =
+                object : WebArticleFetcher {
+                    override suspend fun fetchArticleOrPdf(url: String): FetchedWebResource =
+                        FetchedWebResource.Html(
+                            finalUrl = "https://journal.example.com/posts/offline-reading",
+                            html = primaryHtml,
+                            contentType = "text/html",
+                        )
+
+                    override suspend fun fetchHtml(url: String): FetchedHtmlPage {
+                        fetchedAmpUrls.add(url)
+                        return FetchedHtmlPage(
+                            finalUrl = url,
+                            html = ampHtml,
+                            contentType = "text/html",
+                        )
+                    }
+
+                    override suspend fun fetchImage(
+                        url: String,
+                        maxBytes: Int,
+                    ): FetchedImageAsset? = null
+                }
+
+            val libraryRepository = mockk<LibraryRepository>()
+            val requestSlot = slot<BookImportRequest>()
+            coEvery { libraryRepository.importBookFromEpub(any(), capture(requestSlot), any()) } answers {
+                val req = secondArg<BookImportRequest>()
+                Result.success(
+                    Book(
+                        id = "imported-amp-1",
+                        title = req.fallbackTitle ?: "Untitled",
+                        author = "Ada Lovelace",
+                        coverPath = null,
+                        filePath = req.sourcePath,
+                        format = "epub",
+                        sourceAddonId = req.sourceAddonId,
+                        sourceItemId = req.sourceItemId,
+                        updatedAtEpochMillis = 1L,
+                    ),
+                )
+            }
+
+            val booksDir = tempFolder.newFolder("books-amp")
+            val repo =
+                WebArticleRepositoryImpl(
+                    fetcher = fakeFetcher,
+                    importEpubBookUseCase = ImportEpubBookUseCase(libraryRepository),
+                    booksDir = booksDir,
+                    libraryRepository = libraryRepository,
+                )
+
+            val result = repo.saveArticle("user-42", SaveWebArticleRequest("https://journal.example.com/posts/offline-reading"))
+
+            assertTrue(result.isSuccess)
+            assertEquals(listOf("https://journal.example.com/amp/offline-reading"), fetchedAmpUrls)
+            assertEquals("Why Offline Reading Matters", result.getOrThrow().title)
+            // Canonical article URL is preserved as sourceItemId.
+            assertEquals("https://journal.example.com/posts/offline-reading", requestSlot.captured.sourceItemId)
         }
 
     private fun readAllEntries(epubBytes: ByteArray): LinkedHashMap<String, String> {

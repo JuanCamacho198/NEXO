@@ -233,6 +233,7 @@
   open={libraryState.isSaveWebArticleOpen}
   onClose={() => libraryState.closeSaveWebArticleModal()}
   onSave={(input) => libraryState.importWebArticle(input)}
+  onFetchFeed={(url) => libraryState.fetchRssFeed(url)}
   onImported={async (book) => {
     libraryState.closeSaveWebArticleModal();
     await appState.loadLibrary();

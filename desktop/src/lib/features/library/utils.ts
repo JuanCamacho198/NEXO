@@ -69,7 +69,7 @@ export type ShelfBook = LibraryBookDto & {
   filePath: string;
 };
 
-export type ShelfFilter = 'all' | 'reading' | 'pending' | 'completed' | 'favorites';
+export type ShelfFilter = 'all' | 'reading' | 'pending' | 'completed' | 'favorites' | 'articles';
 // `author` and `file_size` are not offered by the visible sort control; they
 // exist so a `sort:` token can reach the same engine (see useLibraryShelf).
 export type ShelfSort = 'date_added' | 'last_read' | 'progress' | 'title' | 'author' | 'file_size';
@@ -81,6 +81,7 @@ export const FILTER_OPTIONS: Array<{ key: ShelfFilter; labelKey: MessageKey }> =
   { key: 'pending', labelKey: 'shelf.statusToRead' },
   { key: 'completed', labelKey: 'shelf.statusCompleted' },
   { key: 'favorites', labelKey: 'shelf.filterFavorites' },
+  { key: 'articles', labelKey: 'shelf.filterArticles' },
 ];
 
 export const SORT_OPTIONS: Array<{ key: ShelfSort; label: string }> = [

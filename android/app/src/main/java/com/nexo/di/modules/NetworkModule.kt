@@ -100,6 +100,8 @@ import com.nexo.data.sync.DictionarySyncService
 import com.nexo.data.update.AndroidUpdateNetworkGate
 import com.nexo.data.update.UpdateFeedService
 import com.nexo.data.webarticle.KtorWebArticleFetcher
+import com.nexo.data.webarticle.RssFeedRepositoryImpl
+import com.nexo.data.webarticle.RssFeedsStore
 import com.nexo.data.webarticle.WebArticleFetcher
 import com.nexo.data.webarticle.WebArticleRepositoryImpl
 import com.nexo.di.createInstallDeepLinkController
@@ -114,6 +116,7 @@ import com.nexo.domain.repository.EmailCodeAuth
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.sync.OutboxDrainScheduler
 import com.nexo.domain.usecase.ImportEpubBookUseCase
+import com.nexo.domain.webarticle.RssFeedRepository
 import com.nexo.domain.webarticle.SaveWebArticleUseCase
 import com.nexo.domain.webarticle.WebArticleRepository
 import com.nexo.presentation.navigation.CollectionInstallController
@@ -1231,11 +1234,13 @@ object NetworkModule {
         @ApplicationContext context: Context,
         fetcher: WebArticleFetcher,
         importEpubBookUseCase: ImportEpubBookUseCase,
+        libraryRepository: com.nexo.domain.repository.LibraryRepository,
     ): WebArticleRepository =
         WebArticleRepositoryImpl(
             fetcher = fetcher,
             importEpubBookUseCase = importEpubBookUseCase,
             booksDir = java.io.File(context.filesDir, "books"),
+            libraryRepository = libraryRepository,
         )
 
     @Provides
@@ -1243,4 +1248,21 @@ object NetworkModule {
     fun provideSaveWebArticleUseCase(
         webArticleRepository: WebArticleRepository,
     ): SaveWebArticleUseCase = SaveWebArticleUseCase(webArticleRepository = webArticleRepository)
+
+    @Provides
+    @Singleton
+    fun provideRssFeedsStore(
+        @ApplicationContext context: Context,
+    ): RssFeedsStore = RssFeedsStore(context)
+
+    @Provides
+    @Singleton
+    fun provideRssFeedRepository(
+        fetcher: WebArticleFetcher,
+        store: RssFeedsStore,
+    ): RssFeedRepository =
+        RssFeedRepositoryImpl(
+            fetcher = fetcher,
+            store = store,
+        )
 }

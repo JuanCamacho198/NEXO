@@ -232,3 +232,32 @@ export function mapWebArticleError(error: unknown): WebArticleErrorMessage {
       return { key: 'library.webArticle.error.generic' };
   }
 }
+
+export function mapRssFeedError(error: unknown): WebArticleErrorMessage {
+  const code = (error as MaybeCommandError | null | undefined)?.commandError?.code;
+  if (!code) {
+    return { key: 'library.webArticle.rss.error.generic' };
+  }
+
+  if (code.startsWith('RSS_HTTP_')) {
+    const status = code.slice('RSS_HTTP_'.length);
+    return { key: 'library.webArticle.error.httpStatus', params: { status } };
+  }
+
+  switch (code) {
+    case 'RSS_INVALID_URL':
+      return { key: 'library.webArticle.error.invalidUrl' };
+    case 'RSS_HTTPS_REQUIRED':
+      return { key: 'library.webArticle.error.httpsRequired' };
+    case 'RSS_BLOCKED_ADDRESS':
+      return { key: 'library.webArticle.error.blockedAddress' };
+    case 'RSS_TOO_LARGE':
+      return { key: 'library.webArticle.rss.error.tooLarge' };
+    case 'RSS_PARSE_ERROR':
+      return { key: 'library.webArticle.rss.error.parseError' };
+    case 'RSS_NETWORK':
+      return { key: 'library.webArticle.rss.error.network' };
+    default:
+      return { key: 'library.webArticle.rss.error.generic' };
+  }
+}

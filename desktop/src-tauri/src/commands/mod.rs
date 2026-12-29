@@ -70,6 +70,7 @@ pub mod outbox;
 pub mod progress;
 pub mod reading_stats;
 pub mod reading_status;
+pub mod rss_feed;
 pub mod search;
 pub mod secrets;
 pub mod session;
@@ -143,6 +144,8 @@ pub use progress::*;
 #[allow(unused_imports)]
 pub use reading_stats::*;
 pub use reading_status::*;
+#[allow(unused_imports)]
+pub use rss_feed::*;
 #[allow(unused_imports)]
 pub use search::*;
 #[allow(unused_imports)]

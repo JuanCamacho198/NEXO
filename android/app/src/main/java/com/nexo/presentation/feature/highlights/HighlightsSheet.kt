@@ -95,6 +95,7 @@ fun HighlightsSheet(
     chapters: List<ChapterLocation> = emptyList(),
     bookTitle: String = "",
     bookAuthor: String? = null,
+    bookSourceUrl: String? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -219,7 +220,7 @@ fun HighlightsSheet(
         val exportPageTemplate = stringResource(com.nexo.ui.R.string.export_highlights_page_label)
         val fallbackTitle = stringResource(com.nexo.ui.R.string.export_highlights_default_title)
         val exportableBook =
-            remember(groups, bookTitle, bookAuthor, exportColorLabels, exportChapterFormat, exportPageTemplate, fallbackTitle) {
+            remember(groups, bookTitle, bookAuthor, bookSourceUrl, exportColorLabels, exportChapterFormat, exportPageTemplate, fallbackTitle) {
                 var order = 0
                 val items =
                     groups.flatMap { group ->
@@ -246,6 +247,7 @@ fun HighlightsSheet(
                     bookTitle = bookTitle.takeIf { it.isNotBlank() } ?: fallbackTitle,
                     author = bookAuthor?.takeIf { it.isNotBlank() },
                     highlights = items,
+                    sourceUrl = bookSourceUrl,
                 )
             }
         ExportHighlightsBottomSheet(

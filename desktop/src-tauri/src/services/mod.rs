@@ -6,6 +6,7 @@ pub mod epub_packager;
 pub mod isbn;
 pub mod job_service;
 pub mod m4b_chapters;
+pub mod rss_feed;
 pub mod storage_stats;
 pub mod tts_models;
 pub mod tts_runtime;

@@ -14,6 +14,7 @@ import type {
   ScanFolderResult,
   CommandErrorDto,
 } from '$lib/shared/types';
+import type { RssFeedDto } from '$lib/shared/services/rss/RssFeedsStore';
 
 type Err = Error & { commandError?: CommandErrorDto };
 const err = (c: string, m: string, r: boolean): Err => {
@@ -103,6 +104,22 @@ export class MockLibraryAdapter implements LibraryPort {
       filePath: book.filePath,
     });
     return book;
+  }
+  async fetchRssFeed(url: string): Promise<RssFeedDto> {
+    const host = (() => {
+      try {
+        return new URL(url).hostname;
+      } catch {
+        return 'Mock Feed';
+      }
+    })();
+    return {
+      feedUrl: url,
+      title: host,
+      siteUrl: url,
+      description: null,
+      entries: [],
+    };
   }
   async upsertBook(b: UpsertBookInput): Promise<void> {
     this.#books.set(b.id, toLib(b));

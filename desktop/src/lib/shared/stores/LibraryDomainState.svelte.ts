@@ -17,6 +17,7 @@ import {
 } from './libraryCoverStrategy';
 import { handleRemoveBookFromDrive as removeFlow } from './libraryRemoveFlow';
 import type { BookDto, CollectionDto, LibraryBookDto, ReaderBook } from '$lib/shared/types';
+import type { RssFeedDto } from '$lib/shared/services/rss/RssFeedsStore';
 import { bookUserState } from '$lib/shared/services/BookUserStateService.svelte';
 import { enqueueBookMetadataPush } from '$lib/shared/sync/bookMetadataPush';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
@@ -211,6 +212,9 @@ class LibraryDomainState {
     const book = await this.libraryPort.importWebArticle(input);
     await this.loadLibrary();
     return book;
+  }
+  async fetchRssFeed(url: string): Promise<RssFeedDto> {
+    return this.libraryPort.fetchRssFeed(url);
   }
   async handleDeleteCover(book: Pick<LibraryBookDto, 'id'>): Promise<void> {
     await this.libraryPort.deleteBookCover(book.id);

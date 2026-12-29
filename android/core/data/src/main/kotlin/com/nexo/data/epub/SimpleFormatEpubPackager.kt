@@ -285,6 +285,9 @@ object SimpleFormatEpubPackager {
             document.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { source ->
                 appendLine("""    <dc:source>${escapeXml(source)}</dc:source>""")
             }
+            if (format == SimpleBookFormat.WEB) {
+                appendLine("""    <dc:subject>web-article</dc:subject>""")
+            }
             appendLine("""    <meta property="dcterms:modified">$modified</meta>""")
             appendLine("""    <meta name="nexo:source-format" content="${escapeXmlAttr(format.sourceTag)}"/>""")
             appendLine("""    <meta name="cover" content="cover-image"/>""")
