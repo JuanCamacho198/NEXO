@@ -14,6 +14,11 @@ sealed interface ReadingPosition {
         val pageIndex: Int,
     ) : ReadingPosition
 
+    /** A fixed comic page, stored as `cbzpage:N` with a **0-based** [pageIndex]. */
+    data class CbzPage(
+        val pageIndex: Int,
+    ) : ReadingPosition
+
     /** An EPUB CFI, stored verbatim (`epubcfi(...)`). */
     data class EpubCfi(
         val cfi: String,
@@ -38,6 +43,7 @@ sealed interface ReadingPosition {
     fun encode(): String =
         when (this) {
             is PdfPage -> "$PDF_PAGE_PREFIX$pageIndex"
+            is CbzPage -> "$CBZ_PAGE_PREFIX$pageIndex"
             is EpubCfi -> cfi
             is ReadiumHref -> "$READIUM_PREFIX$href"
             is AudioPosition -> "$AUDIO_PREFIX$trackIndex:$positionMs"
@@ -45,15 +51,22 @@ sealed interface ReadingPosition {
 
     companion object {
         private const val PDF_PAGE_PREFIX = "pdfpage:"
+        private const val CBZ_PAGE_PREFIX = "cbzpage:"
         private const val EPUB_CFI_PREFIX = "epubcfi("
         private const val READIUM_PREFIX = "readium:"
         private const val AUDIO_PREFIX = "audio:"
         private val AUDIO_POSITION_RE = Regex("^audio:([0-9]+):([0-9]+)$")
 
-        /** `null` for an unknown prefix, malformed audio, or a `pdfpage:` whose page is not an integer. */
+        /** `null` for an unknown prefix, malformed audio, or a page marker whose page is not a valid integer. */
         fun decode(stored: String): ReadingPosition? =
             when {
                 stored.startsWith(PDF_PAGE_PREFIX) -> stored.removePrefix(PDF_PAGE_PREFIX).toIntOrNull()?.let(::PdfPage)
+                stored.startsWith(CBZ_PAGE_PREFIX) ->
+                    stored
+                        .removePrefix(CBZ_PAGE_PREFIX)
+                        .toIntOrNull()
+                        ?.takeIf { it >= 0 }
+                        ?.let(::CbzPage)
                 stored.startsWith(EPUB_CFI_PREFIX) -> EpubCfi(stored)
                 stored.startsWith(READIUM_PREFIX) -> ReadiumHref(stored.removePrefix(READIUM_PREFIX))
                 stored.startsWith(AUDIO_PREFIX) -> decodeAudioPosition(stored)

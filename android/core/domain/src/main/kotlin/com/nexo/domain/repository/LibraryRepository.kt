@@ -40,6 +40,12 @@ interface LibraryRepository {
         file: java.io.File,
     ): Result<Book>
 
+    suspend fun importBookFromCbz(
+        userId: String,
+        request: BookImportRequest,
+        file: File,
+    ): Result<Book> = Result.failure(UnsupportedOperationException("CBZ import unavailable"))
+
     suspend fun deleteBook(
         bookId: String,
         userId: String,

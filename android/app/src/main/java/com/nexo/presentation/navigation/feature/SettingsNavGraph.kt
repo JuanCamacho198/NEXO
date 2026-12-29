@@ -17,6 +17,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
+import com.nexo.data.remote.catalog.CustomOpdsDataSource
+import com.nexo.data.remote.catalog.CustomOpdsStore
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.sync.DriveColdBackupService
 import com.nexo.data.repository.ReadingGoalRepository
@@ -46,6 +48,7 @@ import com.nexo.presentation.screen.SettingsScreen
 import com.nexo.presentation.screen.settings.AddonManagementRoute
 import com.nexo.presentation.screen.settings.LicensesScreen
 import com.nexo.presentation.screen.settings.PrivacyPolicyScreen
+import com.nexo.presentation.screen.settings.SettingsOpdsScreen
 import com.nexo.presentation.screen.settings.TermsScreen
 import com.nexo.presentation.screen.settings.UpdatesRoute
 import com.nexo.presentation.viewmodel.AuthViewModel
@@ -95,6 +98,8 @@ fun NavGraphBuilder.settingsGraph(
     onAppThemeModeChanged: (ThemeMode) -> Unit,
     contentPadding: PaddingValues,
     updateViewModel: UpdateViewModel,
+    customOpdsStore: CustomOpdsStore? = null,
+    customOpdsDataSource: CustomOpdsDataSource? = null,
     onSubPageOpenChange: (Boolean) -> Unit = {},
 ) {
     composable(
@@ -188,6 +193,9 @@ fun NavGraphBuilder.settingsGraph(
             onNavigateToAddons = {
                 navController.navigate(NexoDestination.SettingsAddons.route)
             },
+            onNavigateToOpds = {
+                navController.navigate(NexoDestination.SettingsOpds.route)
+            },
             onNavigateToUpdates = {
                 navController.navigate(NexoDestination.SettingsUpdates.route)
             },
@@ -237,6 +245,20 @@ fun NavGraphBuilder.settingsGraph(
                     navController.navigate(addonCapabilitiesRoute(addonId))
                 },
             )
+        }
+    }
+
+    composable(route = NexoDestination.SettingsOpds.route) {
+        if (customOpdsStore != null && customOpdsDataSource != null) {
+            StatusBarInset {
+                SettingsOpdsScreen(
+                    store = customOpdsStore,
+                    dataSource = customOpdsDataSource,
+                    libraryRepository = libraryRepository,
+                    activeUser = activeUserProvider,
+                    onBack = { navController.popBackStack() },
+                )
+            }
         }
     }
 

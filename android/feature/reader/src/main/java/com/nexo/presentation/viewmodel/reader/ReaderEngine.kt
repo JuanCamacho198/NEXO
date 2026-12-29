@@ -18,6 +18,9 @@ enum class ReaderEngine {
 
     /** A Readium `Publication` with a reading order, searched through Readium's search service. */
     READIUM,
+
+    /** Native Compose image viewer for `.cbz` comic/manga archives backed by Coil 3. */
+    CBZ,
 }
 
 val BookFormat.readerEngine: ReaderEngine
@@ -25,5 +28,6 @@ val BookFormat.readerEngine: ReaderEngine
         when (this) {
             BookFormat.EPUB -> ReaderEngine.READIUM
             BookFormat.PDF -> ReaderEngine.PDF_JS
+            BookFormat.CBZ -> ReaderEngine.CBZ
             BookFormat.AUDIOBOOK -> error("audiobook playback engine is not implemented yet")
         }

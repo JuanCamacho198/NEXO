@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.nexo.R
+import com.nexo.data.cbz.CbzArchive
 import com.nexo.data.epub.SimpleBookFormat
 import com.nexo.data.epub.SimpleFormatEpubPackager
 import com.nexo.data.storage.AccountStorageLayout
@@ -48,6 +49,7 @@ fun rememberImportLauncher(
     val refusedMessage = stringResource(R.string.import_requires_account)
     val failedMessageTemplate = stringResource(R.string.import_failed)
     val unsupportedMessage = stringResource(R.string.import_unsupported_format, supportedImportFormatsLabel())
+    val unsupportedRarMessage = stringResource(com.nexo.feature.reader.R.string.cbz_unsupported_rar_error)
 
     return rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -106,6 +108,19 @@ fun rememberImportLauncher(
                                             fallbackTitle = plan.fallbackTitle,
                                             inputStreamProvider = { bookFile.inputStream() },
                                         )
+                                    BookFormat.CBZ -> {
+                                        val isProprietaryRar = withContext(Dispatchers.IO) { CbzArchive.isProprietaryRarFile(bookFile) }
+                                        if (isProprietaryRar) {
+                                            withContext(Dispatchers.IO) { bookFile.delete() }
+                                            showToast(context, unsupportedRarMessage)
+                                        } else {
+                                            libraryViewModel.importCbzBook(
+                                                sourcePath = bookFile.absolutePath,
+                                                fallbackTitle = plan.fallbackTitle,
+                                                cbzFile = bookFile,
+                                            )
+                                        }
+                                    }
                                     BookFormat.AUDIOBOOK -> showToast(context, unsupportedMessage)
                                 }
                             }
@@ -231,6 +246,7 @@ internal fun planImport(
             when (nativeFormat) {
                 BookFormat.PDF -> AccountStorageLayout.PDFS_DIR
                 BookFormat.EPUB -> AccountStorageLayout.EPUBS_DIR
+                BookFormat.CBZ -> AccountStorageLayout.COMICS_DIR
                 BookFormat.AUDIOBOOK -> return ImportPlan.LocalAudiobook(fallbackTitle)
             }
         return ImportPlan.Copy(

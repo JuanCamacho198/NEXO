@@ -25,6 +25,8 @@ import androidx.lifecycle.lifecycleScope
 import com.nexo.data.remote.addons.AddonNetworkPolicyStore
 import com.nexo.data.remote.addons.AddonRegistry
 import com.nexo.data.remote.catalog.CatalogProvider
+import com.nexo.data.remote.catalog.CustomOpdsDataSource
+import com.nexo.data.remote.catalog.CustomOpdsStore
 import com.nexo.data.remote.drive.GoogleDriveAuthHelper
 import com.nexo.data.remote.supabase.SupabaseClientProvider
 import com.nexo.data.remote.supabase.SupabaseProgressSync
@@ -198,6 +200,10 @@ class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var updateSettings: UpdateSettingsStore
 
+    @Inject lateinit var customOpdsStore: CustomOpdsStore
+
+    @Inject lateinit var customOpdsDataSource: CustomOpdsDataSource
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Must run BEFORE super.onCreate: the FragmentManager restores saved
         // navigator fragments inside super.onCreate (attachController) and needs
@@ -359,6 +365,8 @@ class MainActivity : AppCompatActivity() {
                             updateDownloader = updateDownloader,
                             updateDownloadCoordinator = updateDownloadCoordinator,
                             updateSettings = updateSettings,
+                            customOpdsStore = customOpdsStore,
+                            customOpdsDataSource = customOpdsDataSource,
                             appThemeMode = appThemeMode,
                             onAppThemeModeChanged = { mode ->
                                 appThemeMode = mode

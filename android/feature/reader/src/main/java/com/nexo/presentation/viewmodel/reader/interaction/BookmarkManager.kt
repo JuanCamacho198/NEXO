@@ -93,6 +93,12 @@ internal class BookmarkManager(
                 val titleOrSnippet = "Page ${currentPdfPage.coerceAtLeast(0) + 1}"
                 createBookmark(bookId, cfiLocation, titleOrSnippet)
             }
+            ReaderEngine.CBZ -> {
+                val page = currentPdfPage.coerceAtLeast(0)
+                val cfiLocation = ReadingPosition.CbzPage(page).encode()
+                val titleOrSnippet = "Page ${page + 1}"
+                createBookmark(bookId, cfiLocation, titleOrSnippet)
+            }
             ReaderEngine.READIUM, null -> {
                 val chapter =
                     chapters.getOrNull(currentChapterIndex) ?: run {

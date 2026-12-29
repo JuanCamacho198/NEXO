@@ -1,6 +1,7 @@
 package com.nexo.ui.theme
 
 import android.content.Context
+import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
@@ -18,7 +19,10 @@ object CoilModule {
     private const val DISK_CACHE_SIZE_BYTES = 64L * 1024L * 1024L
     private const val USER_AGENT = "Nexo/1.0 (https://github.com/JuanCamacho198/NEXO)"
 
-    fun imageLoader(context: Context): ImageLoader {
+    fun imageLoader(
+        context: Context,
+        extraComponents: ComponentRegistry.Builder.() -> Unit = {},
+    ): ImageLoader {
         val okHttpClient =
             OkHttpClient
                 .Builder()
@@ -43,6 +47,7 @@ object CoilModule {
             // every remote cover blanks).
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { okHttpClient }))
+                extraComponents()
             }.memoryCache {
                 MemoryCache
                     .Builder()

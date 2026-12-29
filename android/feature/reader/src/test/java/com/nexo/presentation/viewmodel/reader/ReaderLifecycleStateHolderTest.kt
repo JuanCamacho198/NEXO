@@ -73,7 +73,7 @@ class ReaderLifecycleStateHolderTest {
             every { application.getString(R.string.reader_unsupported_format) } returns "unsupported format"
             val holder = createHolder(testScheduler, this, application)
 
-            holder.loadBook("book1", "/path/to/book.cbz", "cbz")
+            holder.loadBook("book1", "/path/to/book.cbr", "cbr")
             advanceUntilIdle()
 
             val state = holder.state.value

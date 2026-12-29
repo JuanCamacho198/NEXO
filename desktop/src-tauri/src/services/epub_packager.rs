@@ -131,6 +131,9 @@ fn source_format_tag(format: ImportableFormat) -> &'static str {
         ImportableFormat::Markdown => "md",
         ImportableFormat::Html => "html",
         ImportableFormat::Epub | ImportableFormat::Pdf => "epub",
+        ImportableFormat::Cbz => "cbz",
+        ImportableFormat::Cb7 => "cb7",
+        ImportableFormat::Cbr => "cbr",
         ImportableFormat::M4b => "m4b",
         ImportableFormat::Mp3 => "mp3",
         ImportableFormat::M4a => "m4a",
@@ -147,6 +150,9 @@ fn source_format_badge(format: ImportableFormat) -> &'static str {
         ImportableFormat::Markdown => "MD",
         ImportableFormat::Html => "HTML",
         ImportableFormat::Epub | ImportableFormat::Pdf => "EPUB",
+        ImportableFormat::Cbz => "CBZ",
+        ImportableFormat::Cb7 => "CB7",
+        ImportableFormat::Cbr => "CBR",
         ImportableFormat::M4b => "M4B",
         ImportableFormat::Mp3 => "MP3",
         ImportableFormat::M4a => "M4A",
@@ -205,6 +211,9 @@ pub fn package_bytes_to_epub_bytes(
         ImportableFormat::Html => convert_html(&text, &safe_fallback, None),
         ImportableFormat::Epub
         | ImportableFormat::Pdf
+        | ImportableFormat::Cbz
+        | ImportableFormat::Cb7
+        | ImportableFormat::Cbr
         | ImportableFormat::M4b
         | ImportableFormat::Mp3
         | ImportableFormat::M4a
@@ -285,6 +294,9 @@ pub fn package_file_to_epub(
         ImportableFormat::Html => convert_html(&text, &safe_fallback, base_dir),
         ImportableFormat::Epub
         | ImportableFormat::Pdf
+        | ImportableFormat::Cbz
+        | ImportableFormat::Cb7
+        | ImportableFormat::Cbr
         | ImportableFormat::M4b
         | ImportableFormat::Mp3
         | ImportableFormat::M4a

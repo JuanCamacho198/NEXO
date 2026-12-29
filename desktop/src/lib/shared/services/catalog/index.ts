@@ -107,11 +107,42 @@ export {
   OPDS_REL_OPEN_ACCESS,
   OPDS_REL_THUMBNAIL,
   extractOpdsFormats,
+  isLocalOrLanOpdsHost,
   opdsXmlParser,
   parseOpdsFeed,
   resolveOpdsHref,
 } from './OpdsCatalogParser';
-export type { OpdsEntry, OpdsFeed, OpdsLink } from './OpdsCatalogParser';
+export type { OpdsEntry, OpdsFeed, OpdsLink, ParseOpdsFeedOptions } from './OpdsCatalogParser';
+export {
+  CUSTOM_OPDS_STORAGE_KEY,
+  createCustomOpdsStore,
+  customOpdsStore,
+  validateCustomOpdsUrl,
+} from './CustomOpdsStore';
+export type {
+  CustomOpdsServer,
+  CustomOpdsServerInput,
+  CustomOpdsStorageLike,
+  CustomOpdsStore,
+  CustomOpdsUrlError,
+  CustomOpdsUrlValidation,
+} from './CustomOpdsStore';
+export {
+  CustomOpdsDataSource,
+  buildCustomOpdsSearchUrl,
+  downloadCustomOpdsBookToLibrary,
+  extractCustomOpdsDownloads,
+  tauriCustomOpdsFetch,
+} from './CustomOpdsDataSource';
+export type {
+  CustomOpdsBook,
+  CustomOpdsBrowseResult,
+  CustomOpdsConnectionResult,
+  CustomOpdsDownloadFormat,
+  CustomOpdsDownloadOption,
+  CustomOpdsFetchFn,
+  CustomOpdsNavigationItem,
+} from './CustomOpdsDataSource';
 export {
   InternetArchiveEbooksDataSource,
   INTERNET_ARCHIVE_EBOOKS_BASE_QUERY,

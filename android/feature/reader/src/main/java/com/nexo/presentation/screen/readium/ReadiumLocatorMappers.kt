@@ -26,7 +26,7 @@ internal fun fallbackLocatorFromCfi(
     return when (val position = ReadingPosition.decode(cfiRange)) {
         is ReadingPosition.ReadiumHref -> readiumHrefLocator(position.href, cfiRange)
         is ReadingPosition.EpubCfi -> epubCfiChapterLocator(cfiRange, readingOrder)
-        is ReadingPosition.PdfPage, is ReadingPosition.AudioPosition, null -> null
+        is ReadingPosition.PdfPage, is ReadingPosition.CbzPage, is ReadingPosition.AudioPosition, null -> null
     }
 }
 

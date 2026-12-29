@@ -12,6 +12,7 @@ class UpdateReadingProgressUseCase(
         cfiLocation: String,
         percentage: Float,
         locatorJson: String? = null,
+        currentPage: Int? = null,
     ) {
         val clamped = percentage.coerceIn(0f, 100f)
         val stamp = readerRepository.stampNowMillis()
@@ -21,6 +22,7 @@ class UpdateReadingProgressUseCase(
                 bookId = bookId,
                 cfiLocation = cfiLocation,
                 percentage = clamped,
+                currentPage = currentPage,
                 updatedAtEpochMillis = stamp,
                 locatorJson = locatorJson,
             )

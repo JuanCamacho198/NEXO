@@ -24,6 +24,11 @@ export function bookmarkPdfPage(bookmark: BookmarkLike): number {
   return POSITION_CODECS.pdf.decodeBookmark(bookmark).page;
 }
 
+/** The one-based CBZ page a bookmark is on. */
+export function bookmarkCbzPage(bookmark: BookmarkLike): number {
+  return POSITION_CODECS.cbz.decodeBookmark(bookmark).page;
+}
+
 /** Whole-book progression 0..1 the locator carries, or null. */
 export function totalProgressionOf(bookmark: BookmarkLike): number | null {
   if (!bookmark.locatorJson) return null;
@@ -59,7 +64,9 @@ export function bookmarkLocator(
 }
 
 const sortKey = (bookmark: BookmarkLike, format: ReaderFormat): number => {
-  if (getFormatCapabilities(format).positionScheme === 'page') return bookmarkPdfPage(bookmark);
+  if (getFormatCapabilities(format).positionScheme === 'page') {
+    return format === 'cbz' ? bookmarkCbzPage(bookmark) : bookmarkPdfPage(bookmark);
+  }
   const progression = totalProgressionOf(bookmark);
   if (progression !== null) return progression;
   const spine = parseSpineIndex(bookmark.cfiLocation);
@@ -79,6 +86,11 @@ export function inBookOrder<T extends BookmarkLike>(bookmarks: T[], format: Read
 /** The bookmark on the PDF page being read, if any. */
 export function bookmarkOnPdfPage<T extends BookmarkLike>(bookmarks: T[], page: number): T | null {
   return bookmarks.find((bookmark) => bookmarkPdfPage(bookmark) === page) ?? null;
+}
+
+/** The bookmark on the CBZ page being read, if any. */
+export function bookmarkOnCbzPage<T extends BookmarkLike>(bookmarks: T[], page: number): T | null {
+  return bookmarks.find((bookmark) => bookmarkCbzPage(bookmark) === page) ?? null;
 }
 
 // Older desktop builds titled every bookmark "Page N" in English.

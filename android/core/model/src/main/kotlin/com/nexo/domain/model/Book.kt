@@ -42,6 +42,10 @@ data class Book(
     /** Frozen protocol id (e.g. `gutenberg:1342`) used for ownership checks. */
     val sourceItemId: String? = null,
     val isbn13: String? = null,
+    /** Optional series name (e.g. from ComicInfo.xml `<Series>`). */
+    val series: String? = null,
+    /** Optional numeric volume/issue index within [series]. */
+    val seriesIndex: Float? = null,
 )
 
 /** Persisted book status values stored in [Book.status]. */

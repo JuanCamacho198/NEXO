@@ -43,7 +43,10 @@ export async function extractRestoredBookMeta(
   bytes: Uint8Array,
 ): Promise<RestoredBookMeta | null> {
   if (!isPlaceholderBookTitle(book.title)) return null;
-  if (parseBookFormat(book.format ?? 'epub') !== 'epub') return null;
+  const parsedFormat = parseBookFormat(book.format ?? 'epub');
+  // PDF, CBZ, and audiobook binaries do not carry EPUB OPF metadata; CBZ
+  // `ComicInfo.xml` is extracted server-side in Rust on save/import.
+  if (parsedFormat !== 'epub') return null;
 
   try {
     const meta = await extractEpubMetadataFromBytes(bytes);

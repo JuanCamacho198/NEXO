@@ -112,6 +112,7 @@ fun SettingsScreen(
     readerRepository: ReaderRepository? = null,
     updateViewModel: UpdateViewModel? = null,
     onNavigateToAddons: () -> Unit = {},
+    onNavigateToOpds: () -> Unit = {},
     onNavigateToUpdates: () -> Unit = {},
     activeUser: ActiveUserProvider,
     translationPreferences: com.nexo.data.session.TranslationPreferences? = null,
@@ -152,6 +153,7 @@ fun SettingsScreen(
         readerRepository = readerRepository,
         updateViewModel = updateViewModel,
         onNavigateToAddons = onNavigateToAddons,
+        onNavigateToOpds = onNavigateToOpds,
         onNavigateToUpdates = onNavigateToUpdates,
         activeUser = activeUser,
         translationPreferences = translationPreferences,
@@ -205,6 +207,7 @@ private fun SettingsScreenContent(
     readerRepository: ReaderRepository? = null,
     updateViewModel: UpdateViewModel? = null,
     onNavigateToAddons: () -> Unit = {},
+    onNavigateToOpds: () -> Unit = {},
     onNavigateToUpdates: () -> Unit = {},
     activeUser: ActiveUserProvider,
     translationPreferences: com.nexo.data.session.TranslationPreferences? = null,
@@ -335,6 +338,7 @@ private fun SettingsScreenContent(
                         nestedNavController.navigate(NexoDestination.SettingsSync.route)
                     },
                     onNavigateToAddons = onNavigateToAddons,
+                    onNavigateToOpds = onNavigateToOpds,
                     onShowToursAgain = LocalShowToursAgain.current,
                     extraContent = { SyncedTranscriptsSection() },
                 )

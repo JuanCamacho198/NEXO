@@ -39,6 +39,7 @@ class AccountStorageLayoutTest {
                 AccountStorageLayout.COVERS_DIR,
                 AccountStorageLayout.PDFS_DIR,
                 AccountStorageLayout.EPUBS_DIR,
+                AccountStorageLayout.COMICS_DIR,
             )
 
         for (kind in kinds) {
@@ -92,6 +93,7 @@ class AccountStorageLayoutTest {
                 AccountStorageLayout.COVERS_DIR,
                 AccountStorageLayout.PDFS_DIR,
                 AccountStorageLayout.EPUBS_DIR,
+                AccountStorageLayout.COMICS_DIR,
             ),
             names,
         )

@@ -74,6 +74,14 @@
         "mimeType": "application/epub+zip",
         "role": "Viewer",
         "rank": "Owner"
+      },
+      {
+        "ext": ["cbz"],
+        "name": "CBZ comic archive",
+        "description": "Comic Book ZIP archive",
+        "mimeType": "application/vnd.comicbook+zip",
+        "role": "Viewer",
+        "rank": "Alternate"
       }
     ],
     "windows": {

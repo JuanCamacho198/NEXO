@@ -185,6 +185,66 @@ class BookImportStateHolder(
     }
 
     /**
+     * Import a CBZ comic/manga archive from a local file.
+     * Transitions: Extracting → Analyzing → Saving → Idle, then emits success/failure.
+     *
+     * Refuses when no account is active (decision D5): the anonymous/local
+     * session must not write to the DB or the filesystem.
+     */
+    fun importCbzBook(
+        sourcePath: String,
+        fallbackTitle: String?,
+        cbzFile: File,
+    ) {
+        if (activeUser.isAnonymous()) {
+            onImportEvent(LibraryImportEvent.Failure(ANONYMOUS_IMPORT_REFUSED))
+            return
+        }
+
+        _state.update { BookImportState.Extracting(EXTRACTING_PROGRESS) }
+        onStateChanged(_state.value)
+
+        scope.launch(mainDispatcher) {
+            try {
+                delay(STAGE_DELAY_MS)
+                _state.update { BookImportState.Analyzing(ANALYZING_PROGRESS) }
+                onStateChanged(_state.value)
+
+                delay(STAGE_DELAY_MS)
+                _state.update { BookImportState.Saving(SAVING_PROGRESS) }
+                onStateChanged(_state.value)
+
+                val result =
+                    libraryRepository.importBookFromCbz(
+                        userId = activeUser.requireUserId(),
+                        request =
+                            BookImportRequest(
+                                sourcePath = sourcePath,
+                                fallbackTitle = fallbackTitle,
+                            ),
+                        file = cbzFile,
+                    )
+
+                result.fold(
+                    onSuccess = { book ->
+                        onImportEvent(LibraryImportEvent.Success(book.title))
+                    },
+                    onFailure = { error ->
+                        onImportEvent(
+                            LibraryImportEvent.Failure(
+                                error.message ?: "Failed to import CBZ",
+                            ),
+                        )
+                    },
+                )
+            } finally {
+                _state.update { BookImportState.Idle }
+                onStateChanged(_state.value)
+            }
+        }
+    }
+
+    /**
      * Import a local audiobook from one or more `.mp3` / `.m4b` files.
      * Uses the same state transitions and events as the document imports.
      */

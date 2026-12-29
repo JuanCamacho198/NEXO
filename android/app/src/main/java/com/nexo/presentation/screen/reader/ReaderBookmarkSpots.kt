@@ -11,6 +11,7 @@ data class ReadingSpot(
     val position: Int? = null,
     val totalProgression: Double? = null,
     val pdfPage: Int? = null,
+    val cbzPage: Int? = null,
 )
 
 /**
@@ -25,9 +26,11 @@ data class ReadingSpot(
 internal object BookmarkSpots {
     /** A `pdfpage:` location whose page the parsers reject still names a PDF spot, just no page. */
     private const val PDF_PAGE_PREFIX = "pdfpage:"
+    private const val CBZ_PAGE_PREFIX = "cbzpage:"
     private const val SAME_SPOT_PROGRESSION = 0.002
 
     private val PDF_PAGE = Regex("""pdfpage:(\d+)""")
+    private val CBZ_PAGE = Regex("""cbzpage:(\d+)""")
     private val DESKTOP_PAGE = Regex("""page:(\d+)""")
 
     private val POSITION = Regex(""""position"\s*:\s*(\d+)""")
@@ -50,13 +53,27 @@ internal object BookmarkSpots {
             ?.minus(1)
     }
 
+    fun cbzPageIndexOf(cfiLocation: String): Int? =
+        CBZ_PAGE
+            .matchEntire(cfiLocation)
+            ?.groupValues
+            ?.get(1)
+            ?.toIntOrNull()
+
     fun spotOf(bookmark: Bookmark): ReadingSpot {
         pdfPageIndexOf(bookmark.cfiLocation)?.let { return ReadingSpot(pdfPage = it) }
         if (bookmark.cfiLocation.startsWith(PDF_PAGE_PREFIX)) return ReadingSpot()
+        cbzPageIndexOf(bookmark.cfiLocation)?.let { return ReadingSpot(cbzPage = it) }
+        if (bookmark.cfiLocation.startsWith(CBZ_PAGE_PREFIX)) return ReadingSpot()
         val storedHref =
             when (val stored = ReadingPosition.decode(bookmark.cfiLocation)) {
                 is ReadingPosition.ReadiumHref -> stored.href
-                is ReadingPosition.PdfPage, is ReadingPosition.EpubCfi, is ReadingPosition.AudioPosition, null -> null
+                is ReadingPosition.PdfPage,
+                is ReadingPosition.CbzPage,
+                is ReadingPosition.EpubCfi,
+                is ReadingPosition.AudioPosition,
+                null,
+                -> null
             }
         val json = bookmark.locatorJson.orEmpty()
         val href =
@@ -89,6 +106,7 @@ internal object BookmarkSpots {
         b: ReadingSpot,
     ): Boolean {
         if (a.pdfPage != null || b.pdfPage != null) return a.pdfPage != null && a.pdfPage == b.pdfPage
+        if (a.cbzPage != null || b.cbzPage != null) return a.cbzPage != null && a.cbzPage == b.cbzPage
         if (a.href != null && b.href != null && normalize(a.href) != normalize(b.href)) return false
         if (a.position != null && b.position != null) return a.position == b.position
         val pa = a.totalProgression ?: return false
@@ -102,11 +120,15 @@ internal object BookmarkSpots {
         current: ReadingSpot?,
     ): Bookmark? = current?.let { spot -> bookmarks.firstOrNull { isSameSpot(spotOf(it), spot) } }
 
-    /** Book order: PDF page, else whole-book progression; unknown positions last, newest first among them. */
+    /** Book order: PDF/CBZ page, else whole-book progression; unknown positions last, newest first among them. */
     fun inBookOrder(bookmarks: List<Bookmark>): List<Bookmark> =
         bookmarks.sortedWith(
-            compareBy<Bookmark> { spotOf(it).pdfPage?.toDouble() ?: spotOf(it).totalProgression ?: Double.MAX_VALUE }
-                .thenByDescending { it.updatedAtEpochMillis },
+            compareBy<Bookmark> {
+                spotOf(it).pdfPage?.toDouble()
+                    ?: spotOf(it).cbzPage?.toDouble()
+                    ?: spotOf(it).totalProgression
+                    ?: Double.MAX_VALUE
+            }.thenByDescending { it.updatedAtEpochMillis },
         )
 
     /** Whole-book percentage; `null` when unknown (PDF bookmarks show their page instead). */
