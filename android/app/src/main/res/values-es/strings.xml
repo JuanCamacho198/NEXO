@@ -47,6 +47,8 @@
     <string name="cloud_book_synced_progress">Progreso sincronizado</string>
     <string name="cloud_book_progress_percent">%1$d%%</string>
     <string name="cloud_book_pages">%1$d páginas</string>
+    <string name="cloud_books_filter_empty_subtitle">Prueba con otra búsqueda o filtro de formato.</string>
+    <string name="cloud_books_filter_format_cd">Filtrar por formato: %1$s</string>
     <string name="book_card_edit_metadata">Editar metadatos</string>
     <!-- Book card -->
     <string name="book_card_options">Opciones</string>

@@ -1,9 +1,10 @@
 <script lang="ts">
-  import Button from '$lib/shared/ui/forms/Button.svelte';
+  import ArrowRight from 'lucide-svelte/icons/arrow-right';
   import DriveConnectPrompt from '$lib/shared/ui/feedback/DriveConnectPrompt.svelte';
-  import { focusRing } from '$lib/shared/ui/emberStyles';
+  import { focusRing, headingMarker } from '$lib/shared/ui/emberStyles';
   import { playUiSound } from '$lib/shared/audio/uiSounds';
-  import SafeCover from './SafeCover.svelte';
+  import RemoteBookCard from './RemoteBookCard.svelte';
+  import ShelfRemoteCatalogModal from './ShelfRemoteCatalogModal.svelte';
   import ShelfRemoteDetailModal from './ShelfRemoteDetailModal.svelte';
   import {
     downloadableCatalog,
@@ -11,6 +12,8 @@
     type AvailableDriveBook,
   } from '$lib/stores/downloadableCatalog.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
+
+  const PREVIEW_LIMIT = 4;
 
   type Props = {
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -22,6 +25,10 @@
   let downloadErrorDismissed = $state(false);
   let selectedBook = $state<AvailableDriveBook | null>(null);
   let modalOpen = $state(false);
+  let catalogModalOpen = $state(false);
+
+  const previewBooks = $derived(downloadableCatalog.books.slice(0, PREVIEW_LIMIT));
+  const hasMoreBooks = $derived(downloadableCatalog.count > PREVIEW_LIMIT);
 
   $effect(() => {
     if (downloadableCatalog.error) downloadErrorDismissed = false;
@@ -38,6 +45,12 @@
     return () => window.removeEventListener('online', relist);
   });
 
+  $effect(() => {
+    if (downloadableCatalog.count === 0 && catalogModalOpen) {
+      catalogModalOpen = false;
+    }
+  });
+
   function openBookDetail(row: AvailableDriveBook): void {
     selectedBook = row;
     modalOpen = true;
@@ -46,6 +59,10 @@
   function closeBookDetail(): void {
     modalOpen = false;
     selectedBook = null;
+  }
+
+  function openCatalogModal(): void {
+    catalogModalOpen = true;
   }
 
   async function handleDownload(bookId: string): Promise<void> {
@@ -107,15 +124,32 @@
   <section
     class="mt-6 rounded-(--radius-2xl) border border-(--color-border) bg-(--color-bg-panel) p-4 shadow-(--shadow-section)"
   >
-    <header class="mb-3 flex items-center justify-between">
-      <h2 class="text-sm font-semibold text-(--color-primary)">
-        {t('shelf.availableDevices')}
-        <span
-          class="ml-2 rounded-full bg-(--color-accent-soft) px-2 py-0.5 text-micro text-(--color-accent)"
-        >
-          {downloadableCatalog.count}
-        </span>
-      </h2>
+    <header class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex min-w-0 items-center gap-2.5">
+        <span class={`h-4 ${headingMarker}`} aria-hidden="true"></span>
+        <h2 class="m-0 flex items-center gap-2 text-sm font-semibold text-(--color-primary)">
+          <span>{t('shelf.availableDevices')}</span>
+          <span
+            class="rounded-full bg-(--color-accent-soft) px-2 py-0.5 text-micro font-semibold text-(--color-accent) tabular-nums"
+          >
+            {downloadableCatalog.count}
+          </span>
+        </h2>
+      </div>
+
+      <button
+        type="button"
+        data-testid="shelf-downloads-see-all"
+        onclick={openCatalogModal}
+        class={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${focusRing} ${
+          hasMoreBooks
+            ? 'border border-(--color-brand)/35 bg-(--color-brand-soft) text-(--color-brand-text) hover:border-(--color-brand)/60 hover:bg-(--color-brand)/20'
+            : 'border border-transparent text-(--color-text-muted) hover:bg-(--color-surface-hover) hover:text-(--color-primary)'
+        }`}
+      >
+        <span>{t('shelf.seeAllRemote', { count: downloadableCatalog.count })}</span>
+        <ArrowRight class="size-3.5 shrink-0" aria-hidden="true" />
+      </button>
     </header>
 
     {#if downloadableCatalog.offline}
@@ -151,98 +185,37 @@
       </div>
     {/if}
 
-    <ul class="space-y-3 list-none p-0 m-0">
-      {#each downloadableCatalog.books as row (row.id)}
+    <ul
+      class="m-0 grid list-none grid-cols-1 gap-3 p-0 md:grid-cols-2"
+      data-testid="shelf-downloads-preview"
+    >
+      {#each previewBooks as row (row.id)}
         <li>
-          <article
-            class="flex items-start gap-3 rounded-(--radius-xl) border border-(--color-border) bg-(--color-surface) p-3 shadow-(--shadow-panel) transition-colors hover:border-(--color-brand)/40"
-          >
-            <button
-              type="button"
-              data-testid={`remote-book-card-${row.id}`}
-              onclick={() => openBookDetail(row)}
-              class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-(--radius-lg) text-left transition-transform duration-150 ease-(--ease-out) active:scale-[0.97] {focusRing}"
-            >
-              <div
-                class="h-20 w-14 shrink-0 overflow-hidden rounded-(--radius-lg) bg-(--color-surface-subtle)"
-              >
-                <SafeCover
-                  path={row.coverUrl ?? ''}
-                  alt={row.displayTitle}
-                  className="h-full w-full object-cover"
-                >
-                  {#snippet fallback()}
-                    <div
-                      class="flex h-full w-full items-center justify-center bg-(--color-surface-subtle) text-micro uppercase tracking-[0.16em] text-(--color-text-muted)"
-                    >
-                      {row.ext.toUpperCase()}
-                    </div>
-                  {/snippet}
-                </SafeCover>
-              </div>
-
-              <div class="min-w-0 flex-1">
-                <h3 class="m-0 line-clamp-1 text-sm font-semibold text-(--color-primary)">
-                  {row.displayTitle}
-                </h3>
-                <p class="mt-0.5 mb-0 line-clamp-1 text-xs text-(--color-text-muted)">
-                  {row.author || t('shelf.unknownAuthor')}
-                </p>
-                <div class="mt-1 flex flex-wrap items-center gap-2">
-                  <span
-                    class="rounded-full border border-(--color-border) bg-(--color-surface-subtle) px-2 py-0.5 text-micro uppercase tracking-[0.08em] text-(--color-text-muted)"
-                  >
-                    {row.ext.toUpperCase()}
-                  </span>
-                </div>
-              </div>
-            </button>
-
-            <div class="shrink-0">
-              {#if downloadableCatalog.isDownloading.has(row.id)}
-                <div class="flex items-center gap-2">
-                  <svg
-                    class="h-4 w-4 animate-spin text-(--color-accent)"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                  >
-                    <circle
-                      class="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      stroke-width="4"
-                    />
-                    <path
-                      class="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                    />
-                  </svg>
-                  <span class="text-xs text-(--color-text-muted)">{t('shelf.downloading')}</span>
-                </div>
-              {:else}
-                <Button
-                  variant="accent"
-                  size="sm"
-                  class="rounded-xl whitespace-nowrap"
-                  disabled={downloadableCatalog.offline}
-                  title={downloadableCatalog.offline
-                    ? t('shelf.downloadNeedsConnection')
-                    : undefined}
-                  onclick={() => handleDownload(row.id)}
-                >
-                  {t('shelf.download')}
-                </Button>
-              {/if}
-            </div>
-          </article>
+          <RemoteBookCard
+            book={row}
+            {t}
+            isDownloading={downloadableCatalog.isDownloading.has(row.id)}
+            offline={downloadableCatalog.offline}
+            testIdPrefix="remote-book-card"
+            onSelect={openBookDetail}
+            onDownload={handleDownload}
+          />
         </li>
       {/each}
     </ul>
   </section>
 {/if}
+
+<ShelfRemoteCatalogModal
+  bind:open={catalogModalOpen}
+  books={downloadableCatalog.books}
+  {t}
+  isDownloading={downloadableCatalog.isDownloading}
+  offline={downloadableCatalog.offline}
+  downloadError={downloadErrorDismissed ? null : downloadableCatalog.error}
+  onSelectBook={openBookDetail}
+  onDownload={handleDownload}
+/>
 
 <ShelfRemoteDetailModal
   bind:open={modalOpen}

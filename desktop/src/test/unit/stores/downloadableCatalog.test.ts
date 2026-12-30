@@ -216,6 +216,21 @@ describe('downloadableCatalog — loadAvailableFromDrive (REQ-01)', () => {
     // ONE entry for `shared`, plus the genuinely distinct book.
     expect(downloadableCatalog.books.map((b) => b.id)).toEqual(['shared', 'only-in-second']);
   });
+
+  it('sanitizes trailing UUID and torrent hash suffixes from Drive display titles', async () => {
+    mockGDriveList.mockResolvedValue([
+      'Middlemarch -- c8d6e962-e49e-4e92-a2b5-e05a78060d65.epub',
+      'The Yellow Wallpaper -- torrentdac59051a8b9c0d1e2f3.epub',
+    ]);
+    mockListLibraryBooks.mockResolvedValue([]);
+
+    await loadAvailableFromDrive();
+
+    expect(downloadableCatalog.books.map((b) => b.displayTitle)).toEqual([
+      'Middlemarch',
+      'The Yellow Wallpaper',
+    ]);
+  });
 });
 
 describe('downloadableCatalog — catalog metadata enrichment (REQ-01)', () => {
