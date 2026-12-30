@@ -12,6 +12,7 @@ object AsrPluginContract {
     const val ACTION_BIND_ASR = "com.nexo.asr.ACTION_TRANSCRIBE"
     const val PROTOCOL_VERSION = 1
     const val ENGINE_PARAKEET = "parakeet"
+    const val ENGINE_TINYASR = "tinyasr"
 }
 
 /**

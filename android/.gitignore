@@ -73,4 +73,8 @@ design/generated*.png
 # zip
 *.zip
 
+# Rust JNI native build outputs
+tinyasr-jni/target/
+asr-plugin/src/main/jniLibs/
+
 

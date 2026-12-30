@@ -30,7 +30,11 @@
     type AudiobookTranscriptPort,
   } from './useAudiobookTranscript.svelte';
   import { audiobookTranscriptionStore } from './audiobookTranscriptionStore.svelte';
-  import { formatTranscriptionModelSize } from './audiobookTranscription';
+  import {
+    engineHasBuiltInRuntime,
+    formatTranscriptionModelSize,
+    normalizeTranscriptionLanguage,
+  } from './audiobookTranscription';
   import type { AudiobookTranscriptSyncPort } from './audiobookTranscriptSync';
   import type { AudiobookTranscriptionManagerPort } from './audiobookTranscriptionStore.svelte';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
@@ -196,14 +200,11 @@
 
   function handleGenerateTranscript(): void {
     const model = audiobookTranscriptionStore.activeModel;
-    const language = (book?.language ?? '').trim().toLowerCase();
+    const language = normalizeTranscriptionLanguage(book?.language, model.languages);
     void (async () => {
       const ready = await audiobookTranscriptionStore.ensureTranscriptionReady(model.id);
       if (!ready) return;
-      await transcript.generateTranscript(
-        model.id,
-        language === 'es' || language === 'en' ? language : null,
-      );
+      await transcript.generateTranscript(model.id, language);
     })();
   }
 
@@ -211,8 +212,7 @@
     const targetBook = book;
     if (!targetBook || player.tracks.length === 0) return;
     const model = audiobookTranscriptionStore.activeModel;
-    const rawLang = (targetBook.language ?? '').trim().toLowerCase();
-    const language = rawLang === 'es' || rawLang === 'en' ? rawLang : null;
+    const language = normalizeTranscriptionLanguage(targetBook.language, model.languages);
     const trackIndices = player.tracks.map((track) => track.trackIndex);
     void (async () => {
       const ready = await audiobookTranscriptionStore.ensureTranscriptionReady(model.id);
@@ -398,9 +398,13 @@
       isGeneratingTranscript={transcript.isGenerating}
       transcriptionError={transcript.generationError}
       activeTranscriptionModelLabel={`${activeTranscriptionModel.label} · ${formatTranscriptionModelSize(activeTranscriptionModel.approxSizeBytes)}`}
+      activeTranscriptionModelId={activeTranscriptionModel.id}
+      transcriptionModels={audiobookTranscriptionStore.models}
+      onSelectTranscriptionModel={(modelId) => audiobookTranscriptionStore.setActiveModel(modelId)}
       activeTranscriptionModelInstalled={activeTranscriptionModel.installed}
       runtimeReady={audiobookTranscriptionStore.runtimeReady}
-      isDownloadingRuntime={audiobookTranscriptionStore.isDownloadingRuntime}
+      isDownloadingRuntime={!engineHasBuiltInRuntime(activeTranscriptionModel.engine) &&
+        audiobookTranscriptionStore.isDownloadingRuntime}
       runtimePercent={audiobookTranscriptionStore.runtimePercent}
       isDownloadingModel={activeModelDownloading}
       batchProgress={audiobookTranscriptionStore.batchProgress?.bookId === bookId

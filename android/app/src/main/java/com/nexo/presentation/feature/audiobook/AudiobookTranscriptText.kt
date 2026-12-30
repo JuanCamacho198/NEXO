@@ -10,6 +10,7 @@ import com.nexo.data.audiobook.AudiobookCueParser
 import com.nexo.data.audiobook.AudiobookTranscriptionEngine
 import com.nexo.data.audiobook.AudiobookWordTiming
 import com.nexo.data.audiobook.ParakeetTranscriptionEngine
+import com.nexo.data.audiobook.TinyAsrTranscriptionEngine
 import com.nexo.data.audiobook.WhisperTranscriptionEngine
 import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Highlight
@@ -65,12 +66,19 @@ internal fun findMatchRanges(
 
 internal fun defaultTranscriptionEngines(
     parakeetEngine: AudiobookTranscriptionEngine = ParakeetTranscriptionEngine(),
-): List<AudiobookTranscriptionEngine> = listOf(WhisperTranscriptionEngine(), parakeetEngine)
+    tinyAsrEngine: AudiobookTranscriptionEngine = TinyAsrTranscriptionEngine(),
+): List<AudiobookTranscriptionEngine> = listOf(WhisperTranscriptionEngine(), parakeetEngine, tinyAsrEngine)
 
 internal fun transcriptionEngineForModel(
     engineId: String,
     parakeetEngine: AudiobookTranscriptionEngine = ParakeetTranscriptionEngine(),
-): AudiobookTranscriptionEngine = if (engineId == "parakeet") parakeetEngine else WhisperTranscriptionEngine()
+    tinyAsrEngine: AudiobookTranscriptionEngine = TinyAsrTranscriptionEngine(),
+): AudiobookTranscriptionEngine =
+    when (engineId) {
+        "parakeet" -> parakeetEngine
+        "tinyasr" -> tinyAsrEngine
+        else -> WhisperTranscriptionEngine()
+    }
 
 internal fun isLocalTranscriptionAvailable(
     engines: List<AudiobookTranscriptionEngine> = defaultTranscriptionEngines(),

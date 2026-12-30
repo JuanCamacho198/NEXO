@@ -226,7 +226,9 @@ private fun AudiobookPlayerContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     var canGenerateTranscript by remember(controller) {
         mutableStateOf(
-            isLocalTranscriptionAvailable(defaultTranscriptionEngines(controller.parakeetEngine)) &&
+            isLocalTranscriptionAvailable(
+                defaultTranscriptionEngines(controller.parakeetEngine, controller.tinyAsrEngine),
+            ) &&
                 controller.transcriptionManager != null,
         )
     }
@@ -235,7 +237,9 @@ private fun AudiobookPlayerContent(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     canGenerateTranscript =
-                        isLocalTranscriptionAvailable(defaultTranscriptionEngines(controller.parakeetEngine)) &&
+                        isLocalTranscriptionAvailable(
+                            defaultTranscriptionEngines(controller.parakeetEngine, controller.tinyAsrEngine),
+                        ) &&
                         controller.transcriptionManager != null
                 }
             }
@@ -252,16 +256,30 @@ private fun AudiobookPlayerContent(
             transcriptStore.statusMessage = null
         } else {
             val preferredModel = TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
-            val preferredEngine = transcriptionEngineForModel(preferredModel.engine, controller.parakeetEngine)
+            val preferredEngine =
+                transcriptionEngineForModel(
+                    preferredModel.engine,
+                    controller.parakeetEngine,
+                    controller.tinyAsrEngine,
+                )
             val resolvedModel =
                 if (preferredEngine.isAvailable()) {
                     preferredModel
                 } else {
                     TranscriptionModels.all.firstOrNull {
-                        transcriptionEngineForModel(it.engine, controller.parakeetEngine).isAvailable()
+                        transcriptionEngineForModel(
+                            it.engine,
+                            controller.parakeetEngine,
+                            controller.tinyAsrEngine,
+                        ).isAvailable()
                     } ?: preferredModel
                 }
-            val engine = transcriptionEngineForModel(resolvedModel.engine, controller.parakeetEngine)
+            val engine =
+                transcriptionEngineForModel(
+                    resolvedModel.engine,
+                    controller.parakeetEngine,
+                    controller.tinyAsrEngine,
+                )
             if (engine.isAvailable()) {
                 scope.launch {
                     transcriptStore.generateTranscript(

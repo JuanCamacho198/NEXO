@@ -30,8 +30,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Bound AIDL service exposing on-device speech recognition backed by `sherpa-onnx`
- * (NeMo Parakeet TDT). Every Binder entry point verifies the caller's signing certificate
- * against [AsrPluginContract.HOST_PACKAGE].
+ * (NeMo Parakeet TDT) and `TinyASR` (Apache-2.0 INT4 Zipformer via JNI).
+ * Every Binder entry point verifies the caller's signing certificate against
+ * [AsrPluginContract.HOST_PACKAGE].
  */
 class NexoAsrService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -40,6 +41,8 @@ class NexoAsrService : Service() {
     private val recognizerLock = Any()
     private var cachedModelId: String? = null
     private var cachedRecognizer: OfflineRecognizer? = null
+
+    private val tinyAsrEngine = TinyAsrEngine()
 
     private val modelsRootDir: File
         get() = File(filesDir, MODELS_DIR_NAME)
@@ -53,13 +56,22 @@ class NexoAsrService : Service() {
 
             override fun getSupportedEngines(): Array<String> {
                 enforceCallerSignature()
-                return arrayOf(AsrPluginContract.ENGINE_PARAKEET)
+                return if (tinyAsrEngine.isAvailable()) {
+                    arrayOf(AsrPluginContract.ENGINE_PARAKEET, AsrPluginContract.ENGINE_TINYASR)
+                } else {
+                    arrayOf(AsrPluginContract.ENGINE_PARAKEET)
+                }
             }
 
             override fun isModelInstalled(modelId: String): Boolean {
                 enforceCallerSignature()
                 ModelArchiveExtractor.validateModelId(modelId)
-                return resolveModelFiles(File(modelsRootDir, modelId)) != null
+                val dir = File(modelsRootDir, modelId)
+                return if (TinyAsrEngine.isTinyAsrModelId(modelId)) {
+                    TinyAsrEngine.resolveModelFiles(dir) != null
+                } else {
+                    resolveParakeetModelFiles(dir) != null
+                }
             }
 
             override fun getModelSizeBytes(modelId: String): Long {
@@ -73,7 +85,7 @@ class NexoAsrService : Service() {
             override fun deleteModel(modelId: String): Boolean {
                 enforceCallerSignature()
                 ModelArchiveExtractor.validateModelId(modelId)
-                releaseRecognizerIfMatches(modelId)
+                releaseModelIfMatches(modelId)
                 val dir = File(modelsRootDir, modelId)
                 if (!dir.exists()) return false
                 return dir.deleteRecursively()
@@ -94,22 +106,37 @@ class NexoAsrService : Service() {
                         try {
                             archivePfd.use { pfd ->
                                 safeProgress(callback, 0f, STAGE_EXTRACTING)
-                                releaseRecognizerIfMatches(modelId)
-                                ModelArchiveExtractor.extractTarBz2(
-                                    archivePfd = pfd,
-                                    modelsRootDir = modelsRootDir,
-                                    modelId = modelId,
-                                    onProgress = { fraction ->
-                                        safeProgress(callback, fraction, STAGE_EXTRACTING)
-                                    },
-                                    isCancelled = { !isActive },
-                                )
-                                if (resolveModelFiles(File(modelsRootDir, modelId)) == null) {
+                                releaseModelIfMatches(modelId)
+                                val installedValid =
+                                    if (TinyAsrEngine.isTinyAsrModelId(modelId)) {
+                                        ModelArchiveExtractor.extractTinyAsrBundle(
+                                            archivePfd = pfd,
+                                            modelsRootDir = modelsRootDir,
+                                            modelId = modelId,
+                                            onProgress = { fraction ->
+                                                safeProgress(callback, fraction, STAGE_EXTRACTING)
+                                            },
+                                            isCancelled = { !isActive },
+                                        )
+                                        TinyAsrEngine.resolveModelFiles(File(modelsRootDir, modelId)) != null
+                                    } else {
+                                        ModelArchiveExtractor.extractTarBz2(
+                                            archivePfd = pfd,
+                                            modelsRootDir = modelsRootDir,
+                                            modelId = modelId,
+                                            onProgress = { fraction ->
+                                                safeProgress(callback, fraction, STAGE_EXTRACTING)
+                                            },
+                                            isCancelled = { !isActive },
+                                        )
+                                        resolveParakeetModelFiles(File(modelsRootDir, modelId)) != null
+                                    }
+                                if (!installedValid) {
                                     File(modelsRootDir, modelId).deleteRecursively()
                                     safeError(
                                         callback,
                                         ERR_INVALID_MODEL,
-                                        "Extracted archive is missing required ONNX/tokens files",
+                                        "Extracted archive is missing required model files",
                                     )
                                     return@launch
                                 }
@@ -147,67 +174,22 @@ class NexoAsrService : Service() {
                     serviceScope.launch {
                         try {
                             audioPfd.use { pfd ->
-                                val modelDir = File(modelsRootDir, modelId)
-                                val modelFiles = resolveModelFiles(modelDir)
-                                if (modelFiles == null) {
-                                    safeError(callback, ERR_MODEL_NOT_INSTALLED, "Model '$modelId' is not installed")
-                                    return@launch
-                                }
-
-                                safeProgress(callback, 0.02f, STAGE_DECODING)
-                                val samples =
-                                    AudioPcmDecoder.decodeToMono16k(
+                                if (TinyAsrEngine.isTinyAsrModelId(modelId)) {
+                                    runTinyAsrTranscription(
                                         audioPfd = pfd,
+                                        modelId = modelId,
+                                        language = language,
+                                        callback = callback,
                                         isCancelled = { !isActive },
                                     )
-                                if (samples.isEmpty()) {
-                                    safeProgress(callback, 1f, STAGE_COMPLETE)
-                                    safeComplete(callback, "WEBVTT\n")
-                                    return@launch
+                                } else {
+                                    runParakeetTranscription(
+                                        audioPfd = pfd,
+                                        modelId = modelId,
+                                        callback = callback,
+                                        isCancelled = { !isActive },
+                                    )
                                 }
-
-                                safeProgress(callback, 0.15f, STAGE_LOADING_MODEL)
-                                val recognizer = getOrCreateRecognizer(modelId, modelFiles)
-
-                                val chunkSize = CHUNK_DURATION_SEC * AudioPcmDecoder.TARGET_SAMPLE_RATE
-                                val totalChunks = ((samples.size + chunkSize - 1) / chunkSize).coerceAtLeast(1)
-                                val allTokens = mutableListOf<WebVttFormatter.TimedToken>()
-
-                                for (chunkIndex in 0 until totalChunks) {
-                                    if (!isActive) {
-                                        throw CancellationException("Transcription cancelled")
-                                    }
-
-                                    val startSample = chunkIndex * chunkSize
-                                    val endSample = minOf(startSample + chunkSize, samples.size)
-                                    val chunk = samples.copyOfRange(startSample, endSample)
-                                    val chunkOffsetSec = startSample.toFloat() / AudioPcmDecoder.TARGET_SAMPLE_RATE
-
-                                    val stream = recognizer.createStream()
-                                    try {
-                                        stream.acceptWaveform(chunk, AudioPcmDecoder.TARGET_SAMPLE_RATE)
-                                        recognizer.decode(stream)
-                                        val result = recognizer.getResult(stream)
-                                        allTokens.addAll(
-                                            WebVttFormatter.toTimedTokens(
-                                                tokens = result.tokens,
-                                                timestamps = result.timestamps,
-                                                durations = result.durations,
-                                                timeOffsetSec = chunkOffsetSec,
-                                            ),
-                                        )
-                                    } finally {
-                                        stream.release()
-                                    }
-
-                                    val progress = 0.15f + 0.80f * ((chunkIndex + 1).toFloat() / totalChunks.toFloat())
-                                    safeProgress(callback, progress.coerceIn(0.15f, 0.95f), STAGE_TRANSCRIBING)
-                                }
-
-                                safeProgress(callback, 0.98f, STAGE_FORMATTING)
-                                val webVtt = WebVttFormatter.formatTimedTokens(allTokens)
-                                safeProgress(callback, 1f, STAGE_COMPLETE)
-                                safeComplete(callback, webVtt)
                             }
                         } catch (_: CancellationException) {
                             safeError(callback, ERR_CANCELLED, "Transcription cancelled")
@@ -233,11 +215,134 @@ class NexoAsrService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         serviceScope.cancel()
+        tinyAsrEngine.releaseAll()
         synchronized(recognizerLock) {
             runCatching { cachedRecognizer?.release() }
             cachedRecognizer = null
             cachedModelId = null
         }
+    }
+
+    private fun runTinyAsrTranscription(
+        audioPfd: ParcelFileDescriptor,
+        modelId: String,
+        language: String?,
+        callback: INexoAsrCallback?,
+        isCancelled: () -> Boolean,
+    ) {
+        if (!tinyAsrEngine.isAvailable()) {
+            safeError(callback, ERR_ENGINE_UNAVAILABLE, "TinyASR native library is unavailable on this build")
+            return
+        }
+        val modelFiles = TinyAsrEngine.resolveModelFiles(File(modelsRootDir, modelId))
+        if (modelFiles == null) {
+            safeError(callback, ERR_MODEL_NOT_INSTALLED, "Model '$modelId' is not installed")
+            return
+        }
+
+        safeProgress(callback, PROGRESS_LOADING_TINYASR, STAGE_LOADING_MODEL)
+        val webVtt =
+            tinyAsrEngine.transcribeStreaming(
+                modelId = modelId,
+                modelFiles = modelFiles,
+                language = language,
+                isCancelled = isCancelled,
+                onProgress = { decodeFraction ->
+                    val scaled =
+                        PROGRESS_LOADING_TINYASR +
+                            (PROGRESS_TRANSCRIBING_END - PROGRESS_LOADING_TINYASR) * decodeFraction
+                    safeProgress(
+                        callback,
+                        scaled.coerceIn(PROGRESS_LOADING_TINYASR, PROGRESS_TRANSCRIBING_END),
+                        STAGE_TRANSCRIBING,
+                    )
+                },
+                streamChunks = { onChunk ->
+                    AudioPcmDecoder.decodeToMono16kChunks(
+                        audioPfd = audioPfd,
+                        isCancelled = isCancelled,
+                        onChunk = onChunk,
+                    )
+                },
+            )
+        safeProgress(callback, PROGRESS_FORMATTING, STAGE_FORMATTING)
+        safeProgress(callback, 1f, STAGE_COMPLETE)
+        safeComplete(callback, webVtt)
+    }
+
+    private fun runParakeetTranscription(
+        audioPfd: ParcelFileDescriptor,
+        modelId: String,
+        callback: INexoAsrCallback?,
+        isCancelled: () -> Boolean,
+    ) {
+        val modelDir = File(modelsRootDir, modelId)
+        val modelFiles = resolveParakeetModelFiles(modelDir)
+        if (modelFiles == null) {
+            safeError(callback, ERR_MODEL_NOT_INSTALLED, "Model '$modelId' is not installed")
+            return
+        }
+
+        safeProgress(callback, PROGRESS_DECODING, STAGE_DECODING)
+        val samples =
+            AudioPcmDecoder.decodeToMono16k(
+                audioPfd = audioPfd,
+                isCancelled = isCancelled,
+            )
+        if (samples.isEmpty()) {
+            safeProgress(callback, 1f, STAGE_COMPLETE)
+            safeComplete(callback, "WEBVTT\n")
+            return
+        }
+
+        safeProgress(callback, PROGRESS_MODEL_READY, STAGE_LOADING_MODEL)
+        val recognizer = getOrCreateRecognizer(modelId, modelFiles)
+
+        val chunkSize = CHUNK_DURATION_SEC * AudioPcmDecoder.TARGET_SAMPLE_RATE
+        val totalChunks = ((samples.size + chunkSize - 1) / chunkSize).coerceAtLeast(1)
+        val allTokens = mutableListOf<WebVttFormatter.TimedToken>()
+
+        for (chunkIndex in 0 until totalChunks) {
+            if (isCancelled()) {
+                throw CancellationException("Transcription cancelled")
+            }
+
+            val startSample = chunkIndex * chunkSize
+            val endSample = minOf(startSample + chunkSize, samples.size)
+            val chunk = samples.copyOfRange(startSample, endSample)
+            val chunkOffsetSec = startSample.toFloat() / AudioPcmDecoder.TARGET_SAMPLE_RATE
+
+            val stream = recognizer.createStream()
+            try {
+                stream.acceptWaveform(chunk, AudioPcmDecoder.TARGET_SAMPLE_RATE)
+                recognizer.decode(stream)
+                val result = recognizer.getResult(stream)
+                allTokens.addAll(
+                    WebVttFormatter.toTimedTokens(
+                        tokens = result.tokens,
+                        timestamps = result.timestamps,
+                        durations = result.durations,
+                        timeOffsetSec = chunkOffsetSec,
+                    ),
+                )
+            } finally {
+                stream.release()
+            }
+
+            val progress =
+                PROGRESS_MODEL_READY +
+                    (PROGRESS_TRANSCRIBING_END - PROGRESS_MODEL_READY) * ((chunkIndex + 1).toFloat() / totalChunks.toFloat())
+            safeProgress(
+                callback,
+                progress.coerceIn(PROGRESS_MODEL_READY, PROGRESS_TRANSCRIBING_END),
+                STAGE_TRANSCRIBING,
+            )
+        }
+
+        safeProgress(callback, PROGRESS_FORMATTING, STAGE_FORMATTING)
+        val webVtt = WebVttFormatter.formatTimedTokens(allTokens)
+        safeProgress(callback, 1f, STAGE_COMPLETE)
+        safeComplete(callback, webVtt)
     }
 
     private fun enforceCallerSignature() {
@@ -290,7 +395,11 @@ class NexoAsrService : Service() {
             created
         }
 
-    private fun releaseRecognizerIfMatches(modelId: String) {
+    private fun releaseModelIfMatches(modelId: String) {
+        if (TinyAsrEngine.isTinyAsrModelId(modelId)) {
+            tinyAsrEngine.releaseIfMatches(modelId)
+            return
+        }
         synchronized(recognizerLock) {
             if (cachedModelId == modelId) {
                 runCatching { cachedRecognizer?.release() }
@@ -300,7 +409,7 @@ class NexoAsrService : Service() {
         }
     }
 
-    private fun resolveModelFiles(modelDir: File): ParakeetModelFiles? {
+    private fun resolveParakeetModelFiles(modelDir: File): ParakeetModelFiles? {
         if (!modelDir.isDirectory) return null
         val tokens = File(modelDir, "tokens.txt").takeIf { it.isFile } ?: return null
         val encoder = findOnnxFile(modelDir, "encoder") ?: return null
@@ -378,6 +487,12 @@ class NexoAsrService : Service() {
         private const val MODEL_TYPE_NEMO_TRANSDUCER = "nemo_transducer"
         private const val CHUNK_DURATION_SEC = 30
 
+        private const val PROGRESS_DECODING = 0.02f
+        private const val PROGRESS_LOADING_TINYASR = 0.05f
+        private const val PROGRESS_MODEL_READY = 0.15f
+        private const val PROGRESS_TRANSCRIBING_END = 0.95f
+        private const val PROGRESS_FORMATTING = 0.98f
+
         private const val STAGE_EXTRACTING = "extracting"
         private const val STAGE_DECODING = "decoding"
         private const val STAGE_LOADING_MODEL = "loading_model"
@@ -389,6 +504,7 @@ class NexoAsrService : Service() {
         private const val ERR_SECURITY = "SECURITY_ERROR"
         private const val ERR_INVALID_MODEL = "INVALID_MODEL"
         private const val ERR_MODEL_NOT_INSTALLED = "MODEL_NOT_INSTALLED"
+        private const val ERR_ENGINE_UNAVAILABLE = "ENGINE_UNAVAILABLE"
         private const val ERR_INSTALL_FAILED = "INSTALL_FAILED"
         private const val ERR_TRANSCRIBE_FAILED = "TRANSCRIBE_FAILED"
     }

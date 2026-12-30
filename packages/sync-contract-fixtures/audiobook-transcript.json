@@ -19,6 +19,15 @@
       "languages": ["es", "en", "eu-25"],
       "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
       "default": false
+    },
+    {
+      "id": "tinyasr-en-es-it-pt",
+      "engine": "tinyasr",
+      "label": "TinyASR (ES/EN/IT/PT)",
+      "approxSizeBytes": 38731524,
+      "languages": ["en", "es", "it", "pt"],
+      "downloadUrl": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz",
+      "default": false
     }
   ],
   "syncRow": {

@@ -20,6 +20,7 @@ use serde::Serialize;
 use tauri::{Emitter, State};
 
 use crate::repository::LibraryRepository;
+use crate::services::tinyasr_engine::{self, TinyAsrError, TinyAsrErrorKind, TinyAsrPackFile};
 use crate::state::AppState;
 
 use super::download::{
@@ -49,6 +50,7 @@ pub const ERR_AUDIO_MISSING: &str = "AUDIOBOOK_TRANSCRIPTION_AUDIO_MISSING";
 pub const ERR_TRANSCRIPTION_CANCELLED: &str = "AUDIOBOOK_TRANSCRIPTION_CANCELLED";
 pub const ERR_TRANSCRIPTION_NETWORK: &str = "AUDIOBOOK_TRANSCRIPTION_NETWORK";
 pub const ERR_TRANSCRIPTION_TOO_LARGE: &str = "AUDIOBOOK_TRANSCRIPTION_TOO_LARGE";
+pub const ERR_CHECKSUM_MISMATCH: &str = "AUDIOBOOK_TRANSCRIPTION_CHECKSUM_MISMATCH";
 pub const ERR_IO: &str = "AUDIOBOOK_TRANSCRIPTION_IO";
 const ERR_HTTP_PREFIX: &str = "AUDIOBOOK_TRANSCRIPTION_HTTP_";
 
@@ -137,6 +139,18 @@ const MODEL_SPECS: &[TranscriptionModelSpec] = &[
         download_file: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
         is_default: false,
         archive: true,
+    },
+    TranscriptionModelSpec {
+        id: tinyasr_engine::TINYASR_MODEL_ID,
+        engine: tinyasr_engine::TINYASR_ENGINE_NAME,
+        label: "TinyASR (ES/EN/IT/PT)",
+        approx_size_bytes: tinyasr_engine::TINYASR_PACK_APPROX_BYTES,
+        languages: &["en", "es", "it", "pt"],
+        download_url: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz",
+        fallback_urls: &[],
+        download_file: tinyasr_engine::TINYASR_ASR_FILENAME,
+        is_default: false,
+        archive: false,
     },
 ];
 
@@ -498,6 +512,15 @@ fn managed_runtime_binary(app_data_dir: &Path) -> Option<PathBuf> {
         Some(path)
     } else {
         None
+    }
+}
+
+pub fn is_engine_runtime_installed(app_data_dir: &Path, engine: &str) -> bool {
+    match engine.trim() {
+        tinyasr_engine::TINYASR_ENGINE_NAME => true,
+        "whisper" => transcription_runtime_status_for(app_data_dir).installed,
+        "parakeet" => find_runtime_binary("NEXO_PARAKEET_BIN", &["sherpa-onnx-offline"]).is_some(),
+        _ => false,
     }
 }
 
@@ -1180,7 +1203,10 @@ fn find_parakeet_files(
 }
 
 fn is_model_installed(app_data_dir: &Path, spec: &TranscriptionModelSpec) -> bool {
-    if spec.archive {
+    if spec.engine == tinyasr_engine::TINYASR_ENGINE_NAME {
+        let dir = model_dir(app_data_dir, spec);
+        tinyasr_engine::is_tinyasr_pack_installed(&dir)
+    } else if spec.archive {
         let dir = model_dir(app_data_dir, spec);
         find_parakeet_files(&dir).is_ok()
     } else {
@@ -1193,7 +1219,7 @@ fn model_local_path(app_data_dir: &Path, spec: &TranscriptionModelSpec) -> Optio
     if !is_model_installed(app_data_dir, spec) {
         return None;
     }
-    if spec.archive {
+    if spec.engine == tinyasr_engine::TINYASR_ENGINE_NAME || spec.archive {
         Some(model_dir(app_data_dir, spec))
     } else {
         Some(model_download_file(app_data_dir, spec))
@@ -1269,6 +1295,204 @@ fn extract_archive_safely(archive_path: &Path, dest_dir: &Path) -> Result<(), Tr
     Ok(())
 }
 
+fn map_tinyasr_error(err: TinyAsrError) -> TranscriptionError {
+    let code = match err.kind {
+        TinyAsrErrorKind::InvalidInput => ERR_INVALID_INPUT,
+        TinyAsrErrorKind::ChecksumMismatch => ERR_CHECKSUM_MISMATCH,
+        TinyAsrErrorKind::TooLarge => ERR_TRANSCRIPTION_TOO_LARGE,
+        TinyAsrErrorKind::AudioDecode | TinyAsrErrorKind::RuntimeFailed => ERR_RUNTIME_FAILED,
+        TinyAsrErrorKind::OutputMissing => ERR_OUTPUT_MISSING,
+        TinyAsrErrorKind::Io => ERR_IO,
+    };
+    TranscriptionError::new(code, err.detail)
+}
+
+async fn perform_tinyasr_pack_download(
+    client: &reqwest::Client,
+    app_data_dir: &Path,
+    spec: &TranscriptionModelSpec,
+    pack_files: &[TinyAsrPackFile],
+    transfer_id: &str,
+    cancel_flag: Arc<AtomicBool>,
+    emit: &mut impl FnMut(TranscriptionDownloadProgress),
+) -> Result<(), TranscriptionError> {
+    let dir = model_dir(app_data_dir, spec);
+    fs::create_dir_all(&dir).map_err(|err| {
+        TranscriptionError::io(format!("Failed to prepare transcription model directory: {err}"))
+    })?;
+
+    let mut total_bytes: u64 =
+        pack_files.iter().map(|file| file.approx_bytes).sum::<u64>().max(spec.approx_size_bytes);
+    let mut downloaded_total = 0_u64;
+
+    let emit_event = |emit: &mut dyn FnMut(TranscriptionDownloadProgress),
+                      downloaded: u64,
+                      total: u64,
+                      phase: &'static str| {
+        let fraction =
+            if total > 0 { (downloaded as f64 / total as f64).clamp(0.0, 1.0) } else { 0.0 };
+        emit(TranscriptionDownloadProgress {
+            model_id: spec.id.to_string(),
+            transfer_id: transfer_id.to_string(),
+            bytes_downloaded: downloaded,
+            total_bytes: total,
+            fraction,
+            phase,
+        });
+    };
+
+    emit_event(emit, 0, total_bytes, PHASE_PROGRESS);
+
+    let mut last_emit = Instant::now();
+    let mut last_emitted_bytes = 0_u64;
+
+    for pack_file in pack_files {
+        if cancel_flag.load(Ordering::SeqCst) {
+            emit_event(emit, downloaded_total, total_bytes, PHASE_CANCELLED);
+            return Err(TranscriptionError::cancelled());
+        }
+
+        let response = match client.get(pack_file.url).send().await {
+            Ok(response) => response,
+            Err(err) => {
+                if !pack_file.required {
+                    continue;
+                }
+                emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+                return Err(TranscriptionError::new(
+                    ERR_TRANSCRIPTION_NETWORK,
+                    format!("TinyASR download failed for {}: {err}", pack_file.compressed_name),
+                ));
+            }
+        };
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            if !pack_file.required && is_missing_asset_status(status) {
+                total_bytes = total_bytes.saturating_sub(pack_file.approx_bytes);
+                continue;
+            }
+            emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+            return Err(TranscriptionError::new(
+                &format!("{ERR_HTTP_PREFIX}{status}"),
+                format!(
+                    "TinyASR download failed for {} with HTTP {status}",
+                    pack_file.compressed_name
+                ),
+            ));
+        }
+
+        if let Some(content_length) = response.content_length().filter(|len| *len > 0) {
+            if content_length > pack_file.approx_bytes {
+                total_bytes = total_bytes.saturating_add(content_length - pack_file.approx_bytes);
+            }
+        }
+        if total_bytes > MAX_TRANSCRIPTION_MODEL_BYTES {
+            emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+            return Err(TranscriptionError::new(
+                ERR_TRANSCRIPTION_TOO_LARGE,
+                format!("Transcription model exceeds the {MAX_TRANSCRIPTION_MODEL_BYTES} byte cap"),
+            ));
+        }
+
+        let part_path = dir.join(format!("{}.part", pack_file.compressed_name));
+        let _ = fs::remove_file(&part_path);
+        let mut file = match File::create(&part_path) {
+            Ok(file) => file,
+            Err(err) => {
+                emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+                return Err(TranscriptionError::io(format!(
+                    "Failed to create model download file: {err}"
+                )));
+            }
+        };
+
+        let mut stream = response.bytes_stream();
+        let mut file_downloaded = 0_u64;
+        while let Some(chunk) = stream.next().await {
+            if cancel_flag.load(Ordering::SeqCst) {
+                drop(file);
+                let _ = fs::remove_file(&part_path);
+                emit_event(emit, downloaded_total, total_bytes, PHASE_CANCELLED);
+                return Err(TranscriptionError::cancelled());
+            }
+            let bytes = match chunk {
+                Ok(chunk) => chunk,
+                Err(err) => {
+                    drop(file);
+                    let _ = fs::remove_file(&part_path);
+                    emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+                    return Err(TranscriptionError::new(
+                        ERR_TRANSCRIPTION_NETWORK,
+                        format!("TinyASR download stream failed: {err}"),
+                    ));
+                }
+            };
+            let next_total = downloaded_total.saturating_add(bytes.len() as u64);
+            if next_total > MAX_TRANSCRIPTION_MODEL_BYTES {
+                drop(file);
+                let _ = fs::remove_file(&part_path);
+                emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+                return Err(TranscriptionError::new(
+                    ERR_TRANSCRIPTION_TOO_LARGE,
+                    format!(
+                        "Transcription model exceeds the {MAX_TRANSCRIPTION_MODEL_BYTES} byte cap"
+                    ),
+                ));
+            }
+            if let Err(err) = file.write_all(&bytes) {
+                drop(file);
+                let _ = fs::remove_file(&part_path);
+                emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+                return Err(TranscriptionError::io(format!("Failed to write model file: {err}")));
+            }
+            file_downloaded = file_downloaded.saturating_add(bytes.len() as u64);
+            downloaded_total = next_total;
+            if total_bytes < downloaded_total {
+                total_bytes = downloaded_total;
+            }
+            if should_emit(
+                last_emit.elapsed().as_millis(),
+                downloaded_total.saturating_sub(last_emitted_bytes),
+            ) {
+                last_emit = Instant::now();
+                last_emitted_bytes = downloaded_total;
+                emit_event(emit, downloaded_total, total_bytes, PHASE_PROGRESS);
+            }
+        }
+        if let Err(err) = file.flush() {
+            drop(file);
+            let _ = fs::remove_file(&part_path);
+            emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+            return Err(TranscriptionError::io(format!("Failed to flush model file: {err}")));
+        }
+        drop(file);
+
+        if cancel_flag.load(Ordering::SeqCst) {
+            let _ = fs::remove_file(&part_path);
+            emit_event(emit, downloaded_total, total_bytes, PHASE_CANCELLED);
+            return Err(TranscriptionError::cancelled());
+        }
+
+        let dest_path = dir.join(pack_file.output_name);
+        let verify_result = tinyasr_engine::verify_and_decompress_gz(
+            &part_path,
+            pack_file.sha256,
+            &dest_path,
+            tinyasr_engine::MAX_TINYASR_DECOMPRESSED_BYTES,
+        );
+        let _ = fs::remove_file(&part_path);
+        if let Err(err) = verify_result {
+            emit_event(emit, downloaded_total, total_bytes, PHASE_FAILED);
+            return Err(map_tinyasr_error(err));
+        }
+        let _ = file_downloaded;
+    }
+
+    emit_event(emit, downloaded_total, total_bytes.max(downloaded_total), PHASE_COMPLETED);
+    Ok(())
+}
+
 async fn perform_model_download(
     client: &reqwest::Client,
     app_data_dir: &Path,
@@ -1277,6 +1501,18 @@ async fn perform_model_download(
     cancel_flag: Arc<AtomicBool>,
     emit: &mut impl FnMut(TranscriptionDownloadProgress),
 ) -> Result<(), TranscriptionError> {
+    if let Some(pack_files) = tinyasr_engine::tinyasr_pack_files(spec.id) {
+        return perform_tinyasr_pack_download(
+            client,
+            app_data_dir,
+            spec,
+            pack_files,
+            transfer_id,
+            cancel_flag,
+            emit,
+        )
+        .await;
+    }
     let dir = model_dir(app_data_dir, spec);
     fs::create_dir_all(&dir).map_err(|err| {
         TranscriptionError::io(format!("Failed to prepare transcription model directory: {err}"))
@@ -1580,6 +1816,7 @@ pub struct WhisperEngine {
     managed_runtime: Option<PathBuf>,
 }
 pub struct ParakeetEngine;
+pub struct TinyAsrEngine;
 
 fn executable_candidates(name: &str) -> Vec<String> {
     if cfg!(windows) {
@@ -2096,6 +2333,22 @@ impl TranscriptionEngine for ParakeetEngine {
     }
 }
 
+impl TranscriptionEngine for TinyAsrEngine {
+    fn engine_name(&self) -> &'static str {
+        tinyasr_engine::TINYASR_ENGINE_NAME
+    }
+
+    fn transcribe(&self, request: &TranscriptionRequest) -> Result<String, TranscriptionError> {
+        tinyasr_engine::transcribe_audio_file(
+            &request.model_path,
+            &request.audio_path,
+            request.language.as_deref(),
+            request.duration_ms,
+        )
+        .map_err(map_tinyasr_error)
+    }
+}
+
 pub fn resolve_engine(engine_name: &str) -> Option<Box<dyn TranscriptionEngine>> {
     resolve_engine_for(engine_name, None)
 }
@@ -2109,6 +2362,7 @@ pub fn resolve_engine_for(
             Some(Box::new(WhisperEngine { managed_runtime: app_data_dir.map(runtime_binary_path) }))
         }
         "parakeet" => Some(Box::new(ParakeetEngine)),
+        tinyasr_engine::TINYASR_ENGINE_NAME => Some(Box::new(TinyAsrEngine)),
         _ => None,
     }
 }
@@ -2247,8 +2501,11 @@ pub async fn transcribe_audiobook_chapter(
         language,
         duration_ms,
     };
-    let raw_vtt = engine
-        .transcribe(&request)
+    let raw_vtt = tokio::task::spawn_blocking(move || engine.transcribe(&request))
+        .await
+        .map_err(|err| {
+            CommandError::coded(ERR_RUNTIME_FAILED, format!("Transcription worker failed: {err}"))
+        })?
         .map_err(|err| CommandError::coded(&err.code, err.to_string()))?;
     let vtt_content = ensure_webvtt_output(&raw_vtt, duration_ms)
         .map_err(|err| CommandError::coded(&err.code, err.to_string()))?;
@@ -2886,6 +3143,166 @@ mod tests {
         assert_eq!(fs::read(&installed).unwrap(), b"fake-whisper-cli-exe");
         assert_eq!(phases.last().copied(), Some(PHASE_COMPLETED));
         assert!(!phases.contains(&PHASE_FAILED));
+
+        server.abort();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tinyasr_runtime_is_always_installed_without_external_binaries() {
+        let root = temp_dir("tinyasr-runtime");
+        assert!(is_engine_runtime_installed(&root, tinyasr_engine::TINYASR_ENGINE_NAME));
+        assert!(resolve_engine_for(tinyasr_engine::TINYASR_ENGINE_NAME, Some(&root)).is_some());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn gzip_bytes(raw: &[u8]) -> (Vec<u8>, String) {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(raw).unwrap();
+        let gz = encoder.finish().unwrap();
+        let sha = tinyasr_engine::sha256_hex_digest(&gz);
+        (gz, sha)
+    }
+
+    #[tokio::test]
+    async fn tinyasr_pack_download_verifies_sha256_decompresses_gz_and_marks_installed() {
+        let (asr_gz, asr_sha) = gzip_bytes(b"fake-tinyasr-tzf-payload");
+        let (vad_gz, vad_sha) = gzip_bytes(b"fake-silero-vad-onnx");
+        let (par_gz, par_sha) = gzip_bytes(b"fake-tinypar-tpar");
+        let (lid_gz, lid_sha) = gzip_bytes(b"fake-tinylid-bin");
+
+        let (base_url, server) = spawn_ephemeral_http_server(vec![
+            ("/en-es-it-pt.tzf.gz".to_string(), 200, "application/gzip", asr_gz.clone()),
+            ("/silero_vad.onnx.gz".to_string(), 200, "application/gzip", vad_gz.clone()),
+            ("/tinypar.tpar.gz".to_string(), 200, "application/gzip", par_gz.clone()),
+            ("/tinylid.bin.gz".to_string(), 200, "application/gzip", lid_gz.clone()),
+        ])
+        .await;
+
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let pack = vec![
+            TinyAsrPackFile {
+                url: leak(format!("{base_url}/en-es-it-pt.tzf.gz")),
+                compressed_name: "en-es-it-pt.tzf.gz",
+                output_name: tinyasr_engine::TINYASR_ASR_FILENAME,
+                approx_bytes: asr_gz.len() as u64,
+                sha256: leak(asr_sha),
+                required: true,
+            },
+            TinyAsrPackFile {
+                url: leak(format!("{base_url}/silero_vad.onnx.gz")),
+                compressed_name: "silero_vad.onnx.gz",
+                output_name: tinyasr_engine::TINYASR_VAD_FILENAME,
+                approx_bytes: vad_gz.len() as u64,
+                sha256: leak(vad_sha),
+                required: true,
+            },
+            TinyAsrPackFile {
+                url: leak(format!("{base_url}/tinypar.tpar.gz")),
+                compressed_name: "tinypar.tpar.gz",
+                output_name: tinyasr_engine::TINYASR_PARA_FILENAME,
+                approx_bytes: par_gz.len() as u64,
+                sha256: leak(par_sha),
+                required: false,
+            },
+            TinyAsrPackFile {
+                url: leak(format!("{base_url}/tinylid.bin.gz")),
+                compressed_name: "tinylid.bin.gz",
+                output_name: tinyasr_engine::TINYASR_LID_FILENAME,
+                approx_bytes: lid_gz.len() as u64,
+                sha256: leak(lid_sha),
+                required: false,
+            },
+        ];
+
+        let spec = transcription_model_spec(tinyasr_engine::TINYASR_MODEL_ID).unwrap();
+        let root = temp_dir("tinyasr-pack-ok");
+        assert!(!is_model_installed(&root, spec));
+
+        let client = reqwest::Client::new();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let mut phases = Vec::new();
+        perform_tinyasr_pack_download(
+            &client,
+            &root,
+            spec,
+            &pack,
+            "transcription:tinyasr-en-es-it-pt",
+            cancel_flag,
+            &mut |event| phases.push(event.phase),
+        )
+        .await
+        .expect("tinyasr pack download should succeed");
+
+        let dir = model_dir(&root, spec);
+        assert!(is_model_installed(&root, spec));
+        assert_eq!(model_local_path(&root, spec), Some(dir.clone()));
+        assert_eq!(
+            fs::read(dir.join(tinyasr_engine::TINYASR_ASR_FILENAME)).unwrap(),
+            b"fake-tinyasr-tzf-payload"
+        );
+        assert_eq!(
+            fs::read(dir.join(tinyasr_engine::TINYASR_VAD_FILENAME)).unwrap(),
+            b"fake-silero-vad-onnx"
+        );
+        assert_eq!(
+            fs::read(dir.join(tinyasr_engine::TINYASR_PARA_FILENAME)).unwrap(),
+            b"fake-tinypar-tpar"
+        );
+        assert_eq!(
+            fs::read(dir.join(tinyasr_engine::TINYASR_LID_FILENAME)).unwrap(),
+            b"fake-tinylid-bin"
+        );
+        let info = model_info(&root, spec);
+        assert!(info.installed);
+        assert!(info.installed_bytes > 0);
+        assert_eq!(phases.last().copied(), Some(PHASE_COMPLETED));
+        assert!(!phases.contains(&PHASE_FAILED));
+
+        server.abort();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn tinyasr_pack_download_rejects_bad_sha256_and_leaves_model_uninstalled() {
+        let (asr_gz, _) = gzip_bytes(b"corrupted-tinyasr-payload");
+        let (base_url, server) = spawn_ephemeral_http_server(vec![(
+            "/en-es-it-pt.tzf.gz".to_string(),
+            200,
+            "application/gzip",
+            asr_gz.clone(),
+        )])
+        .await;
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let pack = vec![TinyAsrPackFile {
+            url: leak(format!("{base_url}/en-es-it-pt.tzf.gz")),
+            compressed_name: "en-es-it-pt.tzf.gz",
+            output_name: tinyasr_engine::TINYASR_ASR_FILENAME,
+            approx_bytes: asr_gz.len() as u64,
+            sha256: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            required: true,
+        }];
+
+        let spec = transcription_model_spec(tinyasr_engine::TINYASR_MODEL_ID).unwrap();
+        let root = temp_dir("tinyasr-pack-bad-sha");
+        let client = reqwest::Client::new();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let mut phases = Vec::new();
+        let err = perform_tinyasr_pack_download(
+            &client,
+            &root,
+            spec,
+            &pack,
+            "transcription:tinyasr-en-es-it-pt",
+            cancel_flag,
+            &mut |event| phases.push(event.phase),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.code(), ERR_CHECKSUM_MISMATCH);
+        assert!(!is_model_installed(&root, spec));
+        assert_eq!(phases.last().copied(), Some(PHASE_FAILED));
 
         server.abort();
         let _ = fs::remove_dir_all(root);

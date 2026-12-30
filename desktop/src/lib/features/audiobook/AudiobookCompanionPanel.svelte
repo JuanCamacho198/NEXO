@@ -13,6 +13,7 @@
   import type { AudiobookCue } from './audiobookCueParser';
   import AudiobookReadAlong from './AudiobookReadAlong.svelte';
   import type { BatchTranscriptionProgress } from './audiobookTranscriptionStore.svelte';
+  import type { TranscriptionModelInfo } from '$lib/shared/types';
   import type { DictionaryCaptureFeedback } from '$lib/shared/dictionary/captureFromSelection';
   import type { DefinitionResult } from '$lib/shared/ports/DictionaryLookupPort';
   import type { TranslationOutcome } from '$lib/shared/ports/TranslationPort';
@@ -49,6 +50,9 @@
     isGeneratingTranscript = false,
     transcriptionError = null,
     activeTranscriptionModelLabel = null,
+    activeTranscriptionModelId = null,
+    transcriptionModels = [],
+    onSelectTranscriptionModel = undefined,
     activeTranscriptionModelInstalled = false,
     runtimeReady = false,
     isDownloadingRuntime = false,
@@ -106,6 +110,9 @@
     isGeneratingTranscript?: boolean;
     transcriptionError?: string | null;
     activeTranscriptionModelLabel?: string | null;
+    activeTranscriptionModelId?: string | null;
+    transcriptionModels?: ReadonlyArray<TranscriptionModelInfo>;
+    onSelectTranscriptionModel?: (modelId: string) => void;
     activeTranscriptionModelInstalled?: boolean;
     runtimeReady?: boolean;
     isDownloadingRuntime?: boolean;
@@ -424,6 +431,9 @@
           {isGeneratingTranscript}
           {transcriptionError}
           activeModelLabel={activeTranscriptionModelLabel}
+          activeModelId={activeTranscriptionModelId}
+          {transcriptionModels}
+          {onSelectTranscriptionModel}
           activeModelInstalled={activeTranscriptionModelInstalled}
           {runtimeReady}
           {isDownloadingRuntime}

@@ -20,10 +20,34 @@ export const AUDIOBOOK_TRANSCRIPTION_MODELS: readonly TranscriptionModelDef[] = 
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2',
     default: false,
   },
+  {
+    id: 'tinyasr-en-es-it-pt',
+    engine: 'tinyasr',
+    label: 'TinyASR (ES/EN/IT/PT)',
+    approxSizeBytes: 38_731_524,
+    languages: ['en', 'es', 'it', 'pt'],
+    downloadUrl:
+      'https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-es-it-pt.tzf.gz',
+    default: false,
+  },
 ] as const;
 
 export const DEFAULT_TRANSCRIPTION_MODEL_ID = 'whisper-base-q5_0';
 export const ACTIVE_TRANSCRIPTION_MODEL_STORAGE_KEY = 'nexo.audiobook.transcriptionModel';
+
+export function engineHasBuiltInRuntime(engine: string): boolean {
+  return engine === 'tinyasr';
+}
+
+export function normalizeTranscriptionLanguage(
+  raw: string | null | undefined,
+  modelLanguages: readonly string[],
+): string | null {
+  const base = (raw ?? '').trim().toLowerCase().split(/[-_]/)[0] ?? '';
+  if (!base || base === 'auto' || base === 'multi') return null;
+  if (modelLanguages.includes(base) || base === 'es' || base === 'en') return base;
+  return null;
+}
 
 export function transcriptionModelDef(
   modelId: string | null | undefined,

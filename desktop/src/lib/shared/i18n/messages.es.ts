@@ -1159,6 +1159,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'audiobook.player.searchNextMatch': 'Siguiente coincidencia',
   'audiobook.player.searchNoMatches': 'No se encontraron coincidencias en este capítulo.',
   'audiobook.player.activeTranscriptionModel': 'Modelo: {{model}}',
+  'audiobook.player.selectTranscriptionModel': 'Modelo de transcripción',
   'audiobook.player.transcriptModelNotInstalled':
     'Descarga primero un modelo de transcripción local en Ajustes → Almacenamiento.',
   'audiobook.player.openTranscriptionSettings': 'Abrir ajustes de Almacenamiento',
@@ -1190,6 +1191,7 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.transcription.subtitle':
     'Descarga un modelo de transcripción local para generar transcripciones WebVTT de tus audiolibros. Las transcripciones se sincronizan entre dispositivos.',
   'settings.transcription.defaultBadge': 'Predeterminado',
+  'settings.transcription.builtInBadge': 'Integrado',
   'settings.transcription.activeBadge': 'Activo',
   'settings.transcription.approxSize': '~{{size}}',
   'settings.transcription.installedOnDisk': 'Instalado en disco ({{size}})',
@@ -1210,6 +1212,11 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.transcription.modelReady': 'Modelo listo',
   'settings.transcription.runtimeHint':
     'El runtime de whisper-cli se descarga automáticamente con Whisper Base o al generar una transcripción.',
+  'settings.transcription.builtInRuntimeTitle': 'Motor integrado TinyASR',
+  'settings.transcription.builtInRuntimeReady':
+    'Motor integrado listo — no requiere whisper-cli ni ffmpeg',
+  'settings.transcription.builtInRuntimeHint':
+    'TinyASR se ejecuta directamente dentro de NEXO en cuanto descargas el paquete del modelo, sin binarios externos.',
   'audiobook.player.exitFullscreen': 'Salir de pantalla completa',
   'audiobook.player.close': 'Cerrar reproductor',
   'audiobook.player.miniOpen': 'Abrir reproductor de audiolibro',

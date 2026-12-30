@@ -6,6 +6,7 @@ import com.nexo.data.audiobook.AsrPluginGateway
 import com.nexo.data.audiobook.AsrPluginInstaller
 import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.audiobook.ParakeetTranscriptionEngine
+import com.nexo.data.audiobook.TinyAsrTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.local.dao.AudiobookEpubLinkDao
 import com.nexo.data.local.dao.AudiobookTrackDao
@@ -54,6 +55,12 @@ object AudiobookModule {
 
     @Provides
     @Singleton
+    fun provideTinyAsrTranscriptionEngine(
+        pluginGateway: AsrPluginGateway,
+    ): TinyAsrTranscriptionEngine = TinyAsrTranscriptionEngine(pluginGateway)
+
+    @Provides
+    @Singleton
     fun provideAsrPluginInstaller(
         @ApplicationContext context: Context,
         @Named(NetworkModule.UPDATE_DOWNLOAD_HTTP_CLIENT) downloadClient: HttpClient,
@@ -91,6 +98,7 @@ object AudiobookModule {
         audiobookDownloader: AudiobookDownloader,
         transcriptionModelManager: TranscriptionModelManager,
         parakeetEngine: ParakeetTranscriptionEngine,
+        tinyAsrEngine: TinyAsrTranscriptionEngine,
         transcriptSync: SupabaseAudiobookTranscriptSync,
         epubLinkDao: AudiobookEpubLinkDao,
     ): AudiobookPlayerController =
@@ -107,6 +115,7 @@ object AudiobookModule {
             readingStatsRepository = readingStatsRepository,
             transcriptionModelManager = transcriptionModelManager,
             parakeetEngine = parakeetEngine,
+            tinyAsrEngine = tinyAsrEngine,
             transcriptSync = transcriptSync,
             playbackSpeedStore = SharedPreferencesAudiobookPlaybackSpeedStore(context),
             backgroundDownloads = WorkManagerAudiobookDownloadManager(context),
