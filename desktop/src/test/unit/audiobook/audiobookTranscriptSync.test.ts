@@ -55,7 +55,7 @@ const fixture = JSON.parse(readFileSync(locateFixture(), 'utf-8')) as Fixture;
 
 describe('sync contract: audiobook transcript', () => {
   it('matches the canonical downloadable transcription model registry', () => {
-    expect(fixture.models).toHaveLength(2);
+    expect(fixture.models).toHaveLength(3);
     expect(AUDIOBOOK_TRANSCRIPTION_MODELS).toEqual(fixture.models);
     expect(DEFAULT_TRANSCRIPTION_MODEL_ID).toBe(fixture.defaultModelId);
     const whisper = AUDIOBOOK_TRANSCRIPTION_MODELS.find(
@@ -63,6 +63,9 @@ describe('sync contract: audiobook transcript', () => {
     );
     const parakeet = AUDIOBOOK_TRANSCRIPTION_MODELS.find(
       (model) => model.id === 'parakeet-tdt-0.6b-v3-int8',
+    );
+    const tinyasr = AUDIOBOOK_TRANSCRIPTION_MODELS.find(
+      (model) => model.id === 'tinyasr-en-es-it-pt',
     );
     expect(whisper).toMatchObject({
       engine: 'whisper',
@@ -72,6 +75,12 @@ describe('sync contract: audiobook transcript', () => {
     expect(parakeet).toMatchObject({
       engine: 'parakeet',
       approxSizeBytes: 640_000_000,
+      default: false,
+    });
+    expect(tinyasr).toMatchObject({
+      engine: 'tinyasr',
+      approxSizeBytes: 38_731_524,
+      languages: ['en', 'es', 'it', 'pt'],
       default: false,
     });
   });

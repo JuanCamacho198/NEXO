@@ -11,6 +11,7 @@ pub mod m4b_chapters;
 pub mod mobi_converter;
 pub mod rss_feed;
 pub mod storage_stats;
+pub mod tinyasr_engine;
 pub mod tts_models;
 pub mod tts_runtime;
 pub mod web_article;

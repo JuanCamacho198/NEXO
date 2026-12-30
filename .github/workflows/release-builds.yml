@@ -776,6 +776,55 @@ jobs:
             fi
           done
 
+      - name: Setup Rust toolchain (1.95.0 + arm64-v8a target)
+        # Matches android/tinyasr-jni/rust-toolchain.toml so the TinyASR JNI
+        # library builds deterministically for arm64-v8a before :asr-plugin:assembleRelease.
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.95.0'
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build (android/tinyasr-jni)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: android/tinyasr-jni
+
+      - name: Install cargo-ndk
+        run: |
+          set -euo pipefail
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install --locked cargo-ndk
+          fi
+          cargo ndk --version
+
+      - name: Build TinyASR JNI library (arm64-v8a)
+        # Compiles android/tinyasr-jni (Apache-2.0) into
+        # android/asr-plugin/src/main/jniLibs/arm64-v8a/libnexo_tinyasr.so so
+        # :asr-plugin:assembleRelease packages both sherpa-onnx and TinyASR.
+        working-directory: android/tinyasr-jni
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+            if [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "${ANDROID_NDK_ROOT}" ]; then
+              export ANDROID_NDK_HOME="${ANDROID_NDK_ROOT}"
+            elif [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}/ndk" ]; then
+              ndk_latest="$(ls -1d "${ANDROID_HOME}"/ndk/* | sort -V | tail -n 1)"
+              export ANDROID_NDK_HOME="${ndk_latest}"
+            fi
+          fi
+          if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME}" ]; then
+            echo "::error::ANDROID_NDK_HOME could not be resolved on this runner."
+            exit 1
+          fi
+          echo "Using ANDROID_NDK_HOME=${ANDROID_NDK_HOME}"
+          cargo ndk -t arm64-v8a -p 26 -o ../asr-plugin/src/main/jniLibs build --release
+          SO_PATH="../asr-plugin/src/main/jniLibs/arm64-v8a/libnexo_tinyasr.so"
+          if [ ! -s "${SO_PATH}" ]; then
+            echo "::error::Expected TinyASR JNI library missing or empty: ${SO_PATH}"
+            exit 1
+          fi
+          ls -lh "${SO_PATH}"
+
       - name: Build release APK + AAB + ASR plugin
         # --no-daemon and the explicit VFS flag mirror the anti-hang settings
         # documented in android/AGENTS.md. Configuration cache stays on

@@ -3,7 +3,8 @@ package com.nexo.asr.plugin
 import java.util.Locale
 
 /**
- * Formats token-level timestamps from `sherpa-onnx` Parakeet TDT into readable WebVTT cues.
+ * Formats token-level timestamps from `sherpa-onnx` Parakeet TDT or word-level
+ * timestamps from TinyASR into readable WebVTT cues.
  */
 object WebVttFormatter {
     const val PAUSE_THRESHOLD_SEC = 0.7f
@@ -11,6 +12,7 @@ object WebVttFormatter {
     const val MAX_WORDS_PER_CUE = 12
     private const val DEFAULT_TOKEN_DURATION_SEC = 0.1f
     private const val MIN_CUE_DURATION_SEC = 0.1f
+    private const val MILLIS_PER_SECOND_F = 1_000f
     private const val SENTENCEPIECE_SPACE = '\u2581'
 
     data class TimedToken(
@@ -23,6 +25,7 @@ object WebVttFormatter {
         val text: String,
         val startSec: Float,
         val endSec: Float,
+        val forceBreakBefore: Boolean = false,
     )
 
     private data class Cue(
@@ -66,6 +69,25 @@ object WebVttFormatter {
 
     fun formatTimedTokens(timedTokens: List<TimedToken>): String {
         val words = reconstructWords(timedTokens)
+        return renderWords(words)
+    }
+
+    fun formatTinyAsrWords(words: List<TinyAsrWord>): String {
+        if (words.isEmpty()) return "WEBVTT\n"
+        val normalized = normalizeTinyAsrWords(words)
+        return renderWords(normalized)
+    }
+
+    internal fun formatTimestamp(seconds: Float): String {
+        val totalMillis = (seconds.coerceAtLeast(0f) * 1000.0 + 0.5).toLong()
+        val hours = totalMillis / 3_600_000L
+        val minutes = (totalMillis % 3_600_000L) / 60_000L
+        val secs = (totalMillis % 60_000L) / 1_000L
+        val millis = totalMillis % 1_000L
+        return String.format(Locale.US, "%02d:%02d:%02d.%03d", hours, minutes, secs, millis)
+    }
+
+    private fun renderWords(words: List<TimedWord>): String {
         if (words.isEmpty()) return "WEBVTT\n"
 
         val cues = groupWordsIntoCues(words)
@@ -87,13 +109,50 @@ object WebVttFormatter {
         return sb.toString()
     }
 
-    internal fun formatTimestamp(seconds: Float): String {
-        val totalMillis = (seconds.coerceAtLeast(0f) * 1000.0 + 0.5).toLong()
-        val hours = totalMillis / 3_600_000L
-        val minutes = (totalMillis % 3_600_000L) / 60_000L
-        val secs = (totalMillis % 60_000L) / 1_000L
-        val millis = totalMillis % 1_000L
-        return String.format(Locale.US, "%02d:%02d:%02d.%03d", hours, minutes, secs, millis)
+    private fun normalizeTinyAsrWords(rawWords: List<TinyAsrWord>): List<TimedWord> {
+        val result = ArrayList<TimedWord>(rawWords.size)
+        var pendingParagraphBreak = false
+        for (word in rawWords) {
+            val raw = word.text
+            val leadingBreak = raw.startsWith("\n") || raw.startsWith("\r\n")
+            val trailingBreak = raw.endsWith("\n") || raw.endsWith("\r\n")
+            val cleaned =
+                raw
+                    .replace('\r', ' ')
+                    .replace('\n', ' ')
+                    .trim()
+            if (cleaned.isEmpty()) {
+                if (leadingBreak || trailingBreak) {
+                    pendingParagraphBreak = true
+                }
+                continue
+            }
+
+            val startSec = word.startMs.coerceAtLeast(0L) / MILLIS_PER_SECOND_F
+            val endSec = maxOf(word.endMs, word.startMs).coerceAtLeast(0L) / MILLIS_PER_SECOND_F
+            val breakBefore = pendingParagraphBreak || leadingBreak
+
+            if (word.join && !breakBefore && result.isNotEmpty()) {
+                val prev = result.removeAt(result.lastIndex)
+                result.add(
+                    prev.copy(
+                        text = prev.text + cleaned,
+                        endSec = maxOf(prev.endSec, endSec),
+                    ),
+                )
+            } else {
+                result.add(
+                    TimedWord(
+                        text = cleaned,
+                        startSec = startSec,
+                        endSec = endSec,
+                        forceBreakBefore = breakBefore && result.isNotEmpty(),
+                    ),
+                )
+            }
+            pendingParagraphBreak = trailingBreak
+        }
+        return result
     }
 
     private fun reconstructWords(timedTokens: List<TimedToken>): List<TimedWord> {
@@ -171,7 +230,7 @@ object WebVttFormatter {
                     bucket.size >= MIN_WORDS_FOR_PUNCTUATION_BREAK &&
                         endsWithSentencePunctuation(prev.text)
 
-                if (pauseSec > PAUSE_THRESHOLD_SEC || reachedMax || punctuationBreak) {
+                if (word.forceBreakBefore || pauseSec > PAUSE_THRESHOLD_SEC || reachedMax || punctuationBreak) {
                     flushBucket()
                 }
             }

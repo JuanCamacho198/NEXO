@@ -1,4 +1,4 @@
-export type TranscriptionEngineName = 'whisper' | 'parakeet' | (string & {});
+export type TranscriptionEngineName = 'whisper' | 'parakeet' | 'tinyasr' | (string & {});
 
 export type TranscriptionModelDef = {
   id: string;

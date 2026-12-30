@@ -21,6 +21,7 @@ import type {
 } from '$lib/shared/types';
 import {
   defaultTranscriptionModelDef,
+  engineHasBuiltInRuntime,
   fallbackTranscriptionModels,
   readActiveTranscriptionModelId,
   transcriptionModelDef,
@@ -159,7 +160,18 @@ export class AudiobookTranscriptionStore {
     return this.progress[this.activeModelId] ?? null;
   }
 
+  get whisperRuntimeReady(): boolean {
+    return this.runtime?.installed === true;
+  }
+
   get runtimeReady(): boolean {
+    if (engineHasBuiltInRuntime(this.activeModel.engine)) return true;
+    return this.runtime?.installed === true;
+  }
+
+  isRuntimeInstalledFor(modelId: string): boolean {
+    const model = this.models.find((item) => item.id === modelId) ?? transcriptionModelDef(modelId);
+    if (model && engineHasBuiltInRuntime(model.engine)) return true;
     return this.runtime?.installed === true;
   }
 
@@ -221,7 +233,7 @@ export class AudiobookTranscriptionStore {
    * working.
    */
   ensureRuntime(): Promise<boolean> {
-    if (this.runtimeReady) return Promise.resolve(true);
+    if (this.runtime?.installed === true) return Promise.resolve(true);
     if (this.runtimePromise) return this.runtimePromise;
     this.runtimePromise = (async () => {
       this.isDownloadingRuntime = true;

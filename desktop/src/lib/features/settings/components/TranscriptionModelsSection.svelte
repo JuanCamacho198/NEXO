@@ -4,7 +4,10 @@
   import { sectionClass, headingMarker } from '$lib/shared/ui/emberStyles';
   import type { MessageKey } from '$lib/shared/i18n';
   import { audiobookTranscriptionStore } from '$lib/features/audiobook/audiobookTranscriptionStore.svelte';
-  import { formatTranscriptionModelSize } from '$lib/features/audiobook/audiobookTranscription';
+  import {
+    engineHasBuiltInRuntime,
+    formatTranscriptionModelSize,
+  } from '$lib/features/audiobook/audiobookTranscription';
 
   type Props = {
     t: (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -56,81 +59,99 @@
     </p>
   {/if}
 
-  <div
-    data-testid="transcription-runtime-status"
-    class="rounded-2xl border border-(--color-edge) bg-(--color-surface-subtle) p-4"
-  >
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="min-w-0">
-        <h3 class="m-0 text-sm font-semibold text-(--color-primary)">
-          {t('settings.transcription.runtimeTitle')}
-        </h3>
-        <p class="mt-1 mb-0 text-xs text-(--color-text-muted)">
-          {#if audiobookTranscriptionStore.isDownloadingRuntime}
-            {t('settings.transcription.downloadingRuntime')}
-          {:else if audiobookTranscriptionStore.runtimeReady}
-            <span class="font-medium text-(--color-success)">
-              {t('settings.transcription.runtimeReady')}
-            </span>
-          {:else}
-            {t('settings.transcription.runtimeMissing')}
-          {/if}
-          · {t('settings.transcription.runtimeApprox', {
-            size: formatTranscriptionModelSize(
-              audiobookTranscriptionStore.runtime?.approxSizeBytes ?? 5_000_000,
-            ),
-          })}
-        </p>
+  {#if engineHasBuiltInRuntime(audiobookTranscriptionStore.activeModel.engine)}
+    <div
+      data-testid="transcription-builtin-runtime-status"
+      class="rounded-2xl border border-(--color-edge) bg-(--color-surface-subtle) p-4"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h3 class="m-0 text-sm font-semibold text-(--color-primary)">
+            {t('settings.transcription.builtInRuntimeTitle')}
+          </h3>
+          <p class="mt-1 mb-0 text-xs font-medium text-(--color-success)">
+            {t('settings.transcription.builtInRuntimeReady')}
+          </p>
+        </div>
       </div>
+    </div>
+  {:else}
+    <div
+      data-testid="transcription-runtime-status"
+      class="rounded-2xl border border-(--color-edge) bg-(--color-surface-subtle) p-4"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h3 class="m-0 text-sm font-semibold text-(--color-primary)">
+            {t('settings.transcription.runtimeTitle')}
+          </h3>
+          <p class="mt-1 mb-0 text-xs text-(--color-text-muted)">
+            {#if audiobookTranscriptionStore.isDownloadingRuntime}
+              {t('settings.transcription.downloadingRuntime')}
+            {:else if audiobookTranscriptionStore.whisperRuntimeReady}
+              <span class="font-medium text-(--color-success)">
+                {t('settings.transcription.runtimeReady')}
+              </span>
+            {:else}
+              {t('settings.transcription.runtimeMissing')}
+            {/if}
+            · {t('settings.transcription.runtimeApprox', {
+              size: formatTranscriptionModelSize(
+                audiobookTranscriptionStore.runtime?.approxSizeBytes ?? 5_000_000,
+              ),
+            })}
+          </p>
+        </div>
+        {#if audiobookTranscriptionStore.isDownloadingRuntime}
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="transcription-cancel-runtime"
+            onclick={() => void audiobookTranscriptionStore.cancelRuntimeDownload()}
+          >
+            {t('settings.transcription.cancelDownload')}
+          </Button>
+        {:else if !audiobookTranscriptionStore.whisperRuntimeReady}
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="transcription-download-runtime"
+            onclick={() => void audiobookTranscriptionStore.downloadRuntime()}
+          >
+            {t('settings.transcription.downloadRuntime')}
+          </Button>
+        {/if}
+      </div>
+
       {#if audiobookTranscriptionStore.isDownloadingRuntime}
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="transcription-cancel-runtime"
-          onclick={() => void audiobookTranscriptionStore.cancelRuntimeDownload()}
-        >
-          {t('settings.transcription.cancelDownload')}
-        </Button>
-      {:else if !audiobookTranscriptionStore.runtimeReady}
-        <Button
-          variant="secondary"
-          size="sm"
-          data-testid="transcription-download-runtime"
-          onclick={() => void audiobookTranscriptionStore.downloadRuntime()}
-        >
-          {t('settings.transcription.downloadRuntime')}
-        </Button>
+        <div class="mt-3 space-y-1.5" data-testid="transcription-runtime-progress">
+          <div
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={audiobookTranscriptionStore.runtimePercent}
+            class="h-1.5 w-full overflow-hidden rounded-full bg-(--color-edge)"
+          >
+            <div
+              class="h-1.5 rounded-full bg-(--color-brand) transition-all"
+              style={`width: ${audiobookTranscriptionStore.runtimePercent}%`}
+            ></div>
+          </div>
+          <p class="m-0 text-xs tabular-nums text-(--color-text-muted)">
+            {t('settings.transcription.downloadingRuntimeProgress', {
+              percent: audiobookTranscriptionStore.runtimePercent,
+            })}
+          </p>
+        </div>
+      {/if}
+
+      {#if audiobookTranscriptionStore.runtimeError && !audiobookTranscriptionStore.isDownloadingRuntime}
+        <p role="alert" class="mt-2 mb-0 text-xs text-(--color-danger)">
+          {audiobookTranscriptionStore.runtimeError}
+        </p>
       {/if}
     </div>
-
-    {#if audiobookTranscriptionStore.isDownloadingRuntime}
-      <div class="mt-3 space-y-1.5" data-testid="transcription-runtime-progress">
-        <div
-          role="progressbar"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow={audiobookTranscriptionStore.runtimePercent}
-          class="h-1.5 w-full overflow-hidden rounded-full bg-(--color-edge)"
-        >
-          <div
-            class="h-1.5 rounded-full bg-(--color-brand) transition-all"
-            style={`width: ${audiobookTranscriptionStore.runtimePercent}%`}
-          ></div>
-        </div>
-        <p class="m-0 text-xs tabular-nums text-(--color-text-muted)">
-          {t('settings.transcription.downloadingRuntimeProgress', {
-            percent: audiobookTranscriptionStore.runtimePercent,
-          })}
-        </p>
-      </div>
-    {/if}
-
-    {#if audiobookTranscriptionStore.runtimeError && !audiobookTranscriptionStore.isDownloadingRuntime}
-      <p role="alert" class="mt-2 mb-0 text-xs text-(--color-danger)">
-        {audiobookTranscriptionStore.runtimeError}
-      </p>
-    {/if}
-  </div>
+  {/if}
 
   <div class="flex flex-col gap-3">
     {#each audiobookTranscriptionStore.models as model (model.id)}
@@ -153,6 +174,14 @@
                   class="rounded-full bg-(--color-brand-soft) px-2 py-0.5 text-micro font-semibold text-(--color-brand-text)"
                 >
                   {t('settings.transcription.defaultBadge')}
+                </span>
+              {/if}
+              {#if engineHasBuiltInRuntime(model.engine)}
+                <span
+                  data-testid={`transcription-builtin-${model.id}`}
+                  class="rounded-full bg-(--color-success)/15 px-2 py-0.5 text-micro font-semibold text-(--color-success)"
+                >
+                  {t('settings.transcription.builtInBadge')}
                 </span>
               {/if}
               {#if active}
@@ -266,6 +295,8 @@
   </div>
 
   <p class="m-0 text-xs text-(--color-text-muted)">
-    {t('settings.transcription.runtimeHint')}
+    {engineHasBuiltInRuntime(audiobookTranscriptionStore.activeModel.engine)
+      ? t('settings.transcription.builtInRuntimeHint')
+      : t('settings.transcription.runtimeHint')}
   </p>
 </section>

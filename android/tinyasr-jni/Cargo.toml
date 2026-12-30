@@ -1,0 +1,20 @@
+[package]
+name = "nexo_tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+name = "nexo_tinyasr"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

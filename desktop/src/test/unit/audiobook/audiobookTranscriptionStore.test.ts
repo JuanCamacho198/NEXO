@@ -6,6 +6,8 @@ import {
 import {
   defaultTranscriptionModelDef,
   fallbackTranscriptionModels,
+  normalizeTranscriptionLanguage,
+  transcriptionModelDef,
 } from '$lib/features/audiobook/audiobookTranscription';
 import type {
   TranscriptionModelInfo,
@@ -174,6 +176,46 @@ describe('AudiobookTranscriptionStore runtime status', () => {
     expect(store.modelErrors['whisper-base-q5_0']).toBe(
       'AUDIOBOOK_TRANSCRIPTION_HTTP_404: Model download failed with HTTP 404',
     );
+  });
+
+  it('reports TinyASR runtime always ready without downloading whisper-cli', async () => {
+    const tinyDef = transcriptionModelDef('tinyasr-en-es-it-pt')!;
+    const installedTiny: TranscriptionModelInfo = {
+      ...tinyDef,
+      installed: true,
+      localPath: '/models/tinyasr-en-es-it-pt',
+      installedBytes: 38_731_524,
+    };
+    const port = fakePort({
+      getRuntimeStatus: vi.fn(async () => runtimeStatus(false)),
+      downloadModel: vi.fn(async () => installedTiny),
+    });
+    const store = new AudiobookTranscriptionStore(port);
+    await store.loadModels();
+    await store.loadRuntimeStatus();
+
+    expect(store.runtimeReady).toBe(false);
+    expect(store.isRuntimeInstalledFor('tinyasr-en-es-it-pt')).toBe(true);
+
+    store.setActiveModel('tinyasr-en-es-it-pt');
+    expect(store.runtimeReady).toBe(true);
+    expect(store.whisperRuntimeReady).toBe(false);
+
+    const ready = await store.ensureTranscriptionReady('tinyasr-en-es-it-pt');
+    expect(ready).toBe(true);
+    expect(port.downloadRuntime).not.toHaveBeenCalled();
+    expect(port.downloadModel).toHaveBeenCalledWith('tinyasr-en-es-it-pt', expect.any(Function));
+    expect(store.activeModelInstalled).toBe(true);
+  });
+
+  it('normalizes book language tags for TinyASR supported languages', () => {
+    const langs = ['en', 'es', 'it', 'pt'];
+    expect(normalizeTranscriptionLanguage('es-MX', langs)).toBe('es');
+    expect(normalizeTranscriptionLanguage('pt_BR', langs)).toBe('pt');
+    expect(normalizeTranscriptionLanguage('it', langs)).toBe('it');
+    expect(normalizeTranscriptionLanguage('EN-us', langs)).toBe('en');
+    expect(normalizeTranscriptionLanguage('fr', langs)).toBeNull();
+    expect(normalizeTranscriptionLanguage('', langs)).toBeNull();
   });
 });
 

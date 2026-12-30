@@ -28,6 +28,8 @@
   import { buildKaraokeGroups, type KaraokePart } from './audiobookKaraokeGroups';
   import { findMatchingCueIndices, splitTextBySearchQuery } from './audiobookTranscriptSearch';
   import type { BatchTranscriptionProgress } from './audiobookTranscriptionStore.svelte';
+  import { formatTranscriptionModelSize } from './audiobookTranscription';
+  import type { TranscriptionModelInfo } from '$lib/shared/types';
   import type {
     AudiobookHighlightCreateInput,
     AudiobookHighlightPatch,
@@ -67,6 +69,9 @@
     isGeneratingTranscript = false,
     transcriptionError = null,
     activeModelLabel = null,
+    activeModelId = null,
+    transcriptionModels = [],
+    onSelectTranscriptionModel = undefined,
     activeModelInstalled = false,
     runtimeReady = false,
     isDownloadingRuntime = false,
@@ -111,6 +116,9 @@
     isGeneratingTranscript?: boolean;
     transcriptionError?: string | null;
     activeModelLabel?: string | null;
+    activeModelId?: string | null;
+    transcriptionModels?: ReadonlyArray<TranscriptionModelInfo>;
+    onSelectTranscriptionModel?: (modelId: string) => void;
     activeModelInstalled?: boolean;
     runtimeReady?: boolean;
     isDownloadingRuntime?: boolean;
@@ -1065,7 +1073,23 @@
               {t('audiobook.player.transcribeWholeBook')}
             </button>
           {/if}
-          {#if activeModelLabel}
+          {#if transcriptionModels.length > 0 && onSelectTranscriptionModel}
+            <select
+              aria-label={t('audiobook.player.selectTranscriptionModel')}
+              data-testid="audiobook-player-transcription-model-select"
+              value={activeModelId ?? transcriptionModels[0]?.id ?? ''}
+              disabled={isGeneratingTranscript || batchProgress !== null}
+              onchange={(event) =>
+                onSelectTranscriptionModel((event.currentTarget as HTMLSelectElement).value)}
+              class="cursor-pointer rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-2.5 py-1.5 text-xs text-(--color-primary) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {#each transcriptionModels as model (model.id)}
+                <option value={model.id}>
+                  {model.label} · ~{formatTranscriptionModelSize(model.approxSizeBytes)}
+                </option>
+              {/each}
+            </select>
+          {:else if activeModelLabel}
             <span class="text-micro text-(--color-text-muted)">
               {t('audiobook.player.activeTranscriptionModel', { model: activeModelLabel })}
             </span>

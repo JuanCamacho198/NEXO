@@ -55,6 +55,8 @@ url = "2"
 unicode-normalization = "0.1"
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "pcm", "ogg", "flac", "wav"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38"

@@ -5,6 +5,7 @@ import com.nexo.data.audiobook.AsrPluginGateway
 import com.nexo.data.audiobook.AudiobookCue
 import com.nexo.data.audiobook.AudiobookTranscriptionEngine
 import com.nexo.data.audiobook.ParakeetTranscriptionEngine
+import com.nexo.data.audiobook.TinyAsrTranscriptionEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -71,6 +72,7 @@ class AudiobookTranscriptSearchAndAvailabilityTest {
         assertFalse(isLocalTranscriptionAvailable())
         assertFalse(transcriptionEngineForModel("whisper").isAvailable())
         assertFalse(transcriptionEngineForModel("parakeet").isAvailable())
+        assertFalse(transcriptionEngineForModel("tinyasr").isAvailable())
     }
 
     @Test
@@ -117,7 +119,9 @@ class AudiobookTranscriptSearchAndAvailabilityTest {
                 ): Result<String> = Result.success("WEBVTT")
             }
         val parakeet = ParakeetTranscriptionEngine(installedGateway)
-        assertTrue(isLocalTranscriptionAvailable(defaultTranscriptionEngines(parakeet)))
-        assertTrue(transcriptionEngineForModel("parakeet", parakeet).isAvailable())
+        val tinyAsr = TinyAsrTranscriptionEngine(installedGateway)
+        assertTrue(isLocalTranscriptionAvailable(defaultTranscriptionEngines(parakeet, tinyAsr)))
+        assertTrue(transcriptionEngineForModel("parakeet", parakeet, tinyAsr).isAvailable())
+        assertTrue(transcriptionEngineForModel("tinyasr", parakeet, tinyAsr).isAvailable())
     }
 }

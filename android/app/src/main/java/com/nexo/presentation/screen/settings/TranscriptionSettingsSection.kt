@@ -41,6 +41,7 @@ import com.nexo.data.audiobook.AsrPluginGateway
 import com.nexo.data.audiobook.AsrPluginInstallState
 import com.nexo.data.audiobook.AsrPluginInstaller
 import com.nexo.data.audiobook.ParakeetTranscriptionEngine
+import com.nexo.data.audiobook.TinyAsrTranscriptionEngine
 import com.nexo.data.audiobook.TranscriptionDownloadState
 import com.nexo.data.audiobook.TranscriptionModelManager
 import com.nexo.data.audiobook.TranscriptionModelStatus
@@ -66,6 +67,8 @@ interface TranscriptionSettingsEntryPoint {
     fun asrPluginInstaller(): AsrPluginInstaller
 
     fun parakeetTranscriptionEngine(): ParakeetTranscriptionEngine
+
+    fun tinyAsrTranscriptionEngine(): TinyAsrTranscriptionEngine
 }
 
 private const val BYTES_PER_MEGABYTE = 1_048_576.0
@@ -86,6 +89,7 @@ fun SyncedTranscriptsSection() {
     val pluginGateway = remember(entryPoint) { entryPoint.asrPluginGateway() }
     val pluginInstaller = remember(entryPoint) { entryPoint.asrPluginInstaller() }
     val parakeetEngine = remember(entryPoint) { entryPoint.parakeetTranscriptionEngine() }
+    val tinyAsrEngine = remember(entryPoint) { entryPoint.tinyAsrTranscriptionEngine() }
     val preferences = remember(context) { TranscriptionPreferences(context) }
     val scope = rememberCoroutineScope()
 
@@ -108,9 +112,9 @@ fun SyncedTranscriptsSection() {
             pluginInstallState = AsrPluginInstallState.Idle
             pendingPermissionInstall = false
             val currentModel = TranscriptionModels.resolveOrDefault(activeModelId)
-            if (!transcriptionEngineForModel(currentModel.engine, parakeetEngine).isAvailable()) {
-                preferences.setActiveModelId(TranscriptionModels.PARAKEET_MODEL_ID)
-                activeModelId = TranscriptionModels.PARAKEET_MODEL_ID
+            if (!transcriptionEngineForModel(currentModel.engine, parakeetEngine, tinyAsrEngine).isAvailable()) {
+                preferences.setActiveModelId(TranscriptionModels.TINYASR_MODEL_ID)
+                activeModelId = TranscriptionModels.TINYASR_MODEL_ID
             }
         } else if (pendingPermissionInstall && pluginInstaller.canRequestPackageInstalls()) {
             pendingPermissionInstall = false
@@ -128,9 +132,9 @@ fun SyncedTranscriptsSection() {
     LaunchedEffect(manager, pluginInstalled) {
         if (pluginInstalled) {
             val currentModel = TranscriptionModels.resolveOrDefault(activeModelId)
-            if (!transcriptionEngineForModel(currentModel.engine, parakeetEngine).isAvailable()) {
-                preferences.setActiveModelId(TranscriptionModels.PARAKEET_MODEL_ID)
-                activeModelId = TranscriptionModels.PARAKEET_MODEL_ID
+            if (!transcriptionEngineForModel(currentModel.engine, parakeetEngine, tinyAsrEngine).isAvailable()) {
+                preferences.setActiveModelId(TranscriptionModels.TINYASR_MODEL_ID)
+                activeModelId = TranscriptionModels.TINYASR_MODEL_ID
             }
         }
         statuses = manager.statuses()
@@ -280,7 +284,8 @@ fun SyncedTranscriptsSection() {
             )
             statuses.forEach { status ->
                 val model = status.model
-                val engineAvailable = transcriptionEngineForModel(model.engine, parakeetEngine).isAvailable()
+                val engineAvailable =
+                    transcriptionEngineForModel(model.engine, parakeetEngine, tinyAsrEngine).isAvailable()
                 if (!engineAvailable && !status.installed) return@forEach
                 Column(
                     modifier = Modifier.fillMaxWidth(),

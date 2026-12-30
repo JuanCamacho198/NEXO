@@ -95,4 +95,45 @@ class WebVttFormatterTest {
         assertTrue(vtt.contains("01:05:02.500 --> 01:05:03.500"))
         assertTrue(vtt.contains("Chapter two"))
     }
+
+    @Test
+    fun `formatTinyAsrWords handles empty list and basic words`() {
+        assertEquals("WEBVTT\n", WebVttFormatter.formatTinyAsrWords(emptyList()))
+
+        val words =
+            listOf(
+                TinyAsrWord(text = "Hola", startMs = 200L, endMs = 600L, join = false),
+                TinyAsrWord(text = "mundo.", startMs = 650L, endMs = 1100L, join = false),
+            )
+        assertEquals(
+            "WEBVTT\n\n" +
+                "00:00:00.200 --> 00:00:01.100\n" +
+                "Hola mundo.\n",
+            WebVttFormatter.formatTinyAsrWords(words),
+        )
+    }
+
+    @Test
+    fun `formatTinyAsrWords merges joined words without spaces and splits on pauses and paragraph breaks`() {
+        val words =
+            listOf(
+                TinyAsrWord(text = "Hello", startMs = 0L, endMs = 300L, join = false),
+                TinyAsrWord(text = "-world", startMs = 300L, endMs = 600L, join = true),
+                TinyAsrWord(text = "\n\nNext", startMs = 700L, endMs = 1000L, join = false),
+                TinyAsrWord(text = "paragraph.", startMs = 1050L, endMs = 1500L, join = false),
+                TinyAsrWord(text = "After", startMs = 3000L, endMs = 3300L, join = false),
+                TinyAsrWord(text = "pause.", startMs = 3350L, endMs = 3800L, join = false),
+            )
+
+        assertEquals(
+            "WEBVTT\n\n" +
+                "00:00:00.000 --> 00:00:00.600\n" +
+                "Hello-world\n\n" +
+                "00:00:00.700 --> 00:00:01.500\n" +
+                "Next paragraph.\n\n" +
+                "00:00:03.000 --> 00:00:03.800\n" +
+                "After pause.\n",
+            WebVttFormatter.formatTinyAsrWords(words),
+        )
+    }
 }

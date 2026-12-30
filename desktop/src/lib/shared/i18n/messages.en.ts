@@ -1141,6 +1141,7 @@ export const messagesEn = {
   'audiobook.player.searchNextMatch': 'Next match',
   'audiobook.player.searchNoMatches': 'No matches found in this chapter.',
   'audiobook.player.activeTranscriptionModel': 'Model: {{model}}',
+  'audiobook.player.selectTranscriptionModel': 'Transcription model',
   'audiobook.player.transcriptModelNotInstalled':
     'Download a local transcription model first in Settings → Storage.',
   'audiobook.player.openTranscriptionSettings': 'Open Storage settings',
@@ -1172,6 +1173,7 @@ export const messagesEn = {
   'settings.transcription.subtitle':
     'Download an on-device transcription model to generate WebVTT transcripts from your audiobooks. Transcripts sync across your devices.',
   'settings.transcription.defaultBadge': 'Default',
+  'settings.transcription.builtInBadge': 'Built-in',
   'settings.transcription.activeBadge': 'Active',
   'settings.transcription.approxSize': '~{{size}}',
   'settings.transcription.installedOnDisk': 'Installed on disk ({{size}})',
@@ -1192,6 +1194,11 @@ export const messagesEn = {
   'settings.transcription.modelReady': 'Model Ready',
   'settings.transcription.runtimeHint':
     'The whisper-cli runtime downloads automatically with Whisper Base or when you generate a transcript.',
+  'settings.transcription.builtInRuntimeTitle': 'TinyASR Built-in Engine',
+  'settings.transcription.builtInRuntimeReady':
+    'Built-in engine ready — no whisper-cli or ffmpeg required',
+  'settings.transcription.builtInRuntimeHint':
+    'TinyASR runs directly inside NEXO once the model pack is downloaded, with no external binaries required.',
   'audiobook.player.exitFullscreen': 'Exit fullscreen',
   'audiobook.player.close': 'Close player',
   'audiobook.player.miniOpen': 'Open audiobook player',
