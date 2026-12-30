@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -52,16 +53,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImagePainter
 import com.nexo.R
 import com.nexo.domain.model.UserBookRow
+import com.nexo.domain.text.extractCloudBookFormats
+import com.nexo.domain.text.normalizeCloudBookFormat
+import com.nexo.domain.text.sanitizeCloudBookTitle
+import com.nexo.domain.text.warmCoverPaletteIndex
 import com.nexo.presentation.viewmodel.DownloadState
 import com.nexo.ui.audio.LocalUiSoundPlayer
 import com.nexo.ui.audio.UiSound
@@ -73,6 +82,7 @@ import com.nexo.ui.components.atoms.NexoDialog
 import com.nexo.ui.components.atoms.NexoDivider
 import com.nexo.ui.components.atoms.NexoEmptyState
 import com.nexo.ui.components.atoms.NexoProgressBar
+import com.nexo.ui.components.molecules.NexoChip
 import com.nexo.ui.components.molecules.NexoSettingsIcon
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.pressScaleClickable
@@ -80,6 +90,7 @@ import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.nexoColors
 import kotlin.math.roundToInt
+import androidx.compose.foundation.lazy.items as lazyRowItems
 
 @Composable
 fun DownloadableBooksSection(
@@ -170,7 +181,8 @@ fun DownloadableBooksSection(
         // `author` is declared in another module, so it cannot be smart-cast; bind it
         // to a local val once and branch on that.
         val author = book.author
-        NexoDialog(title = stringResource(R.string.download_confirm_title), body = if (author.isNullOrBlank()) stringResource(R.string.download_confirm_body_no_author, book.title) else stringResource(R.string.download_confirm_body, book.title, author), confirmText = stringResource(R.string.book_download), dismissText = stringResource(R.string.action_cancel), onConfirm = {
+        val cleanTitle = sanitizeCloudBookTitle(book.title)
+        NexoDialog(title = stringResource(R.string.download_confirm_title), body = if (author.isNullOrBlank()) stringResource(R.string.download_confirm_body_no_author, cleanTitle) else stringResource(R.string.download_confirm_body, cleanTitle, author), confirmText = stringResource(R.string.book_download), dismissText = stringResource(R.string.action_cancel), onConfirm = {
             onConfirmDownload(book.id)
             pendingDownloadBook = null
         }, onDismiss = { pendingDownloadBook = null }, icon = NexoIcons.CloudDownload)
@@ -257,16 +269,20 @@ private fun DownloadableBooksSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
+    val availableFormats = remember(books) { extractCloudBookFormats(books.map { it.format }) }
+    var selectedFormat by remember { mutableStateOf<String?>(null) }
+    val activeFormat = selectedFormat?.takeIf { it in availableFormats }
     val filteredBooks =
-        remember(books, searchQuery) {
+        remember(books, searchQuery, activeFormat) {
             val q = searchQuery.trim()
-            if (q.isEmpty()) {
-                books
-            } else {
-                books.filter { row ->
+            books.filter { row ->
+                val matchesFormat = activeFormat == null || normalizeCloudBookFormat(row.format) == activeFormat
+                if (!matchesFormat) return@filter false
+                if (q.isEmpty()) return@filter true
+                val cleanTitle = sanitizeCloudBookTitle(row.title)
+                cleanTitle.contains(q, ignoreCase = true) ||
                     row.title.contains(q, ignoreCase = true) ||
-                        (row.author?.contains(q, ignoreCase = true) == true)
-                }
+                    (row.author?.contains(q, ignoreCase = true) == true)
             }
         }
 
@@ -285,7 +301,7 @@ private fun DownloadableBooksSheet(
                     .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            DownloadableHeader(count = books.size, onSeeAll = null)
+            DownloadableHeader(count = filteredBooks.size, onSeeAll = null)
 
             OutlinedTextField(
                 value = searchQuery,
@@ -331,11 +347,47 @@ private fun DownloadableBooksSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (availableFormats.isNotEmpty()) {
+                val allLabel = stringResource(R.string.library_filter_format_all)
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    item(key = "format_all") {
+                        val isSelected = activeFormat == null
+                        NexoChip(
+                            label = allLabel,
+                            selected = isSelected,
+                            onClick = { selectedFormat = null },
+                            contentDescription = stringResource(R.string.cloud_books_filter_format_cd, allLabel),
+                            containerColor = if (isSelected) colors.accentOrange else colors.surfaceVariant,
+                        )
+                    }
+                    lazyRowItems(availableFormats, key = { "format_$it" }) { format ->
+                        val isSelected = activeFormat == format
+                        NexoChip(
+                            label = format,
+                            selected = isSelected,
+                            onClick = { selectedFormat = if (isSelected) null else format },
+                            contentDescription = stringResource(R.string.cloud_books_filter_format_cd, format),
+                            containerColor = if (isSelected) colors.accentOrange else colors.surfaceVariant,
+                        )
+                    }
+                }
+            }
+
             if (filteredBooks.isEmpty()) {
                 NexoEmptyState(
                     icon = NexoIcons.Search,
                     title = stringResource(R.string.library_search_no_results),
-                    subtitle = stringResource(R.string.library_search_empty_subtitle),
+                    subtitle =
+                        stringResource(
+                            if (activeFormat != null) {
+                                R.string.cloud_books_filter_empty_subtitle
+                            } else {
+                                R.string.library_search_empty_subtitle
+                            },
+                        ),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
                 )
             } else {
@@ -401,6 +453,8 @@ private fun DownloadableBookCard(
 ) {
     val colors = nexoColors
     val coverShape = RoundedCornerShape(12.dp)
+    val displayTitle = remember(book.title) { sanitizeCloudBookTitle(book.title) }
+    val formatLabel = remember(book.format) { normalizeCloudBookFormat(book.format) }
     Column(modifier = if (fillWidth) modifier.fillMaxWidth() else modifier.width(DownloadableCardWidth)) {
         Column(
             modifier =
@@ -410,9 +464,12 @@ private fun DownloadableBookCard(
                     .semantics { role = Role.Button },
         ) {
             Box {
-                CoverThumbnail(
-                    coverPath = book.coverUrl,
-                    contentDescription = stringResource(R.string.library_cover_content_description),
+                RemoteBookCover(
+                    coverUrl = book.coverUrl,
+                    title = displayTitle,
+                    author = book.author,
+                    formatLabel = formatLabel,
+                    compact = false,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -438,7 +495,7 @@ private fun DownloadableBookCard(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = book.title,
+                text = displayTitle,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
@@ -456,7 +513,7 @@ private fun DownloadableBookCard(
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
-        DownloadPill(isDownloading = isDownloading, onDownload = onDownload)
+        DownloadPill(isDownloading = isDownloading, onDownload = onDownload, onSheetSurface = fillWidth)
     }
 }
 
@@ -482,11 +539,8 @@ private fun CloudBookDetailSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val coverShape = RoundedCornerShape(12.dp)
-    val formatLabel =
-        book.format
-            .trim()
-            .uppercase()
-            .ifEmpty { "EPUB" }
+    val displayTitle = remember(book.title) { sanitizeCloudBookTitle(book.title) }
+    val formatLabel = remember(book.format) { normalizeCloudBookFormat(book.format) }
     val normalizedProgress = syncedProgressPercent?.coerceIn(0f, 100f)?.takeIf { it > 0f }
 
     ModalBottomSheet(
@@ -509,9 +563,12 @@ private fun CloudBookDetailSheet(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                CoverThumbnail(
-                    coverPath = book.coverUrl,
-                    contentDescription = stringResource(R.string.library_cover_content_description),
+                RemoteBookCover(
+                    coverUrl = book.coverUrl,
+                    title = displayTitle,
+                    author = book.author,
+                    formatLabel = formatLabel,
+                    compact = true,
                     modifier =
                         Modifier
                             .width(CloudDetailCoverWidth)
@@ -525,7 +582,7 @@ private fun CloudBookDetailSheet(
                 ) {
                     CloudAvailabilityChip()
                     Text(
-                        text = book.title,
+                        text = displayTitle,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = colors.textPrimary,
@@ -730,18 +787,206 @@ private fun CloudDetailDownloadCta(
     }
 }
 
-/** Tinted pill that crossfades into an inline spinner while the file comes down. */
+/**
+ * Renders the remote cover artwork when available, falling back to a warm
+ * deterministic typographic mini-cover when the book has no cover or the
+ * remote image fails to load.
+ */
+@Composable
+private fun RemoteBookCover(
+    coverUrl: String?,
+    title: String,
+    author: String?,
+    formatLabel: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var imageFailed by remember(coverUrl) { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        WarmTypographicBookCover(
+            title = title,
+            author = author,
+            formatLabel = formatLabel,
+            compact = compact,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (!coverUrl.isNullOrBlank() && !imageFailed) {
+            CoverThumbnail(
+                coverPath = coverUrl,
+                contentDescription = stringResource(R.string.library_cover_content_description),
+                onImageState = { state ->
+                    if (state is AsyncImagePainter.State.Error) {
+                        imageFailed = true
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+private data class WarmCoverPalette(
+    val top: Color,
+    val bottom: Color,
+    val accent: Color,
+    val ink: Color,
+)
+
+private val WarmCoverPalettes =
+    listOf(
+        WarmCoverPalette(
+            top = Color(0xFF5C2E24),
+            bottom = Color(0xFF3E1D17),
+            accent = Color(0xFFE8A87C),
+            ink = Color(0xFFFDF6EE),
+        ),
+        WarmCoverPalette(
+            top = Color(0xFF66451B),
+            bottom = Color(0xFF422B0F),
+            accent = Color(0xFFF5C469),
+            ink = Color(0xFFFEF9EE),
+        ),
+        WarmCoverPalette(
+            top = Color(0xFF29443A),
+            bottom = Color(0xFF192C25),
+            accent = Color(0xFFB8D4BE),
+            ink = Color(0xFFF4F8F5),
+        ),
+        WarmCoverPalette(
+            top = Color(0xFF572534),
+            bottom = Color(0xFF381621),
+            accent = Color(0xFFE6A8B8),
+            ink = Color(0xFFFDF4F6),
+        ),
+        WarmCoverPalette(
+            top = Color(0xFF4A3428),
+            bottom = Color(0xFF2F2018),
+            accent = Color(0xFFDEB895),
+            ink = Color(0xFFFAF5EF),
+        ),
+        WarmCoverPalette(
+            top = Color(0xFF2D3B4E),
+            bottom = Color(0xFF1C2636),
+            accent = Color(0xFFD9B68C),
+            ink = Color(0xFFF5F7FA),
+        ),
+    )
+
+/**
+ * Deterministic warm clothbound mini-cover rendered when a cloud book has no
+ * cover artwork, keyed by its sanitized title.
+ */
+@Composable
+private fun WarmTypographicBookCover(
+    title: String,
+    author: String?,
+    formatLabel: String,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val palette =
+        remember(title) {
+            WarmCoverPalettes[warmCoverPaletteIndex(title, WarmCoverPalettes.size)]
+        }
+    Box(
+        modifier =
+            modifier.background(
+                Brush.verticalGradient(listOf(palette.top, palette.bottom)),
+            ),
+    ) {
+        // Subtle clothbound spine edge on the start side.
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxHeight()
+                    .width(6.dp)
+                    .background(Color.Black.copy(alpha = 0.2f)),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxHeight()
+                    .padding(start = 6.dp)
+                    .width(1.dp)
+                    .background(Color.White.copy(alpha = 0.14f)),
+        )
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (compact) 12.dp else 14.dp,
+                        end = if (compact) 8.dp else 10.dp,
+                        top = if (compact) 10.dp else 14.dp,
+                        bottom = if (compact) 22.dp else 30.dp,
+                    ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .width(if (compact) 16.dp else 20.dp)
+                        .height(2.dp)
+                        .clip(CircleShape)
+                        .background(palette.accent.copy(alpha = 0.85f)),
+            )
+            Text(
+                text = title,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = if (compact) 11.sp else 13.sp,
+                lineHeight = if (compact) 14.sp else 16.sp,
+                color = palette.ink,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!compact && !author.isNullOrBlank()) {
+                Text(
+                    text = author,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    color = palette.ink.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            text = formatLabel,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = if (compact) 8.sp else 9.sp,
+            letterSpacing = 0.8.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.accent.copy(alpha = 0.85f),
+            maxLines = 1,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = 8.dp),
+        )
+    }
+}
+
+/** Subtle bordered pill that crossfades into an inline spinner while the file comes down. */
 @Composable
 private fun DownloadPill(
     isDownloading: Boolean,
     onDownload: () -> Unit,
+    onSheetSurface: Boolean = false,
 ) {
     val colors = nexoColors
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
+    val idleContainer = if (onSheetSurface) colors.surfaceVariant.copy(alpha = 0.5f) else colors.surface
     val container by animateColorAsState(
-        targetValue = if (isDownloading) colors.surfaceVariant else colors.accentOrange.copy(alpha = 0.14f),
+        targetValue = if (isDownloading) colors.surfaceVariant else idleContainer,
         animationSpec = tween(220),
         label = "downloadPill",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isDownloading) colors.accentOrange.copy(alpha = 0.4f) else colors.borderSubtle,
+        animationSpec = tween(220),
+        label = "downloadPillBorder",
     )
     Box(
         modifier =
@@ -753,8 +998,9 @@ private fun DownloadPill(
                         Modifier.pressScaleClickable(shape = shape, onClick = onDownload).semantics { role = Role.Button }
                     },
                 ).fillMaxWidth()
-                .height(38.dp)
-                .background(container),
+                .height(36.dp)
+                .background(container)
+                .border(1.dp, borderColor, shape),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -771,12 +1017,17 @@ private fun DownloadPill(
                         color = colors.textSecondary,
                     )
                 } else {
-                    Icon(imageVector = NexoIcons.CloudDownload, contentDescription = null, tint = colors.accentOrange, modifier = Modifier.size(16.dp))
+                    Icon(
+                        imageVector = NexoIcons.CloudDownload,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(15.dp),
+                    )
                     Text(
                         text = stringResource(R.string.book_download),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.accentOrange,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
                     )
                 }
             }

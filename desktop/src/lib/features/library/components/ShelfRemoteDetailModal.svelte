@@ -5,7 +5,9 @@
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import BookSynopsis from '$lib/shared/ui/books/BookSynopsis.svelte';
   import SafeCover from './SafeCover.svelte';
+  import { getRemoteCoverInitial, getRemoteCoverPalette } from './remoteBookCover';
   import { formatRelativeDate } from '../shelfDetailFormat';
+  import { sanitizeCloudBookTitle } from '$lib/stores/cloudCatalogListing';
   import { authState } from '$lib/shared/stores/AuthState.svelte';
   import { libraryState } from '$lib/shared/stores/LibraryDomainState.svelte';
   import { SupabaseProgressSync } from '$lib/shared/sync/SupabaseProgressSync';
@@ -149,7 +151,10 @@
 
 {#if book}
   {@const remoteBook = book}
-  <Modal bind:open title={remoteBook.displayTitle} size="xl">
+  {@const cleanTitle = sanitizeCloudBookTitle(remoteBook.displayTitle)}
+  {@const coverPalette = getRemoteCoverPalette(cleanTitle)}
+  {@const coverInitial = getRemoteCoverInitial(cleanTitle)}
+  <Modal bind:open title={cleanTitle} size="xl">
     {#snippet children()}
       <div class="mx-auto flex max-w-2xl flex-col gap-6">
         <section class="flex flex-col items-center gap-3 text-center" aria-label="hero">
@@ -158,21 +163,26 @@
           >
             <SafeCover
               path={remoteBook.coverUrl ?? ''}
-              alt={remoteBook.displayTitle}
+              alt={cleanTitle}
               className="h-full w-full object-cover"
             >
               {#snippet fallback()}
                 <div
-                  class="flex h-full w-full flex-col items-center justify-center gap-1 bg-linear-to-br from-(--color-primary)/8 to-(--color-primary)/3"
+                  class={`relative flex h-full w-full flex-col items-center justify-between overflow-hidden border px-5 py-6 select-none ${coverPalette.surfaceClass} ${coverPalette.borderClass} ${coverPalette.inkClass}`}
+                  aria-hidden="true"
                 >
-                  <span class="text-4xl font-bold text-(--color-primary)/30">
-                    {remoteBook.displayTitle.trim()[0]?.toUpperCase() || '?'}
-                  </span>
                   <span
-                    class="text-micro font-semibold uppercase tracking-[0.16em] text-(--color-text-muted)"
-                  >
-                    {formatLabel}
+                    class="pointer-events-none absolute inset-y-0 left-0 w-2.5 border-r border-white/10 bg-black/25"
+                  ></span>
+                  <span class={`h-px w-14 rounded-full ${coverPalette.ruleClass}`}></span>
+                  <span class="pl-1 font-serif text-4xl leading-none font-semibold tracking-tight">
+                    {coverInitial}
                   </span>
+                  <div class="flex w-full flex-col items-center gap-1.5 pl-1">
+                    <span class={`h-0.5 w-14 rounded-full ${coverPalette.ruleClass}`}></span>
+                    <span class={`h-0.5 w-8 rounded-full opacity-60 ${coverPalette.ruleClass}`}
+                    ></span>
+                  </div>
                 </div>
               {/snippet}
             </SafeCover>
@@ -187,7 +197,7 @@
           </span>
 
           <h2 class="m-0 text-lg font-semibold text-(--color-primary)">
-            {remoteBook.displayTitle}
+            {cleanTitle}
           </h2>
           <p class="m-0 text-sm text-(--color-text-muted)">
             {remoteBook.author || t('shelf.unknownAuthor')}

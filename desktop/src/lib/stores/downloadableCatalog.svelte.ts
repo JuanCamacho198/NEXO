@@ -24,7 +24,7 @@ import {
   shouldShowDrivePrompt,
 } from '$lib/shared/services/driveConnectPromptGate';
 import { parseCanonicalBookName } from '$lib/shared/protocol/DriveCatalogContract';
-import { listCatalogOnlyBooks } from './cloudCatalogListing';
+import { listCatalogOnlyBooks, sanitizeCloudBookTitle } from './cloudCatalogListing';
 import { readCachedListing, saveCachedListing } from './downloadableCatalogCache';
 import { reportAuthError } from '$lib/shared/stores/syncAlert.svelte';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
@@ -217,7 +217,12 @@ async function markListingOffline(message: string): Promise<void> {
         .listLibraryBooks()
         .then((books) => new Set(books.map((b) => b.id)))
         .catch(() => new Set<string>());
-      downloadableBooks = cached.filter((b) => !localIds.has(b.id));
+      downloadableBooks = cached
+        .filter((b) => !localIds.has(b.id))
+        .map((b) => ({
+          ...b,
+          displayTitle: sanitizeCloudBookTitle(b.displayTitle),
+        }));
       // Names may be stale: the next online download re-lists Drive first.
       listedFromCatalog = true;
     }
@@ -308,14 +313,15 @@ export async function loadAvailableFromDrive(): Promise<void> {
         }
         seen.add(parsed.bookId);
         const meta = catalogByBookId.get(parsed.bookId);
+        const rawTitle =
+          meta?.title && meta.title.trim().length > 0
+            ? meta.title
+            : name.slice(0, name.lastIndexOf('.'));
         available.push({
           id: parsed.bookId,
           ext: parsed.ext,
           remoteName: name,
-          displayTitle:
-            meta?.title && meta.title.trim().length > 0
-              ? meta.title
-              : name.slice(0, name.lastIndexOf('.')),
+          displayTitle: sanitizeCloudBookTitle(rawTitle),
           author: meta?.author ?? null,
           coverUrl: meta?.coverUrl ?? null,
           ...(meta?.description ? { description: meta.description } : {}),
