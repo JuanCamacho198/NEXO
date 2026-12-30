@@ -159,6 +159,27 @@ class BookAccessResolverTest {
         assertTrue(freeUrls.any { it.contains("gutenberg.org/ebooks/1342") })
     }
 
+    @Test fun publicDomainDownloadOptionsFallback_resolvesInAppPath() {
+        val option =
+            com.nexo.domain.model.CatalogDownloadOption(
+                format = "epub",
+                url = "https://archive.org/download/quijote/quijote.epub",
+                label = "EPUB",
+                isRecommended = true,
+            )
+        val access =
+            resolveAccess(
+                book(
+                    id = "internet-archive-ebooks:quijote",
+                    downloadUrl = null,
+                    isPublicDomain = true,
+                    internetArchiveId = "quijote",
+                ).copy(downloadOptions = listOf(option)),
+            )
+        assertTrue(access.canDownloadInApp)
+        assertEquals(option.url, access.downloadUrl)
+    }
+
     @Test fun noIdentity_fallsBackToGenericWebSearch() {
         val access =
             resolveAccess(

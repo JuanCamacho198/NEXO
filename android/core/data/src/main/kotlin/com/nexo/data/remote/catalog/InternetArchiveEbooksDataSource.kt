@@ -18,6 +18,7 @@ const val INTERNET_ARCHIVE_EBOOKS_ID_PREFIX = "internet-archive-ebooks:"
 private const val IA_EBOOKS_MEDIATYPE_CLAUSE = "mediatype:texts"
 private const val IA_EBOOKS_FORMAT_CLAUSE = """format:(EPUB OR "Text PDF")"""
 private const val IA_EBOOKS_COPYRIGHT_CLAUSE = "possible_copyright_status:not_in_copyright"
+private const val IA_EBOOKS_UNRESTRICTED_CLAUSE = "NOT access-restricted-item:true"
 
 private const val MIME_EPUB = "application/epub+zip"
 private const val MIME_PDF = "application/pdf"
@@ -59,6 +60,7 @@ fun buildInternetArchiveEbooksQuery(
             IA_EBOOKS_MEDIATYPE_CLAUSE,
             IA_EBOOKS_FORMAT_CLAUSE,
             IA_EBOOKS_COPYRIGHT_CLAUSE,
+            IA_EBOOKS_UNRESTRICTED_CLAUSE,
         )
     val trimmedQuery = query.trim()
     if (trimmedQuery.isNotEmpty()) {
@@ -81,8 +83,9 @@ fun buildInternetArchiveEbooksSearchUrl(
     val fields = listOf("identifier", "title", "creator", "language", "description", "subject", "format", "downloads")
     val fieldParams = fields.joinToString("&") { "fl[]=$it" }
     val encodedQuery = buildInternetArchiveEbooksQuery(query, language).encodeIaParam()
+    val effectiveSort = featuredSort ?: if (query.isBlank()) CatalogFeaturedSort.POPULAR else null
     val sortParam =
-        featuredSort?.let { "&sort%5B%5D=${iaEbooksSortClause(it).encodeIaParam()}" }.orEmpty()
+        effectiveSort?.let { "&sort%5B%5D=${iaEbooksSortClause(it).encodeIaParam()}" }.orEmpty()
     return "$baseUrl/advancedsearch.php?q=$encodedQuery&$fieldParams$sortParam&page=$page&rows=$pageSize&output=json"
 }
 
@@ -165,29 +168,35 @@ fun mapInternetArchiveEbookSearchDoc(
     if (identifier.isEmpty() || title.isEmpty()) return null
     if (title.contains("pdfdrive", ignoreCase = true)) return null
 
-    val advertisedFormats = doc.format.iaStringList().map { it.lowercase() }
+    val advertisedFormats =
+        doc.format
+            .iaStringList()
+            .map { it.lowercase() }
+            .filterNot { it.contains("encrypted") || it.contains("lcp") }
+    val normalizedBaseUrl = baseUrl.replaceFirst("http://", "https://")
     val formats = linkedMapOf<String, String>()
     if (advertisedFormats.any { it == "epub" || it.contains("epub") }) {
-        formats[MIME_EPUB] = "$baseUrl/download/${identifier.encodeIaParam()}/${identifier.encodeIaParam()}.epub"
+        formats[MIME_EPUB] = "$normalizedBaseUrl/download/${identifier.encodeIaParam()}/${identifier.encodeIaParam()}.epub"
     }
     if (advertisedFormats.any { it == "text pdf" || it == "additional text pdf" || it == "pdf" }) {
-        formats[MIME_PDF] = "$baseUrl/download/${identifier.encodeIaParam()}/${identifier.encodeIaParam()}.pdf"
+        formats[MIME_PDF] = "$normalizedBaseUrl/download/${identifier.encodeIaParam()}/${identifier.encodeIaParam()}.pdf"
     }
     val options = extractCatalogDownloadOptions(formats)
+    val primaryDownloadUrl = options.firstOrNull()?.url ?: return null
 
     return CatalogBook(
         id = INTERNET_ARCHIVE_EBOOKS_ID_PREFIX + identifier,
         provider = BUILTIN_INTERNET_ARCHIVE_EBOOKS,
         title = title,
         authors = doc.creator.iaStringList(),
-        coverUrl = "$baseUrl/services/img/${identifier.encodeIaParam()}",
+        coverUrl = "$normalizedBaseUrl/services/img/${identifier.encodeIaParam()}",
         languages =
             doc.language
                 .iaStringList()
                 .mapNotNull(::internetArchiveLanguageCode)
                 .distinct(),
         subjects = doc.subject.iaStringList().take(8),
-        downloadUrl = options.firstOrNull()?.url,
+        downloadUrl = primaryDownloadUrl,
         description = doc.description.iaFirstString()?.takeIf { it.isNotBlank() },
         isPublicDomain = true,
         formats = formats,
@@ -257,7 +266,9 @@ fun resolveInternetArchiveEbookFormats(
         files.filter { file ->
             val lowerName = file.name.lowercase()
             val lowerFormat = file.format.lowercase()
+            val isPrivate = file.isPrivate.iaFirstString()?.equals("true", ignoreCase = true) == true
             file.name.isNotBlank() &&
+                !isPrivate &&
                 !lowerName.contains("_encrypted") &&
                 !lowerFormat.contains("encrypted") &&
                 !lowerFormat.contains("lcp")
@@ -289,13 +300,14 @@ fun resolveInternetArchiveEbookFormats(
                 }
             }
 
+    val normalizedBaseUrl = baseUrl.replaceFirst("http://", "https://")
     val encodedId = identifier.encodeIaParam()
     val formats = linkedMapOf<String, String>()
     bestEpub?.let { file ->
-        formats[MIME_EPUB] = "$baseUrl/download/$encodedId/${file.name.encodeIaPath()}"
+        formats[MIME_EPUB] = "$normalizedBaseUrl/download/$encodedId/${file.name.encodeIaPath()}"
     }
     bestPdf?.let { file ->
-        formats[MIME_PDF] = "$baseUrl/download/$encodedId/${file.name.encodeIaPath()}"
+        formats[MIME_PDF] = "$normalizedBaseUrl/download/$encodedId/${file.name.encodeIaPath()}"
     }
     return formats
 }

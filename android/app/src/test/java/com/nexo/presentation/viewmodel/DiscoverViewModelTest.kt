@@ -6,7 +6,9 @@ import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.catalog.BUILTIN_DOAB_OAPEN
 import com.nexo.data.remote.catalog.BUILTIN_GUTENBERG_OPDS
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
+import com.nexo.data.remote.catalog.BUILTIN_INTERNET_ARCHIVE
 import com.nexo.data.remote.catalog.BUILTIN_INTERNET_ARCHIVE_EBOOKS
+import com.nexo.data.remote.catalog.BUILTIN_LIBRIVOX
 import com.nexo.data.remote.catalog.BUILTIN_OPENLIBRARY
 import com.nexo.data.remote.catalog.BUILTIN_STANDARD_EBOOKS
 import com.nexo.data.remote.catalog.BUILTIN_WIKISOURCE
@@ -14,6 +16,8 @@ import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.data.remote.catalog.CatalogSourceKind
+import com.nexo.data.remote.catalog.PROVIDER_LABEL_INTERNET_ARCHIVE
+import com.nexo.data.remote.catalog.PROVIDER_LABEL_INTERNET_ARCHIVE_EBOOKS
 import com.nexo.data.remote.catalog.PagedResult
 import com.nexo.data.remote.catalog.addonSource
 import com.nexo.debug.SentryMetrics
@@ -656,6 +660,22 @@ class DiscoverViewModelTest {
 
         override fun listSources(): List<CatalogSourceInfo> = emptyList()
 
+        override suspend fun topic(
+            term: String,
+            page: Int,
+        ): PagedResult {
+            gate.await()
+            return PagedResult(emptyList(), null, 0)
+        }
+
+        override suspend fun featured(
+            sort: CatalogFeaturedSort,
+            page: Int,
+        ): PagedResult {
+            gate.await()
+            return PagedResult(emptyList(), null, 0)
+        }
+
         override suspend fun searchSource(
             sourceId: String,
             query: String,
@@ -775,11 +795,12 @@ class DiscoverViewModelTest {
             advanceUntilIdle()
 
             val rails = vm.uiState.value.rails
-            // Eight rails: two rotating topics, the Gutendex popular shelf,
-            // Standard Ebooks, plus the 4 free eBook source shelves — index-stable design order.
-            assertEquals(8, rails.size)
-            assertTrue(rails.all { it is DiscoverRailState.Loaded })
-            val shelves = rails.map { it as DiscoverRailState.Loaded }
+            // Twelve plan rails in ALL view: 8 book rails + 4 audiobook rails (empty here because
+            // extraSourceResults returns ebooks, not audiobooks).
+            assertEquals(12, rails.size)
+            val bookRails = rails.take(8)
+            assertTrue(bookRails.all { it is DiscoverRailState.Loaded })
+            val shelves = bookRails.map { it as DiscoverRailState.Loaded }
             assertEquals(terms, shelves.take(2).map { it.topicTerm })
             assertTrue(shelves.take(2).all { it.sourceId == BUILTIN_GUTENDEX && it.sort == null })
             assertEquals(1, shelves.first().books.size)
@@ -805,6 +826,13 @@ class DiscoverViewModelTest {
             assertEquals(BUILTIN_WIKISOURCE, shelves[6].sourceId)
             assertEquals(FeatureR.string.discover_rail_doab_oapen, shelves[7].sectionTitleRes)
             assertEquals(BUILTIN_DOAB_OAPEN, shelves[7].sourceId)
+            // Visible book rails are capped at 5 (2 Gutendex + 3 other sources).
+            val visibleBooks =
+                vm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(5, visibleBooks.size)
+            assertEquals(2, visibleBooks.count { it.sourceId == BUILTIN_GUTENDEX })
+            assertEquals(3, visibleBooks.count { it.sourceId != BUILTIN_GUTENDEX })
             // One Gutendex TOPIC query per topic shelf, one Standard Ebooks query.
             // The topic shelves must never travel through `searchSource`: that door
             // is a free-text search and answers 6 books where `?topic=` answers 3 530.
@@ -948,10 +976,11 @@ class DiscoverViewModelTest {
             val vm = DiscoverViewModel(provider)
             advanceUntilIdle()
 
-            // All-coverless still has content to show: the section stays, as text cards.
-            assertEquals(8, vm.uiState.value.rails.size)
+            // All-coverless still has content to show: the 8 book shelves stay as text cards.
+            assertEquals(12, vm.uiState.value.rails.size)
             assertTrue(
                 vm.uiState.value.rails
+                    .take(8)
                     .all { it is DiscoverRailState.Loaded },
             )
             assertEquals(DiscoverStatus.IDLE, vm.uiState.value.status)
@@ -965,9 +994,9 @@ class DiscoverViewModelTest {
             advanceUntilIdle()
 
             // A genuinely empty page is the only thing that hides a shelf.
-            assertEquals(8, vm.uiState.value.rails.size)
+            assertEquals(12, vm.uiState.value.rails.size)
             assertEquals(
-                List(8) { DiscoverRailState.Hidden },
+                List(12) { DiscoverRailState.Hidden },
                 vm.uiState.value.rails,
             )
             assertEquals(DiscoverStatus.IDLE, vm.uiState.value.status)
@@ -1017,7 +1046,7 @@ class DiscoverViewModelTest {
             assertTrue(rails[0] is DiscoverRailState.Loaded)
             // Zero books fails that shelf closed instead of rendering an empty row.
             assertEquals(DiscoverRailState.Hidden, rails[1])
-            assertEquals(8, rails.size)
+            assertEquals(12, rails.size)
             assertEquals(DiscoverStatus.IDLE, vm.uiState.value.status)
         }
 
@@ -1033,7 +1062,7 @@ class DiscoverViewModelTest {
             // The stalled shelf is still in flight — neither hidden nor failed —
             // and the remaining shelves resolve independently of each other.
             assertEquals(DiscoverRailState.Loading, rails[0])
-            assertEquals(8, rails.size)
+            assertEquals(12, rails.size)
             assertTrue(
                 "a stalled rail must never be rendered as an empty shelf",
                 rails.drop(1).none { it is DiscoverRailState.Loaded && it.books.isEmpty() },
@@ -1433,6 +1462,8 @@ class DiscoverViewModelTest {
                     BUILTIN_GUTENBERG_OPDS,
                     BUILTIN_WIKISOURCE,
                     BUILTIN_DOAB_OAPEN,
+                    BUILTIN_LIBRIVOX,
+                    BUILTIN_INTERNET_ARCHIVE,
                 )
             vm.retryRails()
             advanceUntilIdle()
@@ -1658,15 +1689,24 @@ class DiscoverViewModelTest {
         runTest {
             val provider =
                 FakeRailProvider(
-                    featuredResults =
-                        PagedResult(
-                            listOf(
-                                audiobookCatalogBook(),
-                                FakeCatalogProvider.book("gutendex:1342", "Pride and Prejudice"),
-                            ),
-                            null,
-                            2,
-                        ),
+                    extraSourceResults = { sourceId ->
+                        when (sourceId) {
+                            BUILTIN_LIBRIVOX -> PagedResult(listOf(audiobookCatalogBook()), null, 1)
+                            BUILTIN_INTERNET_ARCHIVE ->
+                                PagedResult(
+                                    listOf(
+                                        audiobookCatalogBook().copy(
+                                            id = "archive:odyssey_audio",
+                                            provider = BUILTIN_INTERNET_ARCHIVE,
+                                            title = "The Odyssey Audio",
+                                        ),
+                                    ),
+                                    null,
+                                    1,
+                                )
+                            else -> PagedResult(emptyList(), null, 0)
+                        }
+                    },
                 )
             val vm = DiscoverViewModel(provider)
             advanceUntilIdle()
@@ -1677,11 +1717,11 @@ class DiscoverViewModelTest {
             val state = vm.uiState.value
             assertEquals(DiscoverStatus.IDLE, state.status)
             val loaded = state.visibleRails.filterIsInstance<DiscoverRailState.Loaded>()
-            assertEquals(1, loaded.size)
-            assertEquals(
-                listOf("librivox:123"),
-                loaded.single().books.map { it.id },
-            )
+            assertEquals(4, loaded.size)
+            assertTrue(loaded.all { it.isAudiobookRail })
+            assertEquals(FeatureR.string.discover_rail_audiobook_in_your_language, loaded[0].sectionTitleRes)
+            assertEquals(FeatureR.string.discover_rail_audiobook_classics, loaded[1].sectionTitleRes)
+            assertEquals(FeatureR.string.discover_rail_audiobook_archive, loaded[2].sectionTitleRes)
         }
 
     @Test
@@ -2161,10 +2201,10 @@ class DiscoverViewModelTest {
         runTest {
             val emptyVm = DiscoverViewModel(addonRailProvider { PagedResult(emptyList(), null, 0) })
             advanceUntilIdle()
-            // Eight plan rails (two topics + popular + Standard Ebooks + 4 free eBook sources) + the addon rail.
-            assertEquals(9, emptyVm.uiState.value.rails.size)
+            // Twelve plan rails (8 book rails + 4 audiobook rails) + the addon rail.
+            assertEquals(13, emptyVm.uiState.value.rails.size)
             // The empty ADDON shelf collapses to Hidden, never to a section.
-            assertEquals(DiscoverRailState.Hidden, emptyVm.uiState.value.rails[8])
+            assertEquals(DiscoverRailState.Hidden, emptyVm.uiState.value.rails[12])
 
             val errorVm =
                 DiscoverViewModel(
@@ -2175,7 +2215,7 @@ class DiscoverViewModelTest {
             // IDLE shell with an empty or placeholder section.
             assertTrue(
                 errorVm.uiState.value.rails
-                    .drop(8)
+                    .drop(12)
                     .all { it is DiscoverRailState.Hidden },
             )
             // A provider with no topic capability answers the topic rails empty, so
@@ -2255,30 +2295,26 @@ class DiscoverViewModelTest {
             val vm = DiscoverViewModel(provider)
             advanceUntilIdle()
 
-            // Eight plan rails (two topics, popular + 5 source rails empty here),
-            // then the addon rail: the plan length is fixed.
+            // Twelve plan rails (8 book rails + 4 audiobook rails), then the addon rail.
             val rails = vm.uiState.value.rails
-            assertEquals(9, rails.size)
+            assertEquals(13, rails.size)
             assertTrue(rails.take(2).all { it is DiscoverRailState.Loaded })
-            assertTrue(rails.subList(2, 8).all { it == DiscoverRailState.Hidden })
-            // "All" leaves every rail exactly as loaded.
-            assertEquals(vm.uiState.value.rails, vm.uiState.value.visibleRails)
-            val addonRailWidth = (rails[8] as DiscoverRailState.Loaded).books.size
+            assertTrue(rails.subList(2, 12).all { it == DiscoverRailState.Hidden })
+            // Visible rails contain only the loaded shelves (2 topic rails + 1 addon rail).
+            assertEquals(3, vm.uiState.value.visibleRails.size)
+            val addonRailWidth = (rails[12] as DiscoverRailState.Loaded).books.size
             assertEquals(1, addonRailWidth)
 
             vm.setSourceFilter(DiscoverSourceFilter.Source(addonSourceId))
 
             val narrowed = vm.uiState.value.visibleRails
-            assertEquals(9, narrowed.size)
-            // The addon rail keeps only its own books; the built-in shelves
-            // collapse to Hidden under a non-matching source filter.
-            assertTrue(narrowed.take(8).all { it is DiscoverRailState.Hidden })
-            val addonRail = narrowed[8] as DiscoverRailState.Loaded
-            assertEquals(listOf(addonSourceId), addonRail.books.map { it.provider })
+            val loadedNarrowed = narrowed.filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(1, loadedNarrowed.size)
+            assertEquals(listOf(addonSourceId), loadedNarrowed.single().books.map { it.provider })
 
             // Narrowing is presentation-only: the loaded state keeps every book.
             val sourceRails = vm.uiState.value.rails
-            assertEquals(addonRailWidth, (sourceRails[8] as DiscoverRailState.Loaded).books.size)
+            assertEquals(addonRailWidth, (sourceRails[12] as DiscoverRailState.Loaded).books.size)
             assertEquals(vm.uiState.value.rails, sourceRails)
         }
 
@@ -2308,17 +2344,18 @@ class DiscoverViewModelTest {
             val vm = DiscoverViewModel(provider)
             advanceUntilIdle()
 
-            val loaded = vm.uiState.value.visibleRails
-            // The eight plan rails collapse to Hidden, then the two addon rails.
-            assertEquals(10, loaded.size)
-            assertTrue(loaded[8] is DiscoverRailState.Loaded)
-            assertTrue(loaded[9] is DiscoverRailState.Loaded)
+            val loaded =
+                vm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(2, loaded.size)
 
             vm.setSourceFilter(DiscoverSourceFilter.Source(addonSourceId))
 
-            val rails = vm.uiState.value.visibleRails
-            assertEquals(listOf(addonSourceId), (rails[8] as DiscoverRailState.Loaded).books.map { it.provider })
-            assertEquals(DiscoverRailState.Hidden, rails[9])
+            val narrowed =
+                vm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(1, narrowed.size)
+            assertEquals(listOf(addonSourceId), narrowed.single().books.map { it.provider })
         }
 
     @Test
@@ -2347,7 +2384,11 @@ class DiscoverViewModelTest {
                 vm.uiState.value.visibleRails
                     .any { it is DiscoverRailState.Loaded },
             )
-            assertEquals(vm.uiState.value.rails, vm.uiState.value.visibleRails)
+            assertEquals(
+                vm.uiState.value.rails
+                    .filterIsInstance<DiscoverRailState.Loaded>(),
+                vm.uiState.value.visibleRails,
+            )
         }
 
     @Test
@@ -3138,6 +3179,167 @@ class DiscoverViewModelTest {
             assertEquals(
                 listOf("gutendex:84", "gutendex:43", "gutendex:35"),
                 vm.uiState.value.books
+                    .map { it.id },
+            )
+        }
+
+    @Test
+    fun allViewInterleavesMaxFiveBookRailsWithFourAudiobookRails_andBackfillsWhenGutendexFails() =
+        runTest {
+            val audioProvider =
+                FakeRailProvider(
+                    resultsFor = { term -> topicPage(term) },
+                    featuredResults = popularPage(),
+                    standardEbooksResults = standardEbooksPage(),
+                    extraSourceResults = { sourceId ->
+                        when (sourceId) {
+                            BUILTIN_LIBRIVOX -> PagedResult(listOf(audiobookCatalogBook()), null, 1)
+                            BUILTIN_INTERNET_ARCHIVE ->
+                                PagedResult(
+                                    listOf(
+                                        audiobookCatalogBook().copy(
+                                            id = "archive:sample",
+                                            provider = BUILTIN_INTERNET_ARCHIVE,
+                                            title = "IA Audio",
+                                        ),
+                                    ),
+                                    null,
+                                    1,
+                                )
+                            else ->
+                                PagedResult(
+                                    listOf(railBook("$sourceId:1", sourceId, "Title $sourceId", "https://covers.example/$sourceId.jpg")),
+                                    null,
+                                    1,
+                                )
+                        }
+                    },
+                )
+            val vm = DiscoverViewModel(audioProvider)
+            advanceUntilIdle()
+
+            val allVisible =
+                vm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(9, allVisible.size)
+            assertEquals(
+                listOf(false, true, false, true, false, true, false, true, false),
+                allVisible.map { it.isAudiobookRail },
+            )
+            assertEquals(5, allVisible.count { !it.isAudiobookRail })
+            assertEquals(4, allVisible.count { it.isAudiobookRail })
+
+            // Switch to BOOKS -> only max 5 book rails.
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.BOOKS)
+            advanceUntilIdle()
+            val booksOnly =
+                vm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(5, booksOnly.size)
+            assertTrue(booksOnly.none { it.isAudiobookRail })
+
+            // When Gutendex fails, the 5 other ebook sources silently backfill to 5 book rails.
+            val gutendexDownProvider =
+                FakeRailProvider(
+                    resultsFor = { throw CatalogException(CatalogErrorCode.UPSTREAM_ERROR, "down") },
+                    featuredResults = PagedResult(emptyList(), null, 0),
+                    standardEbooksResults = standardEbooksPage(),
+                    extraSourceResults = { sourceId ->
+                        when (sourceId) {
+                            BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                            BUILTIN_GUTENBERG_OPDS,
+                            BUILTIN_WIKISOURCE,
+                            BUILTIN_DOAB_OAPEN,
+                            ->
+                                PagedResult(
+                                    listOf(railBook("$sourceId:1", sourceId, "Title $sourceId", "https://covers.example/$sourceId.jpg")),
+                                    null,
+                                    1,
+                                )
+                            else -> PagedResult(emptyList(), null, 0)
+                        }
+                    },
+                )
+            val fallbackVm = DiscoverViewModel(gutendexDownProvider)
+            advanceUntilIdle()
+            val fallbackVisible =
+                fallbackVm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+            assertEquals(5, fallbackVisible.size)
+            assertTrue(fallbackVisible.none { it.sourceId == BUILTIN_GUTENDEX })
+        }
+
+    @Test
+    fun unifiedInternetArchiveSourceFilter_collapsesLabelAndFiltersBooksAndAudiobooksByMediaType() =
+        runTest {
+            val iaBook =
+                CatalogBook(
+                    id = "internet-archive-ebooks:quijote",
+                    provider = BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                    title = "Don Quijote",
+                    authors = listOf("Cervantes"),
+                    coverUrl = "https://archive.org/services/img/quijote",
+                    languages = listOf("es"),
+                    subjects = emptyList(),
+                    downloadUrl = "https://archive.org/download/quijote/quijote.epub",
+                    isPublicDomain = true,
+                    mediaType = CatalogMediaType.BOOK,
+                )
+            val iaAudio =
+                audiobookCatalogBook().copy(
+                    id = "archive:quijote_audio",
+                    provider = BUILTIN_INTERNET_ARCHIVE,
+                    title = "Don Quijote Audio",
+                )
+            val gutendexBook = FakeCatalogProvider.book("gutendex:1", "Other Book")
+            val provider =
+                FakeSourceCatalogProvider().apply {
+                    sources =
+                        listOf(
+                            CatalogSourceInfo(BUILTIN_GUTENDEX, "Gutenberg", CatalogSourceKind.BUILTIN),
+                            CatalogSourceInfo(BUILTIN_INTERNET_ARCHIVE, PROVIDER_LABEL_INTERNET_ARCHIVE, CatalogSourceKind.BUILTIN),
+                            CatalogSourceInfo(
+                                BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                                PROVIDER_LABEL_INTERNET_ARCHIVE_EBOOKS,
+                                CatalogSourceKind.BUILTIN,
+                            ),
+                        )
+                    searchResults = listOf(iaBook, iaAudio, gutendexBook)
+                }
+            val vm = DiscoverViewModel(provider)
+            advanceUntilIdle()
+
+            // Unified source list shows exactly ONE "Internet Archive" entry.
+            val iaSources =
+                vm.uiState.value.sources
+                    .filter { it.name == "Internet Archive" }
+            assertEquals(1, iaSources.size)
+            assertEquals(BUILTIN_INTERNET_ARCHIVE, iaSources.single().sourceId)
+
+            vm.onQueryChange("quijote")
+            vm.searchFirstPage()
+            vm.setSourceFilter(DiscoverSourceFilter.Source(BUILTIN_INTERNET_ARCHIVE))
+
+            // In ALL mode: both IA ebook and IA audiobook match.
+            assertEquals(
+                listOf("internet-archive-ebooks:quijote", "archive:quijote_audio"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+
+            // In BOOKS mode: only the IA ebook matches.
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.BOOKS)
+            assertEquals(
+                listOf("internet-archive-ebooks:quijote"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+
+            // In AUDIOBOOKS mode: only the IA audiobook matches.
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.AUDIOBOOKS)
+            assertEquals(
+                listOf("archive:quijote_audio"),
+                vm.uiState.value.visibleBooks
                     .map { it.id },
             )
         }

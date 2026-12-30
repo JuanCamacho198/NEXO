@@ -3,6 +3,7 @@
   import type { ReaderColumns, ReaderPageTurnAnimation, ReaderSettings } from '$lib/shared/types';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
 
   type Props = {
     readerSettings: ReaderSettings;
@@ -70,8 +71,11 @@
         aria-label={t('reader.page_turn_sound')}
         disabled={pagesOnly}
         data-testid="page-turn-sound-switch"
-        onclick={() =>
-          onSettingsChange({ ...readerSettings, pageTurnSound: !readerSettings.pageTurnSound })}
+        onclick={() => {
+          const next = !readerSettings.pageTurnSound;
+          playUiSound(next ? 'tap' : 'toggleOff');
+          onSettingsChange({ ...readerSettings, pageTurnSound: next });
+        }}
       >
         <SwitchTrack checked={readerSettings.pageTurnSound} />
       </button>
@@ -105,8 +109,11 @@
         aria-checked={readerSettings.hyphenation}
         aria-label={t('reader.hyphenation')}
         data-testid="hyphenation-switch"
-        onclick={() =>
-          onSettingsChange({ ...readerSettings, hyphenation: !readerSettings.hyphenation })}
+        onclick={() => {
+          const next = !readerSettings.hyphenation;
+          playUiSound(next ? 'tap' : 'toggleOff');
+          onSettingsChange({ ...readerSettings, hyphenation: next });
+        }}
       >
         <SwitchTrack checked={readerSettings.hyphenation} />
       </button>

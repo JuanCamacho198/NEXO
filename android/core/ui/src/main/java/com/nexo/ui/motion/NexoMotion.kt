@@ -1,5 +1,7 @@
 package com.nexo.ui.motion
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -23,8 +25,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+
+/**
+ * Whether system animator animations are enabled (respects the Android
+ * "Remove animations" / `ANIMATOR_DURATION_SCALE == 0` accessibility setting).
+ */
+fun areAnimationsEnabled(context: Context): Boolean =
+    runCatching {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }.getOrDefault(true)
+
+/** Remembered wrapper around [areAnimationsEnabled] for Compose UI. */
+@Composable
+fun rememberAnimationsEnabled(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { areAnimationsEnabled(context) }
+}
 
 /** Total length of the Home entrance, from the first section to the last one settling. */
 private const val EntranceDurationMs = 900
@@ -97,13 +117,15 @@ fun Modifier.staggeredEnter(
 fun Modifier.pressScaleClickable(
     shape: Shape = RectangleShape,
     onClickLabel: String? = null,
+    role: Role? = null,
     onClick: () -> Unit,
 ): Modifier =
     composed {
+        val animationsEnabled = rememberAnimationsEnabled()
         val interactionSource = remember { MutableInteractionSource() }
         val pressed by interactionSource.collectIsPressedAsState()
         val scale by animateFloatAsState(
-            targetValue = if (pressed) PressedScale else 1f,
+            targetValue = if (pressed && animationsEnabled) PressedScale else 1f,
             animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
             label = "pressScale",
         )
@@ -116,6 +138,7 @@ fun Modifier.pressScaleClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClickLabel = onClickLabel,
+                role = role,
                 onClick = onClick,
             )
     }

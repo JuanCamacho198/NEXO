@@ -4,6 +4,7 @@
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import type { MessageKey } from '$lib/shared/i18n';
   import {
     defaultPluginUpdatePorts,
@@ -229,7 +230,11 @@
         aria-checked={prompt.autoCheck}
         data-testid="update-auto-check-switch"
         class="-mx-4 w-[calc(100%+2rem)] gap-4"
-        onclick={() => prompt.setAutoCheck(!prompt.autoCheck)}
+        onclick={() => {
+          const next = !prompt.autoCheck;
+          playUiSound(next ? 'tap' : 'toggleOff');
+          prompt.setAutoCheck(next);
+        }}
       >
         <span class="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left whitespace-normal">
           <span class="text-(--color-primary)">{t('update.autoCheck')}</span>

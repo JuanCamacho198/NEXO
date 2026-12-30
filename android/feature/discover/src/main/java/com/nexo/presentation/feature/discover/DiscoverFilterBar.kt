@@ -1,16 +1,23 @@
 package com.nexo.presentation.feature.discover
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -18,14 +25,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,8 +51,11 @@ import com.nexo.domain.discover.DiscoverMediaTypeFilter
 import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverSourceFilter
 import com.nexo.feature.discover.R
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.molecules.NexoChip
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.rememberAnimationsEnabled
 import com.nexo.ui.theme.nexoColors
 import java.util.Locale
 
@@ -46,6 +63,120 @@ private val FilterChipHorizontalPadding = 12.dp
 private val FilterChipVerticalPadding = 7.dp
 private val FilterChipIconSize = 14.dp
 private val FilterChipGap = 5.dp
+
+/**
+ * Prominent top format pills (`All · Books · Audiobooks`) shown at the top of
+ * Discover so readers can switch between ebooks, audiobooks, or the interleaved
+ * catalog with a single tap.
+ */
+@Composable
+fun DiscoverMediaTypePills(
+    selected: DiscoverMediaTypeFilter,
+    onSelect: (DiscoverMediaTypeFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val animationsEnabled = rememberAnimationsEnabled()
+    val pillBounds = remember { mutableStateMapOf<DiscoverMediaTypeFilter, Pair<Float, Float>>() }
+    val activeBounds = pillBounds[selected]
+    val indicatorLeft by animateFloatAsState(
+        targetValue = activeBounds?.first ?: 0f,
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.85f, stiffness = 500f) else tween(0),
+        label = "mediaPillLeft",
+    )
+    val indicatorWidth by animateFloatAsState(
+        targetValue = activeBounds?.second ?: 0f,
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.85f, stiffness = 500f) else tween(0),
+        label = "mediaPillWidth",
+    )
+    val hasMeasuredBounds = activeBounds != null && indicatorWidth > 0f
+
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    if (hasMeasuredBounds) {
+                        val radius = CornerRadius(size.height / 2f)
+                        drawRoundRect(
+                            color = colors.accentOrange,
+                            topLeft = Offset(indicatorLeft, 0f),
+                            size = Size(indicatorWidth, size.height),
+                            cornerRadius = radius,
+                        )
+                    }
+                },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val pills =
+            listOf(
+                Triple(DiscoverMediaTypeFilter.ALL, R.string.discover_media_all, null),
+                Triple(DiscoverMediaTypeFilter.BOOKS, R.string.discover_media_books, NexoIcons.Book),
+                Triple(DiscoverMediaTypeFilter.AUDIOBOOKS, R.string.discover_media_audiobooks, Icons.Rounded.Headphones),
+            )
+        pills.forEach { (filter, labelRes, icon) ->
+            val active = selected == filter
+            val label = stringResource(labelRes)
+            val containerColor by animateColorAsState(
+                targetValue =
+                    when {
+                        active && !hasMeasuredBounds -> colors.accentOrange
+                        active -> Color.Transparent
+                        else -> colors.surface
+                    },
+                animationSpec = tween(if (animationsEnabled) 180 else 0),
+                label = "mediaPillContainer",
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (active) colors.onAccentOrange else colors.textPrimary,
+                animationSpec = tween(if (animationsEnabled) 180 else 0),
+                label = "mediaPillContent",
+            )
+            val iconTint by animateColorAsState(
+                targetValue = if (active) colors.onAccentOrange else colors.accentOrange,
+                animationSpec = tween(if (animationsEnabled) 180 else 0),
+                label = "mediaPillIcon",
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (active) Color.Transparent else colors.borderSubtle,
+                animationSpec = tween(if (animationsEnabled) 180 else 0),
+                label = "mediaPillBorder",
+            )
+            Row(
+                modifier =
+                    Modifier
+                        .onGloballyPositioned { coords ->
+                            pillBounds[filter] = coords.positionInParent().x to coords.size.width.toFloat()
+                        }.clip(CircleShape)
+                        .background(containerColor)
+                        .border(1.dp, borderColor, CircleShape)
+                        .clickable(onClickLabel = label) {
+                            if (!active) uiSoundPlayer.play(UiSound.PILL)
+                            onSelect(filter)
+                        }.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = iconTint,
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = contentColor,
+                )
+            }
+        }
+    }
+}
 
 /**
  * Single horizontally scrollable compact filter chip row shown below the

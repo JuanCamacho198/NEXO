@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import BookOpenText from 'lucide-svelte/icons/book-open-text';
   import Copy from 'lucide-svelte/icons/copy';
   import ImageUp from 'lucide-svelte/icons/image-up';
@@ -88,6 +90,10 @@
 
   let tagBtn = $state<HTMLButtonElement | null>(null);
   let paletteOpen = $state(false);
+  let poppedSwatch = $state<string | null>(null);
+  let swatchPopTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onDestroy(() => clearTimeout(swatchPopTimer));
 
   const hasLookup = $derived(Boolean(onTranslate && onDefine));
   const canDefine = $derived(isDefinableSelection(text));
@@ -196,6 +202,12 @@
   }
 
   function pickColor(hex: string): void {
+    clearTimeout(swatchPopTimer);
+    poppedSwatch = hex;
+    swatchPopTimer = setTimeout(() => {
+      poppedSwatch = null;
+    }, 220);
+    playUiSound('bookmark');
     paletteOpen = false;
     onSelectColor?.(hex);
   }
@@ -342,6 +354,7 @@
         >
           <span
             class="{MENU_SWATCH_DOT} {MENU_SWATCH_DOT_ACTIVE}"
+            class:swatch-pop={poppedSwatch !== null}
             style="background-color: {currentColor};"
           ></span>
         </button>
@@ -385,3 +398,27 @@
 </div>
 
 <svelte:window onkeydown={handleKeydown} />
+
+<style>
+  .swatch-pop {
+    animation: highlight-context-swatch-pop 200ms var(--ease-bounce);
+  }
+
+  @keyframes highlight-context-swatch-pop {
+    0% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.26);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .swatch-pop {
+      animation: none;
+    }
+  }
+</style>

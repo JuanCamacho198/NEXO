@@ -47,8 +47,6 @@
     ...rest
   }: ButtonProps = $props();
 
-  let isPressed = $state(false);
-
   const isInactive = $derived(disabled || loading);
 
   // Every button is the Label role (0.875rem / 500). `size` sets padding only.
@@ -59,13 +57,13 @@
   // focus-visible only, so a clicked tab does not stay boxed.
   const baseClasses = $derived(
     isTab
-      ? 'inline-flex shrink-0 items-center justify-center whitespace-nowrap px-3.5 py-2 text-sm font-medium rounded-full border transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background)'
-      : 'inline-flex items-center justify-center whitespace-nowrap font-sans text-sm font-medium rounded-full transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background) disabled:opacity-50 disabled:cursor-not-allowed',
+      ? 'inline-flex shrink-0 items-center justify-center whitespace-nowrap px-3.5 py-2 text-sm font-medium rounded-full border transition-[background-color,border-color,color,box-shadow] duration-[180ms] ease-(--ease-out) focus:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background)'
+      : 'inline-flex items-center justify-center whitespace-nowrap font-sans text-sm font-medium rounded-full transition-[transform,opacity,background-color,border-color,color] duration-150 ease-(--ease-out) focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background) disabled:opacity-50 disabled:cursor-not-allowed',
   );
 
-  // Flat variants press with scale only; an inner shadow on a pill or a text
-  // link reads as a dent, not a press.
-  const pressStyles = $derived(isTab ? '' : isPressed ? 'scale-[0.96]' : 'scale-100');
+  // Flat variants press with GPU CSS scale only; an inner shadow on a pill or
+  // text link reads as a dent, not a press.
+  const pressStyles = $derived(isTab ? '' : 'scale-100 active:scale-[0.97]');
 
   // The NEXO ember language (DESIGN.md): `accent` is the one filled action of a
   // surface, `secondary` a quiet pill on the edge token, `link` an ember text
@@ -113,17 +111,9 @@
   // non-interactive element must not take mouse listeners.
   const labelStateClasses = $derived(
     as === 'label'
-      ? `scale-100 transition-transform active:scale-[0.96] focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-offset-(--color-background) ${isInactive ? 'pointer-events-none cursor-not-allowed opacity-50' : ''}`
+      ? `scale-100 transition-transform active:scale-[0.97] focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-offset-(--color-background) ${isInactive ? 'pointer-events-none cursor-not-allowed opacity-50' : ''}`
       : '',
   );
-
-  function handlePressStart(): void {
-    isPressed = true;
-  }
-
-  function handlePressEnd(): void {
-    isPressed = false;
-  }
 
   const buttonClasses = $derived(
     `${baseClasses} ${pressStyles} ${variantClasses} ${sizeClasses} ${widthClasses} ${className}`,
@@ -176,9 +166,6 @@
     disabled={isInactive}
     aria-busy={loading ? 'true' : undefined}
     {onclick}
-    onmousedown={handlePressStart}
-    onmouseup={handlePressEnd}
-    onmouseleave={handlePressEnd}
   >
     {@render content()}
   </button>

@@ -17,6 +17,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import com.nexo.R
 import com.nexo.domain.model.BookLayout
@@ -34,6 +36,8 @@ import com.nexo.presentation.viewmodel.reader.SessionUiState
 import com.nexo.presentation.viewmodel.reader.SettingsUiState
 import com.nexo.presentation.viewmodel.reader.SleepTimerUiState
 import com.nexo.presentation.viewmodel.reader.readerEngine
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.molecules.BookmarksSheet
 import com.nexo.ui.components.molecules.ChaptersSheet
 import com.nexo.ui.components.molecules.HighlightAnnotationModal
@@ -64,6 +68,9 @@ fun ReaderScreenOverlaysHost(
     onDismissBookmarksSheet: () -> Unit,
     onAddBookmark: () -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+
     PageBookmarkRibbon(visible = pageBookmark != null)
 
     if (showBookmarksSheet) {
@@ -71,7 +78,10 @@ fun ReaderScreenOverlaysHost(
             bookmarks = annotationUiState.bookmarks,
             pageBookmark = pageBookmark,
             onAddBookmark = onAddBookmark,
-            onRemoveBookmark = { viewModel.deleteBookmark(it.id) },
+            onRemoveBookmark = {
+                uiSoundPlayer.play(UiSound.TOGGLE_OFF)
+                viewModel.deleteBookmark(it.id)
+            },
             onBookmarkSelected = { viewModel.onBookmarkSelected(it) },
             onDismiss = onDismissBookmarksSheet,
         )
@@ -207,7 +217,11 @@ fun ReaderScreenOverlaysHost(
             snippetLabelRes = R.string.annotation_snippet_label,
             selectedText = annotationUiState.selectedText,
             initialText = annotationUiState.activeNoteText,
-            onSave = { viewModel.interactionHolder.onSaveNote(it) },
+            onSave = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                uiSoundPlayer.play(UiSound.BOOKMARK)
+                viewModel.interactionHolder.onSaveNote(it)
+            },
             onDismiss = { viewModel.interactionHolder.onDismissNoteModal() },
         )
     }

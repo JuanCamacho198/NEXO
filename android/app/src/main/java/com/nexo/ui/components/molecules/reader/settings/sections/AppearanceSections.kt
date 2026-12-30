@@ -1,6 +1,11 @@
 package com.nexo.ui.components.molecules.reader.settings.sections
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,14 +34,25 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -47,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,12 +76,17 @@ import com.nexo.domain.model.PdfViewSettings
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ReaderTheme
 import com.nexo.domain.model.ScrollMode
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.molecules.reader.ReaderSheetColors
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.rememberAnimationsEnabled
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private val ControlShape = RoundedCornerShape(14.dp)
 private val ControlHeight = 48.dp
+private val LocalSegmentedRowHasSlidingIndicator = compositionLocalOf { false }
 
 @Composable
 fun AppearanceSectionLabel(
@@ -182,6 +204,10 @@ fun ThemeSwatches(
     onThemeSelected: (ReaderTheme) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val animationsEnabled = rememberAnimationsEnabled()
+    val scope = rememberCoroutineScope()
     val themes =
         listOf(
             ReaderTheme.LIGHT to stringResource(R.string.reader_theme_light),
@@ -195,6 +221,7 @@ fun ThemeSwatches(
     ) {
         themes.forEach { (theme, label) ->
             val selected = selectedTheme == theme
+            val swatchScale = remember { Animatable(1f) }
             val border by animateColorAsState(
                 if (selected) ReaderSheetColors.Accent else ReaderSheetColors.Outline,
                 label = "themeBorder",
@@ -206,7 +233,18 @@ fun ThemeSwatches(
                         .selectable(
                             selected = selected,
                             role = Role.RadioButton,
-                            onClick = { onThemeSelected(theme) },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                uiSoundPlayer.play(UiSound.PILL)
+                                if (animationsEnabled) {
+                                    scope.launch {
+                                        swatchScale.snapTo(0.94f)
+                                        swatchScale.animateTo(1.05f, tween(110, easing = FastOutSlowInEasing))
+                                        swatchScale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 500f))
+                                    }
+                                }
+                                onThemeSelected(theme)
+                            },
                         ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -215,7 +253,10 @@ fun ThemeSwatches(
                         Modifier
                             .fillMaxWidth()
                             .height(56.dp)
-                            .clip(ControlShape)
+                            .graphicsLayer {
+                                scaleX = swatchScale.value
+                                scaleY = swatchScale.value
+                            }.clip(ControlShape)
                             .background(hexColor(theme.bgHex))
                             .border(if (selected) 2.dp else 1.dp, border, ControlShape),
                     contentAlignment = Alignment.Center,
@@ -252,7 +293,7 @@ fun PdfZoomControls(
     val lower = steps.lastOrNull { it < pdf.zoomPercent }
     val higher = steps.firstOrNull { it > pdf.zoomPercent }
     Column(modifier = modifier.fillMaxWidth()) {
-        SegmentedRow {
+        SegmentedRow(selectedIndex = if (pdf.fit == PdfFit.TEXT) 0 else 1, segmentCount = 2) {
             TextSegment(
                 selected = pdf.fit == PdfFit.TEXT,
                 label = stringResource(R.string.pdf_fit_text),
@@ -297,7 +338,11 @@ fun PdfReadingModeChoices(
     onPdfChanged: (PdfViewSettings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SegmentedRow(modifier = modifier) {
+    SegmentedRow(
+        modifier = modifier,
+        selectedIndex = if (pdf.scrollMode == ScrollMode.PAGINATED) 0 else 1,
+        segmentCount = 2,
+    ) {
         TextSegment(
             selected = pdf.scrollMode == ScrollMode.PAGINATED,
             label = stringResource(R.string.reader_layout_pages),
@@ -358,11 +403,25 @@ fun FontChoices(
             ReaderSettings.FONT_OPENDYSLEXIC -> ReaderSettings.FONT_OPENDYSLEXIC
             else -> ReaderSettings.FONT_SERIF
         }
+    val row1Index =
+        when (current) {
+            ReaderSettings.FONT_ORIGINAL -> 0
+            ReaderSettings.FONT_SERIF -> 1
+            ReaderSettings.FONT_SANS -> 2
+            else -> null
+        }
+    val row2Index =
+        when (current) {
+            ReaderSettings.FONT_LITERATA -> 0
+            ReaderSettings.FONT_ATKINSON -> 1
+            ReaderSettings.FONT_OPENDYSLEXIC -> 2
+            else -> null
+        }
     Column(
         modifier = modifier.fillMaxWidth().selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SegmentedRow(height = 64.dp) {
+        SegmentedRow(height = 64.dp, selectedIndex = row1Index, segmentCount = 3) {
             FontSegment(
                 selected = current == ReaderSettings.FONT_ORIGINAL,
                 label = stringResource(R.string.reader_font_original),
@@ -385,7 +444,7 @@ fun FontChoices(
                 Text(stringResource(R.string.reader_appearance_sample), fontSize = 20.sp, fontFamily = FontFamily.SansSerif, color = tint)
             }
         }
-        SegmentedRow(height = 64.dp) {
+        SegmentedRow(height = 64.dp, selectedIndex = row2Index, segmentCount = 3) {
             FontSegment(
                 selected = current == ReaderSettings.FONT_LITERATA,
                 label = stringResource(R.string.reader_font_literata),
@@ -444,7 +503,11 @@ fun ReadingModeChoices(
     modifier: Modifier = Modifier,
 ) {
     val scrolling = settings.scrollMode == ScrollMode.VERTICAL || settings.verticalScroll
-    SegmentedRow(modifier = modifier) {
+    SegmentedRow(
+        modifier = modifier,
+        selectedIndex = if (scrolling) 1 else 0,
+        segmentCount = 2,
+    ) {
         TextSegment(
             selected = !scrolling,
             label = stringResource(R.string.reader_layout_pages),
@@ -473,6 +536,7 @@ fun TextLayoutGroup(
     modifier: Modifier = Modifier,
 ) {
     val custom = !settings.editorValues
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     Column(
         modifier =
             modifier
@@ -500,7 +564,10 @@ fun TextLayoutGroup(
             }
             Switch(
                 checked = settings.editorValues,
-                onCheckedChange = { onSettingsChanged(settings.copy(editorValues = it)) },
+                onCheckedChange = {
+                    uiSoundPlayer.play(if (it) UiSound.TAP else UiSound.TOGGLE_OFF)
+                    onSettingsChanged(settings.copy(editorValues = it))
+                },
                 colors =
                     SwitchDefaults.colors(
                         checkedThumbColor = ReaderSheetColors.Surface,
@@ -523,6 +590,8 @@ fun TextLayoutGroup(
             )
         SegmentedRow(
             containerColor = ReaderSheetColors.Surface,
+            selectedIndex = if (custom) settings.lineHeight.ordinal else null,
+            segmentCount = LineHeightPreset.entries.size,
             modifier = Modifier.alpha(if (custom) 1f else 0.55f),
         ) {
             LineHeightPreset.entries.forEachIndexed { i, preset ->
@@ -539,6 +608,8 @@ fun TextLayoutGroup(
         val justified = settings.layoutPrefs.alignment == LayoutPreferences.Alignment.JUSTIFY
         SegmentedRow(
             containerColor = ReaderSheetColors.Surface,
+            selectedIndex = if (custom) (if (justified) 1 else 0) else null,
+            segmentCount = 2,
             modifier = Modifier.alpha(if (custom) 1f else 0.55f),
         ) {
             listOf(
@@ -575,20 +646,48 @@ internal fun SegmentedRow(
     modifier: Modifier = Modifier,
     height: Dp = ControlHeight,
     containerColor: Color = ReaderSheetColors.SurfaceRaised,
+    selectedIndex: Int? = null,
+    segmentCount: Int = 0,
     content: @Composable RowScope.() -> Unit,
 ) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .height(height)
-                .clip(ControlShape)
-                .background(containerColor)
-                .padding(4.dp)
-                .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        content = content,
+    val animationsEnabled = rememberAnimationsEnabled()
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val hasSlider = selectedIndex != null && segmentCount > 0 && selectedIndex in 0 until segmentCount
+    val animatedIndex by animateFloatAsState(
+        targetValue = (selectedIndex ?: 0).toFloat(),
+        animationSpec = if (animationsEnabled) spring(dampingRatio = 0.85f, stiffness = 500f) else tween(0),
+        label = "segmentedIndicatorIndex",
     )
+    CompositionLocalProvider(LocalSegmentedRowHasSlidingIndicator provides hasSlider) {
+        Row(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .height(height)
+                    .clip(ControlShape)
+                    .background(containerColor)
+                    .padding(4.dp)
+                    .drawBehind {
+                        if (!hasSlider || segmentCount <= 0) return@drawBehind
+                        val gapPx = 4.dp.toPx()
+                        val slotWidth = (size.width - gapPx * (segmentCount - 1)) / segmentCount
+                        val left =
+                            if (isRtl) {
+                                size.width - slotWidth - animatedIndex * (slotWidth + gapPx)
+                            } else {
+                                animatedIndex * (slotWidth + gapPx)
+                            }
+                        drawRoundRect(
+                            color = ReaderSheetColors.SurfaceSelected,
+                            topLeft = Offset(left, 0f),
+                            size = Size(slotWidth, size.height),
+                            cornerRadius = CornerRadius(11.dp.toPx()),
+                        )
+                    }.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -611,8 +710,10 @@ private fun RowScope.Segment(
     enabled: Boolean = true,
     content: @Composable (Color) -> Unit,
 ) {
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val parentDrawsSlider = LocalSegmentedRowHasSlidingIndicator.current
     val background by animateColorAsState(
-        if (selected) ReaderSheetColors.SurfaceSelected else Color.Transparent,
+        if (selected && !parentDrawsSlider) ReaderSheetColors.SurfaceSelected else Color.Transparent,
         label = "segmentBackground",
     )
     val tint by animateColorAsState(
@@ -626,8 +727,15 @@ private fun RowScope.Segment(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(11.dp))
                 .background(background)
-                .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-                .then(
+                .selectable(
+                    selected = selected,
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    onClick = {
+                        uiSoundPlayer.play(UiSound.PILL)
+                        onClick()
+                    },
+                ).then(
                     if (contentDescription != null) {
                         Modifier.semantics { this.contentDescription = contentDescription }
                     } else {

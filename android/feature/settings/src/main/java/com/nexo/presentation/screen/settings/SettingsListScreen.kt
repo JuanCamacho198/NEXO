@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,8 @@ import com.nexo.domain.model.AuthSession
 import com.nexo.domain.model.ThemeMode
 import com.nexo.feature.settings.BuildConfig
 import com.nexo.feature.settings.R
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.atoms.NexoAvatar
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.pressScaleClickable
@@ -64,6 +67,9 @@ private data class SettingsRow(
     val labelRes: Int,
     val icon: ImageVector,
     val value: String? = null,
+    val subtitleRes: Int? = null,
+    val switchChecked: Boolean? = null,
+    val onSwitchChange: ((Boolean) -> Unit)? = null,
     val onClick: () -> Unit = {},
 )
 
@@ -100,6 +106,8 @@ fun SettingsListScreen(
     extraContent: (@Composable () -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val uiSoundsEnabled by uiSoundPlayer.enabled.collectAsState()
     val toursResetText = stringResource(R.string.settings_tours_reset_done)
     val langPrefs = androidx.compose.runtime.remember { AppLanguagePreferences(context = context) }
 
@@ -164,6 +172,18 @@ fun SettingsListScreen(
                             labelRes = R.string.palette_section_title,
                             icon = NexoIcons.Palette,
                             onClick = onNavigateToPalette,
+                        ),
+                        SettingsRow(
+                            labelRes = R.string.settings_pref_ui_sounds,
+                            subtitleRes = R.string.settings_pref_ui_sounds_subtitle,
+                            icon = NexoIcons.VolumeUp,
+                            switchChecked = uiSoundsEnabled,
+                            onSwitchChange = { enabled ->
+                                uiSoundPlayer.setEnabled(enabled)
+                                if (enabled) {
+                                    uiSoundPlayer.play(UiSound.TAP)
+                                }
+                            },
                         ),
                     ),
             ),
@@ -305,6 +325,7 @@ fun SettingsListScreen(
         DebugModeSection(
             debugEnabled = debugEnabled,
             onToggle = { enabled ->
+                uiSoundPlayer.play(if (enabled) UiSound.TAP else UiSound.TOGGLE_OFF)
                 debugEnabled = enabled
                 DebugPrefs.setEnabled(context, enabled)
             },
@@ -487,6 +508,38 @@ private fun SettingsRowItem(
     accent: Color,
 ) {
     val colors = nexoColors
+    val checked = row.switchChecked
+    val onSwitchChange = row.onSwitchChange
+    if (checked != null && onSwitchChange != null) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = RowMinHeight)
+                    .toggleable(value = checked, role = Role.Switch, onValueChange = onSwitchChange)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            RowIcon(icon = row.icon, accent = accent)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(row.labelRes),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary,
+                )
+                row.subtitleRes?.let { subRes ->
+                    Text(
+                        text = stringResource(subRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            Switch(checked = checked, onCheckedChange = null)
+        }
+        return
+    }
     Row(
         modifier =
             Modifier
@@ -606,6 +659,7 @@ private fun SettingsListScreenLightPreview() {
 
 @Composable
 private fun PrivacyTelemetrySection(context: android.content.Context) {
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     var enabled by remember {
         mutableStateOf(
             com.nexo.debug.SentryPrivacyPrefs
@@ -644,6 +698,7 @@ private fun PrivacyTelemetrySection(context: android.content.Context) {
                             value = enabled,
                             role = Role.Switch,
                             onValueChange = { checked ->
+                                uiSoundPlayer.play(if (checked) UiSound.TAP else UiSound.TOGGLE_OFF)
                                 enabled = checked
                                 com.nexo.debug.SentryPrivacyPrefs
                                     .setEnabled(context, checked)

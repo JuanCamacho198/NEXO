@@ -1,6 +1,5 @@
 package com.nexo.ui.components.molecules
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,6 +15,7 @@ import com.nexo.ui.components.atoms.NexoBookCover
 import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.components.atoms.NexoTypography
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.pressScaleClickable
 import com.nexo.ui.theme.NexoTheme
 
 /**
@@ -65,8 +65,8 @@ fun BookCard(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .semantics { contentDescription = "$title, $progressDescription" }
-                    .clickable(onClick = onClick),
+                    .pressScaleClickable(shape = MaterialTheme.shapes.medium, onClick = onClick)
+                    .semantics { contentDescription = "$title, $progressDescription" },
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 2.dp,

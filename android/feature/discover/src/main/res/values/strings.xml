@@ -95,6 +95,14 @@
     <string name="discover_rail_group_wikisource">Wikisource</string>
     <string name="discover_rail_group_doab_oapen">OAPEN / DOAB</string>
     <string name="discover_rail_audiobook_popular">Popular audiobooks</string>
+    <string name="discover_rail_audiobook_in_your_language">Audiobooks in your language</string>
+    <string name="discover_rail_audiobook_classics">Narrated classics</string>
+    <string name="discover_rail_audiobook_archive">Audio collection</string>
+    <string name="discover_rail_audiobook_genre_science_fiction">Narrated science fiction</string>
+    <string name="discover_rail_audiobook_genre_mystery">Narrated mystery</string>
+    <string name="discover_rail_audiobook_genre_adventure">Narrated adventure</string>
+    <string name="discover_rail_audiobook_genre_short_stories">Narrated short stories</string>
+    <string name="discover_rail_audiobook_genre_philosophy">Narrated philosophy</string>
     <string name="discover_rail_gutendex_popular">Most downloaded classics</string>
     <string name="discover_rail_standard_ebooks">Crafted Editions</string>
     <string name="discover_rail_internet_archive_ebooks">Public Domain Treasures</string>
@@ -139,8 +147,10 @@
     <string name="discover_filter_media_all">Type: All</string>
     <string name="discover_filter_media_prefix">Type: %1$s</string>
     <string name="discover_filter_media_option_all">All types</string>
+    <string name="discover_media_all">All</string>
     <string name="discover_media_books">Books</string>
     <string name="discover_media_audiobooks">Audiobooks</string>
+    <string name="discover_audiobook_badge_fallback">Audio</string>
     <string name="discover_audiobook_narrated_by">Narrated by %1$s</string>
     <string name="discover_audiobook_estimated_size">Estimated size: %1$s</string>
     <string name="discover_audiobook_download">Download audiobook</string>

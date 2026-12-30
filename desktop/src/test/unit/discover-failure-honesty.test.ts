@@ -22,6 +22,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DiscoverRailsDomainState } from '$lib/features/discover/DiscoverRailsDomainState.svelte';
+import { DISCOVER_RAIL_COUNT } from '$lib/features/discover/railPlan';
 import { CompositeCatalogProvider } from '$lib/shared/services/catalog/CompositeCatalogProvider';
 import { InMemoryDiscoverCache, pageCacheKey } from '$lib/shared/services/catalog/DiscoverCache';
 import {
@@ -189,7 +190,7 @@ describe('Discover failure honesty — rail state', () => {
 
     await state.refreshRails();
 
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error', 'Error']);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Error'));
     // A permission failure is not a connectivity failure.
     expect(state.rails.every((rail) => rail.kind === 'Error' && !rail.offline)).toBe(true);
     state.dispose();
@@ -199,7 +200,7 @@ describe('Discover failure honesty — rail state', () => {
     const forbidden = catalogError('UPSTREAM_ERROR', 'upstream status 403');
     const failedOnce = { done: false };
     const state = railsWith((query) => {
-      // Fail exactly the first rail request, let the other three succeed.
+      // Fail exactly the first rail request, let the other rails succeed.
       if (!failedOnce.done) {
         failedOnce.done = true;
         return Promise.reject(forbidden);
@@ -210,7 +211,9 @@ describe('Discover failure honesty — rail state', () => {
     await state.refreshRails();
 
     expect(state.rails[0]?.kind).toBe('Error');
-    expect(state.rails.filter((rail) => rail.kind === 'Loaded')).toHaveLength(3);
+    expect(state.rails.filter((rail) => rail.kind === 'Loaded')).toHaveLength(
+      DISCOVER_RAIL_COUNT - 1,
+    );
     state.dispose();
   });
 

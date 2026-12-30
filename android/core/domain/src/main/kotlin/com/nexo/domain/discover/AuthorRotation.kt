@@ -101,3 +101,27 @@ fun entriesFor(
     val start = startIndexFor(date, count, rotationOffset)
     return List(count) { offset -> TOPIC_ROTATION[(start + offset) % length] }
 }
+
+/**
+ * Daily rotating audiobook genres shown as the 4th audiobook rail on Discover.
+ * Mirrors desktop's daily narrated-genre rotation.
+ */
+val AUDIOBOOK_GENRE_ROTATION: List<TopicEntry> =
+    listOf(
+        TopicEntry("science-fiction", "discover_rail_audiobook_genre_science_fiction", "science fiction"),
+        TopicEntry("mystery", "discover_rail_audiobook_genre_mystery", "mystery"),
+        TopicEntry("adventure", "discover_rail_audiobook_genre_adventure", "adventure"),
+        TopicEntry("short-stories", "discover_rail_audiobook_genre_short_stories", "short stories"),
+        TopicEntry("philosophy", "discover_rail_audiobook_genre_philosophy", "philosophy"),
+    )
+
+/** Daily rotating audiobook genre entry for [date], shifted by [rotationOffset]. */
+fun audiobookGenreFor(
+    date: LocalDate,
+    rotationOffset: Int = 0,
+): TopicEntry {
+    val length = AUDIOBOOK_GENRE_ROTATION.size
+    val shifted = (date.dayOfYear - 1) + rotationOffset
+    val index = ((shifted % length) + length) % length
+    return AUDIOBOOK_GENRE_ROTATION[index]
+}

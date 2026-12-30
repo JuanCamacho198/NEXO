@@ -77,6 +77,7 @@ class InternetArchiveEbooksDataSourceTest {
         assertTrue(qEs.contains("mediatype:texts"))
         assertTrue(qEs.contains("""format:(EPUB OR "Text PDF")"""))
         assertTrue(qEs.contains("possible_copyright_status:not_in_copyright"))
+        assertTrue(qEs.contains("NOT access-restricted-item:true"))
         assertTrue(qEs.contains("language:(spa OR Spanish)"))
 
         val qEn = buildInternetArchiveEbooksQuery("", "en")
@@ -193,4 +194,78 @@ class InternetArchiveEbooksDataSourceTest {
                 result.books.map { it.id },
             )
         }
+
+    @Test
+    fun searchDropsItemsWithoutUnencryptedDownloadableFormatAndUsesUnifiedLabel() =
+        runTest {
+            val fixtureWithEncryptedAndMetadataOnly =
+                """
+                {
+                  "response": {
+                    "numFound": 3,
+                    "docs": [
+                      {
+                        "identifier": "encrypted_only",
+                        "title": "Encrypted Borrowing Book",
+                        "creator": "Author",
+                        "language": ["eng"],
+                        "format": ["Encrypted EPUB", "LCP Encrypted PDF"]
+                      },
+                      {
+                        "identifier": "metadata_only",
+                        "title": "Metadata Only Item",
+                        "creator": "Author",
+                        "language": ["eng"],
+                        "format": ["Metadata", "Item Tile"]
+                      },
+                      {
+                        "identifier": "usable_classic",
+                        "title": "Usable Public Domain Classic",
+                        "creator": "Author",
+                        "language": ["eng"],
+                        "format": ["EPUB", "Metadata"]
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            val transport = FakeTransport { CatalogHttpResponse(200, fixtureWithEncryptedAndMetadataOnly) }
+            val ds = InternetArchiveEbooksDataSource(transport)
+
+            val result = ds.search("classic", page = 1)
+
+            assertEquals(listOf("internet-archive-ebooks:usable_classic"), result.books.map { it.id })
+            val book = result.books.single()
+            assertEquals(true, book.isPublicDomain)
+            assertTrue(book.downloadUrl!!.startsWith("https://"))
+            assertEquals("Internet Archive", PROVIDER_LABEL_INTERNET_ARCHIVE_EBOOKS)
+        }
+
+    @Test
+    fun resolveFormatsSkipsPrivateAndEncryptedFiles() {
+        val files =
+            listOf(
+                InternetArchiveFileDto(
+                    name = "lending.epub",
+                    format = "EPUB",
+                    isPrivate = kotlinx.serialization.json.JsonPrimitive("true"),
+                ),
+                InternetArchiveFileDto(
+                    name = "drm_encrypted.epub",
+                    format = "Encrypted EPUB",
+                ),
+                InternetArchiveFileDto(
+                    name = "public_copy.pdf",
+                    format = "Text PDF",
+                ),
+            )
+
+        val formats = resolveInternetArchiveEbookFormats("sample_id", files)
+
+        assertEquals(1, formats.size)
+        assertEquals(
+            "https://archive.org/download/sample_id/public_copy.pdf",
+            formats["application/pdf"],
+        )
+    }
 }

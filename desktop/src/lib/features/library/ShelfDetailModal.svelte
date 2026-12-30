@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import ExternalLink from 'lucide-svelte/icons/external-link';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
   import ImagePlus from 'lucide-svelte/icons/image-plus';
@@ -55,6 +57,40 @@
     onFindCover,
   }: Props = $props();
   let isFindingCover = $state(false);
+  let favAnim = $state<'idle' | 'pop' | 'unpop'>('idle');
+  let favAnimTimer: ReturnType<typeof setTimeout> | undefined;
+  let milestoneFlash = $state(false);
+  let milestoneTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onDestroy(() => {
+    clearTimeout(favAnimTimer);
+    clearTimeout(milestoneTimer);
+  });
+
+  function triggerFavoriteAnim(kind: 'pop' | 'unpop'): void {
+    clearTimeout(favAnimTimer);
+    favAnim = 'idle';
+    queueMicrotask(() => {
+      favAnim = kind;
+      favAnimTimer = setTimeout(
+        () => {
+          favAnim = 'idle';
+        },
+        kind === 'pop' ? 280 : 180,
+      );
+    });
+  }
+
+  function triggerMilestoneCelebration(): void {
+    clearTimeout(milestoneTimer);
+    milestoneFlash = false;
+    queueMicrotask(() => {
+      milestoneFlash = true;
+      milestoneTimer = setTimeout(() => {
+        milestoneFlash = false;
+      }, 480);
+    });
+  }
   const canFindCover = $derived(Boolean(onFindCover && book && !hasRealBookCover(book)));
   async function handleFindCover(target: LibraryBookDto): Promise<void> {
     if (!onFindCover || isFindingCover) return;
@@ -200,7 +236,7 @@
           <div
             role="radiogroup"
             aria-label={t('shelf.statusLabel' as MessageKey)}
-            class="inline-flex rounded-full border border-(--color-border) bg-(--color-surface-subtle) p-0.5"
+            class="relative inline-flex rounded-full border border-(--color-border) bg-(--color-surface-subtle) p-0.5"
           >
             {#each STATUS_OPTIONS as option (option.value)}
               {@const active = effective.status === option.value}
@@ -211,42 +247,70 @@
                 title={active && effective.automatic
                   ? t('shelf.statusAutomatic' as MessageKey)
                   : undefined}
-                class="rounded-full px-3 py-0.5 text-xs font-medium transition-colors {active
+                class="relative rounded-full px-3 py-0.5 text-xs font-medium transition-[background-color,color,border-color,transform] duration-[180ms] ease-(--ease-out) active:scale-[0.97] {active
                   ? effective.automatic
                     ? 'border border-dashed border-(--color-brand)/50 text-(--color-brand)'
                     : 'bg-(--color-brand) text-white'
                   : 'text-(--color-text-muted) hover:text-(--color-primary)'}"
                 onclick={() => {
-                  void onStatusChange(
-                    shelfDetail,
-                    active && !effective.automatic ? null : option.value,
-                  );
-                }}>{t(option.key as MessageKey)}</button
+                  const nextStatus = active && !effective.automatic ? null : option.value;
+                  if (nextStatus === 'completed') {
+                    triggerMilestoneCelebration();
+                    playUiSound('milestone');
+                  } else {
+                    playUiSound('pill');
+                  }
+                  void onStatusChange(shelfDetail, nextStatus);
+                }}
               >
+                {t(option.key as MessageKey)}
+                {#if option.value === 'completed' && milestoneFlash}
+                  <span class="milestone-burst" aria-hidden="true"></span>
+                {/if}
+              </button>
             {/each}
           </div>
           <button
             type="button"
-            class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium border transition-colors {isFavorite
+            class="fav-btn relative inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-[background-color,color,border-color,transform] duration-150 ease-(--ease-out) active:scale-[0.97] {isFavorite
               ? 'bg-(--color-warning)/15 text-(--color-warning) border-(--color-warning)/25'
               : 'bg-(--color-surface-subtle) text-(--color-text-muted) border-(--color-border) hover:border-(--color-warning)/25'}"
             aria-pressed={isFavorite}
             onclick={async () => {
+              const willFavorite = !isFavorite;
+              triggerFavoriteAnim(willFavorite ? 'pop' : 'unpop');
+              playUiSound(willFavorite ? 'favorite' : 'toggleOff');
               await onToggleFavorite(shelfDetail);
               await bookUserState.loadState(shelfDetail.id);
             }}
             aria-label={isFavorite
               ? t('shelf.removeFavorite' as MessageKey)
               : t('shelf.markFavorite' as MessageKey)}
-            ><Heart
-              size={14}
-              strokeWidth={1.8}
-              fill={isFavorite ? 'currentColor' : 'none'}
-              aria-hidden="true"
-            />{t('shelf.favorite' as MessageKey)}</button
           >
+            <span
+              class="fav-heart relative inline-flex items-center justify-center"
+              class:fav-pop={favAnim === 'pop'}
+              class:fav-unpop={favAnim === 'unpop'}
+            >
+              <Heart
+                size={14}
+                strokeWidth={1.8}
+                fill={isFavorite ? 'currentColor' : 'none'}
+                aria-hidden="true"
+              />
+              {#if favAnim === 'pop'}
+                <span class="fav-ring" aria-hidden="true"></span>
+              {/if}
+            </span>
+            {t('shelf.favorite' as MessageKey)}
+          </button>
         </div>
-        <ShelfDetailProgress book={shelfDetail} percent={progressPct} {t} />
+        <ShelfDetailProgress
+          book={shelfDetail}
+          percent={progressPct}
+          celebrating={milestoneFlash}
+          {t}
+        />
         <BookSynopsis text={shelfDetail.description} {t} />
         <ShelfDetailCollections
           bookId={shelfDetail.id}
@@ -315,3 +379,87 @@
     {/snippet}
   </Modal>
 {/if}
+
+<style>
+  .fav-heart.fav-pop {
+    animation: heart-pop 240ms var(--ease-bounce);
+  }
+
+  .fav-heart.fav-unpop {
+    animation: heart-unpop 140ms var(--ease-out);
+  }
+
+  .fav-ring {
+    position: absolute;
+    inset: -3px;
+    border-radius: 9999px;
+    border: 1.5px solid var(--color-warning);
+    pointer-events: none;
+    animation: heart-ring 240ms var(--ease-out) forwards;
+  }
+
+  .milestone-burst {
+    position: absolute;
+    inset: -8px;
+    border-radius: 9999px;
+    pointer-events: none;
+    background: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--color-brand) 36%, transparent) 0%,
+      transparent 70%
+    );
+    animation: milestone-radial 450ms var(--ease-out) forwards;
+  }
+
+  @keyframes heart-pop {
+    0% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.24);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  @keyframes heart-unpop {
+    0% {
+      transform: scale(0.92);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  @keyframes heart-ring {
+    0% {
+      transform: scale(0.8);
+      opacity: 0.6;
+    }
+    100% {
+      transform: scale(1.65);
+      opacity: 0;
+    }
+  }
+
+  @keyframes milestone-radial {
+    0% {
+      transform: scale(0.65);
+      opacity: 0.85;
+    }
+    100% {
+      transform: scale(1.7);
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fav-heart.fav-pop,
+    .fav-heart.fav-unpop,
+    .fav-ring,
+    .milestone-burst {
+      animation: none;
+    }
+  }
+</style>

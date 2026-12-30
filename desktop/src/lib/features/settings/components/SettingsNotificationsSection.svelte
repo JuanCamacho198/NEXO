@@ -2,6 +2,7 @@
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import {
     getCachedNotificationPreferences,
     loadNotificationPreferences,
@@ -22,16 +23,22 @@
   });
 
   async function toggleSystem(): Promise<void> {
-    prefs = await updateNotificationPreferences({ system: !prefs.system });
+    const next = !prefs.system;
+    playUiSound(next ? 'tap' : 'toggleOff');
+    prefs = await updateNotificationPreferences({ system: next });
   }
 
   async function toggleNudges(): Promise<void> {
-    prefs = await updateNotificationPreferences({ nudge: !prefs.nudge });
+    const next = !prefs.nudge;
+    playUiSound(next ? 'tap' : 'toggleOff');
+    prefs = await updateNotificationPreferences({ nudge: next });
   }
 
   async function toggleQuietHours(): Promise<void> {
+    const next = !prefs.quietHours.enabled;
+    playUiSound(next ? 'tap' : 'toggleOff');
     prefs = await updateNotificationPreferences({
-      quietHours: { enabled: !prefs.quietHours.enabled },
+      quietHours: { enabled: next },
     });
   }
 

@@ -28,7 +28,9 @@
   import { i18n } from '$lib/shared/i18n';
 
   import { Dialog } from 'bits-ui';
-  import { fly, fade } from 'svelte/transition';
+  import { scale, fade } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
 
   let locale = $state(i18n?.DEFAULT_LOCALE ?? 'es');
   $effect(() => {
@@ -133,6 +135,7 @@
     // (a programmatic open), leaving it painted over the dialog. Announce the
     // open so those surfaces can dismiss themselves; ShelfActionMenu listens.
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('np:dialog-open'));
+    playUiSound('sheet');
     openDialogCount += 1;
     return () => {
       openDialogCount -= 1;
@@ -179,7 +182,11 @@
         classes still land on the same element as before.
       -->
       {#snippet child({ props })}
-        <div {...props} transition:fade={{ duration: reducedMotion ? 0 : 200 }}>
+        <div
+          {...props}
+          in:fade={{ duration: reducedMotion ? 0 : 200 }}
+          out:fade={{ duration: reducedMotion ? 0 : 140 }}
+        >
           <Dialog.Content
             {onOpenAutoFocus}
             class="flex max-h-[calc(100vh-2rem)] w-full {sizeClass} flex-col overflow-hidden rounded-(--radius-xl) border border-(--color-edge) bg-(--color-elevated) {className}"
@@ -187,7 +194,18 @@
             {#snippet child({ props })}
               <div
                 {...props}
-                transition:fly={{ duration: reducedMotion ? 0 : 200, opacity: 0, y: -20 }}
+                in:scale={{
+                  start: 0.96,
+                  opacity: 0,
+                  duration: reducedMotion ? 0 : 200,
+                  easing: cubicOut,
+                }}
+                out:scale={{
+                  start: 0.96,
+                  opacity: 0,
+                  duration: reducedMotion ? 0 : 140,
+                  easing: cubicOut,
+                }}
               >
                 <div class="flex shrink-0 items-center justify-between gap-4 px-6 pt-5 pb-3">
                   <div class="flex min-w-0 items-center gap-2.5">

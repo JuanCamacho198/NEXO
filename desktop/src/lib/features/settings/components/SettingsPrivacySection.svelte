@@ -3,6 +3,7 @@
   import * as Sentry from '@sentry/browser';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import { getTelemetryEnabled, setTelemetryEnabled } from '$lib/shared/logger/sentryConfig';
   import { syncTelemetryConsent } from '$lib/shared/logger/telemetryConsent';
   import type { MessageKey } from '$lib/shared/i18n';
@@ -14,6 +15,7 @@
 
   const onToggle = async (): Promise<void> => {
     const next = !telemetryEnabled;
+    playUiSound(next ? 'tap' : 'toggleOff');
     telemetryEnabled = next;
     setTelemetryEnabled(next);
     await syncTelemetryConsent(next);

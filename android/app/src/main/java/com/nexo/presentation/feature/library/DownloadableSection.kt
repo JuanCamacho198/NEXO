@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,8 +29,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,6 +44,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,15 +63,23 @@ import androidx.compose.ui.unit.dp
 import com.nexo.R
 import com.nexo.domain.model.UserBookRow
 import com.nexo.presentation.viewmodel.DownloadState
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
+import com.nexo.ui.components.BookSynopsis
 import com.nexo.ui.components.atoms.CoverThumbnail
+import com.nexo.ui.components.atoms.NexoButton
+import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.components.atoms.NexoDialog
+import com.nexo.ui.components.atoms.NexoDivider
 import com.nexo.ui.components.atoms.NexoEmptyState
+import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.components.molecules.NexoSettingsIcon
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.motion.pressScaleClickable
 import com.nexo.ui.motion.rememberEntranceProgress
 import com.nexo.ui.motion.staggeredEnter
 import com.nexo.ui.theme.nexoColors
+import kotlin.math.roundToInt
 
 @Composable
 fun DownloadableBooksSection(
@@ -76,9 +89,23 @@ fun DownloadableBooksSection(
     isLoading: Boolean,
     onConnectDrive: (UserBookRow) -> Unit,
     onConfirmDownload: (bookId: String) -> Unit,
+    progressPercentByBook: Map<String, Float> = emptyMap(),
 ) {
     var pendingDownloadBook by remember { mutableStateOf<UserBookRow?>(null) }
+    var detailBook by remember { mutableStateOf<UserBookRow?>(null) }
     var showAllSheet by remember { mutableStateOf(false) }
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    var previousDownloadStates by remember { mutableStateOf(downloadStateMap) }
+    LaunchedEffect(downloadStateMap) {
+        val completed =
+            downloadStateMap.any { (id, state) ->
+                state is DownloadState.Success && previousDownloadStates[id] is DownloadState.Downloading
+            }
+        if (completed) {
+            uiSoundPlayer.play(UiSound.MILESTONE)
+        }
+        previousDownloadStates = downloadStateMap
+    }
     if (isLoading && books.isEmpty()) {
         Column(
             modifier = Modifier.padding(top = 20.dp, bottom = 12.dp),
@@ -105,6 +132,7 @@ fun DownloadableBooksSection(
                     modifier = Modifier.animateItem().staggeredEnter(entrance, index),
                     book = row,
                     isDownloading = downloadStateMap[row.id] is DownloadState.Downloading,
+                    onClick = { detailBook = row },
                     onDownload = { if (isDriveAuthorized) pendingDownloadBook = row else onConnectDrive(row) },
                 )
             }
@@ -114,10 +142,28 @@ fun DownloadableBooksSection(
         DownloadableBooksSheet(
             books = books,
             downloadStateMap = downloadStateMap,
+            onOpenDetail = { row -> detailBook = row },
             onDownloadBook = { row ->
                 if (isDriveAuthorized) pendingDownloadBook = row else onConnectDrive(row)
             },
             onDismiss = { showAllSheet = false },
+        )
+    }
+    detailBook?.let { selected ->
+        val currentRow = books.firstOrNull { it.id == selected.id } ?: selected
+        CloudBookDetailSheet(
+            book = currentRow,
+            downloadState = downloadStateMap[currentRow.id] ?: DownloadState.Idle,
+            syncedProgressPercent = progressPercentByBook[currentRow.id],
+            onDownload = {
+                if (isDriveAuthorized) {
+                    onConfirmDownload(currentRow.id)
+                } else {
+                    detailBook = null
+                    onConnectDrive(currentRow)
+                }
+            },
+            onDismiss = { detailBook = null },
         )
     }
     pendingDownloadBook?.let { book ->
@@ -200,10 +246,15 @@ private fun DownloadableHeader(
 private fun DownloadableBooksSheet(
     books: List<UserBookRow>,
     downloadStateMap: Map<String, DownloadState>,
+    onOpenDetail: (UserBookRow) -> Unit,
     onDownloadBook: (UserBookRow) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    LaunchedEffect(Unit) {
+        uiSoundPlayer.play(UiSound.SHEET)
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var searchQuery by remember { mutableStateOf("") }
     val filteredBooks =
@@ -299,6 +350,7 @@ private fun DownloadableBooksSheet(
                         DownloadableBookCard(
                             book = row,
                             isDownloading = downloadStateMap[row.id] is DownloadState.Downloading,
+                            onClick = { onOpenDetail(row) },
                             onDownload = { onDownloadBook(row) },
                             fillWidth = true,
                         )
@@ -342,6 +394,7 @@ private fun DownloadableLoadingCard() {
 private fun DownloadableBookCard(
     book: UserBookRow,
     isDownloading: Boolean,
+    onClick: () -> Unit,
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = false,
@@ -349,53 +402,331 @@ private fun DownloadableBookCard(
     val colors = nexoColors
     val coverShape = RoundedCornerShape(12.dp)
     Column(modifier = if (fillWidth) modifier.fillMaxWidth() else modifier.width(DownloadableCardWidth)) {
-        Box {
-            CoverThumbnail(
-                coverPath = book.coverUrl,
-                contentDescription = stringResource(R.string.library_cover_content_description),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(2f / 3f)
-                        .clip(coverShape)
-                        .border(1.dp, colors.borderSubtle, coverShape),
-            )
-            book.fileSize?.takeIf { it > 0 }?.let { bytes ->
-                Text(
-                    text = formatFileSize(bytes),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .pressScaleClickable(shape = coverShape, onClick = onClick)
+                    .semantics { role = Role.Button },
+        ) {
+            Box {
+                CoverThumbnail(
+                    coverPath = book.coverUrl,
+                    contentDescription = stringResource(R.string.library_cover_content_description),
                     modifier =
                         Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                            .clip(coverShape)
+                            .border(1.dp, colors.borderSubtle, coverShape),
                 )
+                book.fileSize?.takeIf { it > 0 }?.let { bytes ->
+                    Text(
+                        text = formatFileSize(bytes),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = book.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                minLines = 2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = book.author ?: stringResource(R.string.library_author_unknown),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = book.title,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.textPrimary,
-            minLines = 2,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+        DownloadPill(isDownloading = isDownloading, onDownload = onDownload)
+    }
+}
+
+/**
+ * Remote/cloud book detail modal sheet opened from "Available from other
+ * devices". Shows cover, title, author, format badge, synced progress (when
+ * available), remote availability chip, and the single primary download CTA —
+ * with no local-file-only actions.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CloudBookDetailSheet(
+    book: UserBookRow,
+    downloadState: DownloadState,
+    syncedProgressPercent: Float?,
+    onDownload: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    LaunchedEffect(book.id) {
+        uiSoundPlayer.play(UiSound.SHEET)
+    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coverShape = RoundedCornerShape(12.dp)
+    val formatLabel =
+        book.format
+            .trim()
+            .uppercase()
+            .ifEmpty { "EPUB" }
+    val normalizedProgress = syncedProgressPercent?.coerceIn(0f, 100f)?.takeIf { it > 0f }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                CoverThumbnail(
+                    coverPath = book.coverUrl,
+                    contentDescription = stringResource(R.string.library_cover_content_description),
+                    modifier =
+                        Modifier
+                            .width(CloudDetailCoverWidth)
+                            .aspectRatio(2f / 3f)
+                            .clip(coverShape)
+                            .border(1.dp, colors.borderSubtle, coverShape),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CloudAvailabilityChip()
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = book.author?.takeIf { it.isNotBlank() } ?: stringResource(R.string.library_author_unknown),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CloudMetadataPill(label = formatLabel)
+                        book.fileSize?.takeIf { it > 0L }?.let { bytes ->
+                            CloudMetadataPill(label = formatFileSize(bytes))
+                        }
+                        book.totalPages?.takeIf { it > 0 }?.let { pages ->
+                            CloudMetadataPill(label = stringResource(R.string.cloud_book_pages, pages))
+                        }
+                        book.language?.trim()?.takeIf { it.isNotEmpty() }?.let { lang ->
+                            CloudMetadataPill(label = lang.uppercase())
+                        }
+                    }
+                }
+            }
+
+            if (normalizedProgress != null) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.cloud_book_synced_progress),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.textSecondary,
+                        )
+                        Text(
+                            text = stringResource(R.string.cloud_book_progress_percent, normalizedProgress.roundToInt()),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accentOrange,
+                        )
+                    }
+                    NexoProgressBar(
+                        progress = (normalizedProgress / 100f).coerceIn(0f, 1f),
+                        showPercentage = false,
+                    )
+                }
+            }
+
+            if (!book.description.isNullOrBlank()) {
+                BookSynopsis(text = book.description, fadeColor = colors.surface)
+            }
+
+            NexoDivider()
+
+            CloudDetailDownloadCta(
+                downloadState = downloadState,
+                onDownload = onDownload,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CloudAvailabilityChip() {
+    val colors = nexoColors
+    Row(
+        modifier =
+            Modifier
+                .clip(CircleShape)
+                .background(colors.accentOrange.copy(alpha = 0.14f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(
+            imageVector = NexoIcons.CloudSync,
+            contentDescription = null,
+            tint = colors.accentOrange,
+            modifier = Modifier.size(14.dp),
         )
-        Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = book.author ?: stringResource(R.string.library_author_unknown),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.textSecondary,
+            text = stringResource(R.string.cloud_book_available_chip),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.accentOrange,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        DownloadPill(isDownloading = isDownloading, onDownload = onDownload)
+    }
+}
+
+@Composable
+private fun CloudMetadataPill(label: String) {
+    val colors = nexoColors
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Medium,
+        color = colors.textSecondary,
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(colors.surfaceVariant)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+@Composable
+private fun CloudDetailDownloadCta(
+    downloadState: DownloadState,
+    onDownload: () -> Unit,
+) {
+    val colors = nexoColors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (downloadState is DownloadState.Error) {
+            Text(
+                text = downloadState.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.errorSoft,
+            )
+        }
+        when (downloadState) {
+            DownloadState.Downloading -> {
+                NexoButton(
+                    onClick = {},
+                    enabled = false,
+                    variant = NexoButtonVariant.FILLED,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.onAccentOrange,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.book_downloading),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            is DownloadState.Success -> {
+                NexoButton(
+                    onClick = {},
+                    enabled = false,
+                    variant = NexoButtonVariant.FILLED,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = NexoIcons.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.cloud_book_downloaded),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            DownloadState.Idle, is DownloadState.Error -> {
+                NexoButton(
+                    onClick = onDownload,
+                    variant = NexoButtonVariant.FILLED,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = NexoIcons.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.cloud_book_download_to_device),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -454,6 +785,7 @@ private fun DownloadPill(
 }
 
 private val DownloadableCardWidth = 128.dp
+private val CloudDetailCoverWidth = 92.dp
 
 private const val BYTES_PER_MB = 1024.0 * 1024.0
 

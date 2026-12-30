@@ -26,6 +26,8 @@ import org.readium.r2.shared.publication.services.content.content
 import org.readium.r2.shared.publication.services.positions
 import org.readium.r2.shared.util.Url
 import org.readium.r2.shared.util.mediatype.MediaType
+import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Lightweight display metadata supplied by the reader to populate the
@@ -106,7 +108,10 @@ class ReadAloudManager(
     private var neuralFallbackNotified: Boolean = false
     private var audioFocusHandler: ReadAloudAudioFocusHandler? = null
 
+    private val activeRef = WeakReference(this)
+
     init {
+        activeInstances.add(activeRef)
         // Hook into existing SleepTimerManager: when the sleep timer finishes,
         // pause playback cleanly.
         scope.launch {
@@ -491,6 +496,7 @@ class ReadAloudManager(
     }
 
     fun onCleared() {
+        activeInstances.remove(activeRef)
         close()
         audioFocusHandler?.release()
         closeOwnedPdfPublication()
@@ -1162,5 +1168,25 @@ class ReadAloudManager(
 
         /** Soft translucent blue tint distinct from user annotation colors. */
         const val TTS_HIGHLIGHT_TINT: Int = 0x4D3B82F6
+
+        private val activeInstances = CopyOnWriteArrayList<WeakReference<ReadAloudManager>>()
+
+        /** True while any live [ReadAloudManager] instance is actively speaking. */
+        fun isAnyPlaying(): Boolean {
+            var playing = false
+            val stale = mutableListOf<WeakReference<ReadAloudManager>>()
+            for (ref in activeInstances) {
+                val instance = ref.get()
+                if (instance == null) {
+                    stale.add(ref)
+                } else if (instance.state.value.status == ReadAloudStatus.PLAYING) {
+                    playing = true
+                }
+            }
+            if (stale.isNotEmpty()) {
+                activeInstances.removeAll(stale)
+            }
+            return playing
+        }
     }
 }

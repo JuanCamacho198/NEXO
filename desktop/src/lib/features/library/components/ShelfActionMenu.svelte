@@ -260,7 +260,7 @@
   <button
     bind:this={triggerEl}
     type="button"
-    class="flex size-9 shrink-0 items-center justify-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) text-(--color-text-muted) transition-colors duration-(--duration-fast) ease-(--ease-smooth) hover:border-(--color-edge-strong) hover:text-(--color-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background)"
+    class="flex size-9 shrink-0 items-center justify-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) text-(--color-text-muted) transition-[transform,color,border-color] duration-(--duration-fast) ease-(--ease-out) hover:border-(--color-edge-strong) hover:text-(--color-primary) active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background)"
     aria-label={triggerLabel}
     aria-haspopup="menu"
     aria-expanded={isOpen}
@@ -296,7 +296,7 @@
           role="menuitem"
           tabindex="0"
           data-menu-item="true"
-          class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) hover:bg-(--color-surface-hover)"
+          class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--color-surface-hover) active:scale-[0.97]"
           onclick={() => {
             handleAction(onToggleFavorite);
           }}
@@ -311,7 +311,7 @@
             role="menuitem"
             tabindex="0"
             data-menu-item="true"
-            class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) hover:bg-(--color-surface-hover)"
+            class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--color-surface-hover) active:scale-[0.97]"
             onclick={() => {
               handleAction(onRead);
             }}
@@ -326,7 +326,7 @@
           role="menuitem"
           tabindex="0"
           data-menu-item="true"
-          class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) hover:bg-(--color-surface-hover)"
+          class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--color-surface-hover) active:scale-[0.97]"
           onclick={() => {
             handleAction(onEdit);
           }}
@@ -341,7 +341,7 @@
             role="menuitem"
             tabindex="0"
             data-menu-item="true"
-            class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) hover:bg-(--color-surface-hover)"
+            class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--color-surface-hover) active:scale-[0.97]"
             onclick={() => {
               handleAction(onViewDetails);
             }}
@@ -358,7 +358,7 @@
           role="menuitem"
           tabindex="0"
           data-menu-item="true"
-          class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-error) hover:bg-(--color-error-soft)"
+          class="inline-flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-(--color-error) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--color-error-soft) active:scale-[0.97]"
           onclick={() => {
             handleAction(onRemove);
           }}

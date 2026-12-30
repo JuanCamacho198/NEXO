@@ -25,6 +25,12 @@ export function listCatalogOnlyBooks(
       displayTitle: row.title.trim().length > 0 ? row.title : row.id,
       author: row.author,
       coverUrl: row.coverUrl,
+      ...(row.description ? { description: row.description } : {}),
+      ...(row.totalPages != null && row.totalPages > 0 ? { totalPages: row.totalPages } : {}),
+      ...(row.sourceDevice ? { sourceDevice: row.sourceDevice } : {}),
+      ...(row.progressPercentage != null ? { progressPercentage: row.progressPercentage } : {}),
+      ...(row.currentPage != null ? { currentPage: row.currentPage } : {}),
+      ...(row.progressUpdatedAt ? { progressUpdatedAt: row.progressUpdatedAt } : {}),
     });
   }
   return books;

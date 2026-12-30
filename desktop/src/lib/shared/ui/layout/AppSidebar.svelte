@@ -18,6 +18,7 @@
   import Moon from 'lucide-svelte/icons/moon';
   import Sun from 'lucide-svelte/icons/sun';
   import { theme, toggleTheme } from '$lib/shared/stores/theme';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import { authState } from '$lib/shared/stores/AuthState.svelte';
   import {
     profileSessionFromAuthState,
@@ -118,7 +119,7 @@
   {@const isActive = activeRoute === item.id}
   <Tooltip.Root>
     <Tooltip.Trigger
-      class={`group/nav relative flex w-full items-center rounded-full text-[15px] font-medium transition-[background-color,color] duration-(--duration-fast) ease-(--ease-smooth) ${focusRing} ${
+      class={`group/nav relative flex w-full items-center rounded-full text-[15px] font-medium transition-[background-color,color,transform] duration-(--duration-fast) ease-(--ease-out) active:scale-[0.97] ${focusRing} ${
         collapsed ? 'justify-center p-1' : 'gap-3 py-1 pr-3 pl-1'
       } ${
         isActive
@@ -130,12 +131,15 @@
         : t(item.messageKey)}
       aria-current={isActive ? 'page' : undefined}
       data-tour="nav-{item.id}"
-      onclick={item.action}
+      onclick={() => {
+        if (!isActive) playUiSound('tap');
+        item.action();
+      }}
     >
       <span
-        class={`relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors duration-(--duration-fast) ease-(--ease-smooth) ${
+        class={`relative flex size-9 shrink-0 items-center justify-center rounded-full transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out) ${
           isActive
-            ? 'bg-linear-to-br from-(--color-brand) to-(--color-brand-end) text-(--color-brand-mark-ink) shadow-[0_6px_16px_-6px_var(--color-brand-glow)]'
+            ? 'nav-icon-pop bg-linear-to-br from-(--color-brand) to-(--color-brand-end) text-(--color-brand-mark-ink) shadow-[0_6px_16px_-6px_var(--color-brand-glow)]'
             : 'text-(--color-text-muted) group-hover/nav:text-(--color-primary)'
         }`}
       >
@@ -445,3 +449,27 @@
 <NotificationArrivalAnnouncer {t} />
 <NotificationCenter bind:open={notificationOpen} {t} />
 <TorrentTransfersDrawer bind:open={transfersOpen} {t} />
+
+<style>
+  .nav-icon-pop {
+    animation: sidebar-nav-icon-pop 220ms var(--ease-bounce);
+  }
+
+  @keyframes sidebar-nav-icon-pop {
+    0% {
+      transform: scale(0.88);
+    }
+    55% {
+      transform: scale(1.08);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nav-icon-pop {
+      animation: none;
+    }
+  }
+</style>

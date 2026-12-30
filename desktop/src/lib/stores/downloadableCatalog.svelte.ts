@@ -49,6 +49,18 @@ export interface AvailableDriveBook {
   author?: string | null;
   /** Remote cover URL from the Supabase catalog metadata, when available. */
   coverUrl?: string | null;
+  /** Optional description from `user_books`, when available. */
+  description?: string | null;
+  /** Optional page count from `user_books`, when available. */
+  totalPages?: number | null;
+  /** Optional source device label from `user_books`, when available. */
+  sourceDevice?: string | null;
+  /** Optional synced reading progress percentage (0..100). */
+  progressPercentage?: number | null;
+  /** Optional synced current page. */
+  currentPage?: number | null;
+  /** Optional ISO timestamp of the synced reading progress. */
+  progressUpdatedAt?: string | null;
 }
 
 // ─── Port ───────────────────────────────────────────────────────────────
@@ -306,6 +318,16 @@ export async function loadAvailableFromDrive(): Promise<void> {
               : name.slice(0, name.lastIndexOf('.')),
           author: meta?.author ?? null,
           coverUrl: meta?.coverUrl ?? null,
+          ...(meta?.description ? { description: meta.description } : {}),
+          ...(meta?.totalPages != null && meta.totalPages > 0
+            ? { totalPages: meta.totalPages }
+            : {}),
+          ...(meta?.sourceDevice ? { sourceDevice: meta.sourceDevice } : {}),
+          ...(meta?.progressPercentage != null
+            ? { progressPercentage: meta.progressPercentage }
+            : {}),
+          ...(meta?.currentPage != null ? { currentPage: meta.currentPage } : {}),
+          ...(meta?.progressUpdatedAt ? { progressUpdatedAt: meta.progressUpdatedAt } : {}),
         });
       }
       downloadableBooks = available;

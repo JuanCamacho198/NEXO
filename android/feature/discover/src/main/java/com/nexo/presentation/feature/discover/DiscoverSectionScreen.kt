@@ -41,6 +41,8 @@ fun DiscoverSectionScreen(
     viewModel: DiscoverSectionViewModel,
     onBack: () -> Unit,
     backContentDescription: String = "",
+    formatBytes: (Long) -> String = { "$it B" },
+    onOpenAudiobook: (String) -> Unit = {},
 ) {
     val colors = nexoColors
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -155,6 +157,13 @@ fun DiscoverSectionScreen(
             onDownload = viewModel::startDownload,
             onCancelDownload = viewModel::cancelDownload,
             onDismiss = viewModel::dismissDetail,
+            formatBytes = formatBytes,
+            audiobookDownload = uiState.audiobookDownload,
+            ownedAudiobook = uiState.ownedAudiobook,
+            onStartAudiobookDownload = viewModel::startAudiobookDownload,
+            onCancelAudiobookDownload = viewModel::cancelAudiobookDownload,
+            onOpenAudiobook = onOpenAudiobook,
+            onListenAudiobookNow = { viewModel.listenNow(onOpenAudiobook) },
         )
     }
 }

@@ -2,6 +2,7 @@
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import { panelClass } from '$lib/shared/ui/emberStyles';
   import Download from 'lucide-svelte/icons/download';
   import FolderOpen from 'lucide-svelte/icons/folder-open';
@@ -73,14 +74,18 @@
 
   async function onMasterChange(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
-    await state.handleToggleEnabled(input.checked);
+    const requested = input.checked;
+    await state.handleToggleEnabled(requested);
     input.checked = state.enabled;
+    playUiSound(state.enabled ? 'tap' : 'toggleOff');
   }
 
   async function onAllowLanChange(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
-    await state.handleToggleAllowLan(input.checked);
+    const requested = input.checked;
+    await state.handleToggleAllowLan(requested);
     input.checked = state.allowLan;
+    playUiSound(state.allowLan ? 'tap' : 'toggleOff');
   }
 
   function onEngineChange(event: Event): void {

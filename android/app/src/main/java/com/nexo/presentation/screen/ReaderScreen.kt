@@ -34,7 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -71,6 +73,8 @@ import com.nexo.presentation.viewmodel.reader.ReaderEngine
 import com.nexo.presentation.viewmodel.reader.ReaderSelectionState
 import com.nexo.presentation.viewmodel.reader.cleanChapterTitle
 import com.nexo.presentation.viewmodel.reader.readerEngine
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.molecules.ReadingProgressBar
 import com.nexo.ui.components.molecules.reader.ReaderNoticeHost
 import com.nexo.ui.components.molecules.reader.ReaderNoticeVisuals
@@ -111,6 +115,8 @@ fun ReaderScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     val uiScope = rememberCoroutineScope()
 
     var showGoToPageDialog by remember { mutableStateOf(false) }
@@ -210,10 +216,12 @@ fun ReaderScreen(
     var highlightSaved by remember(selectedBookId) { mutableStateOf(false) }
     var quoteText by remember { mutableStateOf<String?>(null) }
     val selectionCallbacks =
-        remember(baseSelectionCallbacks) {
+        remember(baseSelectionCallbacks, haptics, uiSoundPlayer) {
             baseSelectionCallbacks.copy(
                 onColorSelected = {
                     highlightSaved = true
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    uiSoundPlayer.play(UiSound.BOOKMARK)
                     baseSelectionCallbacks.onColorSelected(it)
                 },
                 onShareQuote = {
@@ -430,6 +438,8 @@ fun ReaderScreen(
                     showBookmarksSheet = showBookmarksSheet,
                     onDismissBookmarksSheet = { showBookmarksSheet = false },
                     onAddBookmark = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        uiSoundPlayer.play(UiSound.BOOKMARK)
                         viewModel.createBookmarkFromCurrentPosition()
                         // Clear the header so the ribbon is seen dropping onto the page.
                         controlsVisible = false

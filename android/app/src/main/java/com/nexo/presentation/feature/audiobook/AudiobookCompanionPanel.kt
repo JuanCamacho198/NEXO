@@ -1,5 +1,11 @@
 package com.nexo.presentation.feature.audiobook
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -35,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +68,9 @@ import com.nexo.domain.model.AudiobookHighlightRange
 import com.nexo.domain.model.Book
 import com.nexo.domain.model.Bookmark
 import com.nexo.domain.model.Highlight
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
+import com.nexo.ui.motion.rememberAnimationsEnabled
 import com.nexo.ui.theme.nexoColors
 
 @Composable
@@ -409,6 +419,15 @@ internal fun FloatingAudioBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val animationsEnabled = rememberAnimationsEnabled()
+    var pendingPauseSound by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isPlaying) {
+        if (!state.isPlaying && pendingPauseSound) {
+            pendingPauseSound = false
+            uiSoundPlayer.play(UiSound.PAUSE)
+        }
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
@@ -454,7 +473,16 @@ internal fun FloatingAudioBar(
                 }
             }
             FilledIconButton(
-                onClick = controller::togglePlayPause,
+                onClick = {
+                    if (state.isPlaying) {
+                        pendingPauseSound = true
+                        controller.togglePlayPause()
+                    } else {
+                        pendingPauseSound = false
+                        uiSoundPlayer.play(UiSound.PLAY)
+                        controller.togglePlayPause()
+                    }
+                },
                 modifier = Modifier.size(44.dp),
                 shape = CircleShape,
                 colors =
@@ -463,13 +491,26 @@ internal fun FloatingAudioBar(
                         contentColor = colors.onAccentOrange,
                     ),
             ) {
-                Icon(
-                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription =
-                        stringResource(
-                            if (state.isPlaying) R.string.audiobook_player_pause else R.string.audiobook_player_play,
-                        ),
-                )
+                AnimatedContent(
+                    targetState = state.isPlaying,
+                    transitionSpec = {
+                        if (animationsEnabled) {
+                            (scaleIn(tween(160), initialScale = 0.85f) + fadeIn(tween(160)))
+                                .togetherWith(fadeOut(tween(120)))
+                        } else {
+                            fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                        }
+                    },
+                    label = "floatingPlayPauseIcon",
+                ) { playing ->
+                    Icon(
+                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription =
+                            stringResource(
+                                if (playing) R.string.audiobook_player_pause else R.string.audiobook_player_play,
+                            ),
+                    )
+                }
             }
             IconButton(onClick = controller::skipForward30s) {
                 Box(contentAlignment = Alignment.Center) {

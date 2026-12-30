@@ -56,6 +56,10 @@ export interface SupabaseUserBookRow {
   sourceAddonId?: string | null;
   sourceItemId?: string | null;
   isbn13?: string | null;
+  /** Optional synced reading progress when projected alongside the catalog row. */
+  progressPercentage?: number | null;
+  currentPage?: number | null;
+  progressUpdatedAt?: string | null;
 }
 export type CatalogChangeCallback = (row: SupabaseUserBookRow) => void;
 
@@ -455,6 +459,13 @@ export class SupabaseBookCatalogSync {
       sourceAddonId: row.source_addon_id != null ? String(row.source_addon_id) : null,
       sourceItemId: row.source_item_id != null ? String(row.source_item_id) : null,
       isbn13: row.isbn13 != null ? String(row.isbn13) : null,
+      ...(row.progress_percentage != null
+        ? { progressPercentage: Number(row.progress_percentage) }
+        : {}),
+      ...(row.current_page != null ? { currentPage: Number(row.current_page) } : {}),
+      ...(row.progress_updated_at != null
+        ? { progressUpdatedAt: String(row.progress_updated_at) }
+        : {}),
     };
   }
 }

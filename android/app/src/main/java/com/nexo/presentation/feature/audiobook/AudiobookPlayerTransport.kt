@@ -1,5 +1,11 @@
 package com.nexo.presentation.feature.audiobook
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,7 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexo.R
 import com.nexo.domain.model.Bookmark
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
+import com.nexo.ui.motion.rememberAnimationsEnabled
 import com.nexo.ui.theme.nexoColors
 
 @Composable
@@ -55,6 +67,15 @@ internal fun PrimaryTransportRow(
     compact: Boolean = false,
 ) {
     val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val animationsEnabled = rememberAnimationsEnabled()
+    var pendingPauseSound by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isPlaying) {
+        if (!state.isPlaying && pendingPauseSound) {
+            pendingPauseSound = false
+            uiSoundPlayer.play(UiSound.PAUSE)
+        }
+    }
     val playSize = if (compact) 52.dp else 72.dp
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -86,7 +107,16 @@ internal fun PrimaryTransportRow(
             }
         }
         FilledIconButton(
-            onClick = controller::togglePlayPause,
+            onClick = {
+                if (state.isPlaying) {
+                    pendingPauseSound = true
+                    controller.togglePlayPause()
+                } else {
+                    pendingPauseSound = false
+                    uiSoundPlayer.play(UiSound.PLAY)
+                    controller.togglePlayPause()
+                }
+            },
             modifier = Modifier.size(playSize),
             shape = CircleShape,
             colors =
@@ -95,14 +125,27 @@ internal fun PrimaryTransportRow(
                     contentColor = colors.onAccentOrange,
                 ),
         ) {
-            Icon(
-                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription =
-                    stringResource(
-                        if (state.isPlaying) R.string.audiobook_player_pause else R.string.audiobook_player_play,
-                    ),
-                modifier = Modifier.size(if (compact) 28.dp else 40.dp),
-            )
+            AnimatedContent(
+                targetState = state.isPlaying,
+                transitionSpec = {
+                    if (animationsEnabled) {
+                        (scaleIn(tween(160), initialScale = 0.85f) + fadeIn(tween(160)))
+                            .togetherWith(fadeOut(tween(120)))
+                    } else {
+                        fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                    }
+                },
+                label = "transportPlayPauseIcon",
+            ) { playing ->
+                Icon(
+                    imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription =
+                        stringResource(
+                            if (playing) R.string.audiobook_player_pause else R.string.audiobook_player_play,
+                        ),
+                    modifier = Modifier.size(if (compact) 28.dp else 40.dp),
+                )
+            }
         }
         IconButton(onClick = controller::skipForward30s) {
             Box(contentAlignment = Alignment.Center) {

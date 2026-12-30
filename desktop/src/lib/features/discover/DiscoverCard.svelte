@@ -39,7 +39,7 @@
   const showCover = $derived(book.coverUrl !== null && book.coverUrl !== '' && !coverFailed);
   const authors = $derived(book.authors.join(', '));
   const isAudiobook = $derived(book.mediaType === 'audiobook');
-  const audioMeta = $derived.by(() => {
+  const audiobookBadgeText = $derived.by(() => {
     if (!isAudiobook) return null;
     const parts: string[] = [];
     const seconds = audiobookDurationSeconds(book);
@@ -52,16 +52,20 @@
         }),
       );
     }
-    const narrators = (book.narrators ?? []).map((name) => name.trim()).filter(Boolean);
-    if (narrators.length > 0) {
-      parts.push(t('discover.audiobook.narratedBy', { narrators: narrators.join(', ') }));
-    }
-    return parts.length > 0 ? parts.join(' · ') : null;
+    return parts.length > 0 ? parts.join(' · ') : t('audiobook.formatLabel');
   });
+  const audioNarratorMeta = $derived.by(() => {
+    if (!isAudiobook) return null;
+    const narrators = (book.narrators ?? []).map((name) => name.trim()).filter(Boolean);
+    return narrators.length > 0
+      ? t('discover.audiobook.narratedBy', { narrators: narrators.join(', ') })
+      : null;
+  });
+  const langBadge = $derived(primaryBookLanguageBadge(book));
   const metaBadge = $derived.by(() => {
+    if (isAudiobook) return null;
     const parts: string[] = [];
-    const lang = primaryBookLanguageBadge(book);
-    if (lang) parts.push(lang);
+    if (langBadge) parts.push(langBadge);
     const fmt = primaryBookFormatLabel(book);
     if (fmt) parts.push(fmt);
     return parts.length > 0 ? parts.join(' · ') : null;
@@ -112,7 +116,23 @@
     >
       {providerLabel(book.provider)}
     </span>
-    {#if metaBadge}
+    {#if isAudiobook && langBadge}
+      <span
+        data-testid="discover-card-lang-badge"
+        class="absolute top-2 right-2 rounded-full border border-(--color-edge) bg-(--color-horizon-fade)/85 px-1.5 py-0.5 text-micro font-medium uppercase tracking-[0.08em] text-(--color-secondary) backdrop-blur-sm"
+      >
+        {langBadge}
+      </span>
+    {/if}
+    {#if audiobookBadgeText}
+      <span
+        data-testid="discover-card-audiobook-badge"
+        class="absolute bottom-2 left-2 inline-flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-full border border-(--color-brand)/40 bg-(--color-horizon-fade)/90 px-2 py-0.5 text-micro font-semibold text-(--color-brand-text) backdrop-blur-sm"
+      >
+        <Headphones class="size-3 shrink-0" aria-hidden="true" />
+        <span class="truncate">{audiobookBadgeText}</span>
+      </span>
+    {:else if metaBadge}
       <span
         data-testid="discover-card-meta-badge"
         class="absolute right-2 bottom-2 rounded-full border border-(--color-edge) bg-(--color-horizon-fade)/85 px-2 py-0.5 text-micro font-medium uppercase tracking-[0.08em] text-(--color-secondary) backdrop-blur-sm"
@@ -128,13 +148,12 @@
     <p class="mt-0.5 truncate text-xs text-(--color-text-muted)">
       {authors}
     </p>
-    {#if audioMeta}
+    {#if audioNarratorMeta}
       <p
         data-testid="discover-card-audio-meta"
-        class="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-(--color-brand-text)"
+        class="mt-1 truncate text-xs text-(--color-text-muted)"
       >
-        <Headphones class="size-3.5 shrink-0" aria-hidden="true" />
-        <span class="truncate">{audioMeta}</span>
+        {audioNarratorMeta}
       </p>
     {/if}
   </div>

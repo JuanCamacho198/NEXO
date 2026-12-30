@@ -9,10 +9,12 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.nexo.R
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.discover.DiscoverRailState
+import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.presentation.feature.discover.DiscoverScreen
@@ -45,6 +47,8 @@ fun NavGraphBuilder.discoverGraph(
     activeUser: ActiveUserProvider,
     topBarIdentity: TopBarIdentity = TopBarIdentity(),
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
+    audiobookDownloader: AudiobookDownloader? = null,
+    libraryRepository: LibraryRepository? = null,
 ) {
     composable(
         route = NexoDestination.Discover.route,
@@ -78,18 +82,20 @@ fun NavGraphBuilder.discoverGraph(
                 navController.navigate(audiobookPlayerRoute(audiobookId)) { launchSingleTop = true }
             },
             onOpenSection = { rail: DiscoverRailState.Loaded, sectionTitle: String ->
+                val isTopicOrFeatured = rail.topicTerm != null || rail.sort != null
                 navController.navigate(
                     DiscoverSectionRoute(
                         sectionTitle = sectionTitle,
                         sort = rail.sort.orEmpty(),
-                        // A topic shelf keeps its `?topic=` selector; only a plain
-                        // per-source rail carries a free-text term.
-                        sourceId = if (rail.topicTerm != null) "" else rail.sourceId.orEmpty(),
-                        term = if (rail.topicTerm != null) "" else rail.topicTerm.orEmpty(),
+                        // A topic or featured shelf owns its selector exclusively;
+                        // only a plain per-source rail carries sourceId + optional searchTerm.
+                        sourceId = if (isTopicOrFeatured) "" else rail.sourceId.orEmpty(),
+                        term = if (isTopicOrFeatured) "" else rail.searchTerm.orEmpty(),
                         topicTerm = rail.topicTerm.orEmpty(),
                         language =
-                            discoverViewModel.uiState.value.filters.language.iso639_1
-                                .orEmpty(),
+                            rail.railLanguage
+                                ?: discoverViewModel.uiState.value.filters.language.iso639_1
+                                    .orEmpty(),
                     ),
                 )
             },
@@ -121,12 +127,18 @@ fun NavGraphBuilder.discoverGraph(
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                 activeUser = activeUser,
                 initialLanguage = initialLanguage,
+                audiobookDownloader = audiobookDownloader,
+                libraryRepository = libraryRepository,
             )
         DiscoverSectionScreen(
             contentPadding = contentPadding,
             viewModel = sectionViewModel,
             onBack = { navController.popBackStack() },
             backContentDescription = stringResource(R.string.discover_back),
+            formatBytes = ::formatFileSize,
+            onOpenAudiobook = { audiobookId ->
+                navController.navigate(audiobookPlayerRoute(audiobookId)) { launchSingleTop = true }
+            },
         )
     }
 }

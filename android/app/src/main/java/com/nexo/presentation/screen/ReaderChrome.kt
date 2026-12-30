@@ -5,7 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,9 +49,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -61,6 +68,7 @@ import com.nexo.domain.model.extractSourceDomain
 import com.nexo.domain.model.safeHttpsUrlOrNull
 import com.nexo.presentation.viewmodel.reader.BookChapter
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.rememberAnimationsEnabled
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.tour.TourTargetIds
 import com.nexo.ui.tour.tourTarget
@@ -326,11 +334,37 @@ fun ReaderHeader(
                 buttonSize = buttonSize,
                 modifier = Modifier.tourTarget(TourTargetIds.READER_BOOKMARK),
                 animatedIcon = {
+                    val animationsEnabled = rememberAnimationsEnabled()
+                    val haptics = LocalHapticFeedback.current
+                    val dropOffsetPx = with(LocalDensity.current) { 3.dp.toPx() }
+                    val ribbonDrop = remember { Animatable(0f) }
+                    val wasBookmarked = remember { booleanArrayOf(isPageBookmarked) }
+                    LaunchedEffect(isPageBookmarked) {
+                        val previous = wasBookmarked[0]
+                        wasBookmarked[0] = isPageBookmarked
+                        if (!previous && isPageBookmarked) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (animationsEnabled) {
+                                ribbonDrop.snapTo(0f)
+                                ribbonDrop.animateTo(dropOffsetPx, tween(90, easing = FastOutSlowInEasing))
+                                ribbonDrop.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 500f))
+                            }
+                        }
+                    }
                     AnimatedContent(
                         targetState = isPageBookmarked,
                         transitionSpec = {
-                            (fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.6f))
-                                .togetherWith(fadeOut(tween(120)))
+                            if (animationsEnabled) {
+                                (
+                                    fadeIn(tween(150)) +
+                                        scaleIn(
+                                            animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                                            initialScale = 0.85f,
+                                        )
+                                ).togetherWith(fadeOut(tween(120)))
+                            } else {
+                                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                            }
                         },
                         label = "pageBookmarked",
                     ) { bookmarked ->
@@ -338,7 +372,10 @@ fun ReaderHeader(
                             imageVector = if (bookmarked) NexoIcons.ReaderBookmarkFilled else NexoIcons.ReaderBookmark,
                             contentDescription = stringResource(R.string.reader_bookmarks_title),
                             tint = if (bookmarked) RIBBON_ORANGE else HEADER_FG,
-                            modifier = Modifier.size(HEADER_ICON_SIZE),
+                            modifier =
+                                Modifier
+                                    .size(HEADER_ICON_SIZE)
+                                    .graphicsLayer { translationY = ribbonDrop.value },
                         )
                     }
                 },

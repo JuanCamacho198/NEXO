@@ -7,6 +7,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import com.nexo.data.audiobook.AudiobookBackgroundDownloader
 import com.nexo.data.audiobook.AudiobookDownloadState
 import com.nexo.domain.model.CatalogBook
 import kotlinx.coroutines.flow.Flow
@@ -14,17 +15,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 
 /** App-side seam over WorkManager for background audiobook downloads. */
-interface AudiobookBackgroundDownloadManager {
-    fun enqueue(
-        userId: String,
-        catalogBook: CatalogBook,
-    )
-
-    /** Reactive state for one catalog book's unique download work. */
-    fun observe(catalogBookId: String): Flow<AudiobookDownloadState>
-
-    fun cancel(catalogBookId: String)
-}
+interface AudiobookBackgroundDownloadManager : AudiobookBackgroundDownloader
 
 internal class WorkManagerAudiobookDownloadManager(
     private val context: Context,

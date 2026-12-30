@@ -95,6 +95,10 @@ import com.nexo.presentation.screen.readium.evictRestoredReadiumNavigatorFragmen
 import com.nexo.presentation.screen.readium.installReadiumDummyFragmentFactories
 import com.nexo.presentation.viewmodel.AuthViewModel
 import com.nexo.presentation.viewmodel.HomeViewModel
+import com.nexo.presentation.viewmodel.reader.tts.ReadAloudManager
+import com.nexo.ui.audio.AndroidUiSoundPlayer
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSoundPlayer
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.tour.LocalShowToursAgain
 import com.nexo.ui.tour.LocalTourTargets
@@ -209,6 +213,8 @@ class MainActivity : AppCompatActivity() {
 
     @Inject lateinit var customOpdsDataSource: CustomOpdsDataSource
 
+    private var uiSoundPlayer: UiSoundPlayer? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // Must run BEFORE super.onCreate: the FragmentManager restores saved
         // navigator fragments inside super.onCreate (attachController) and needs
@@ -283,6 +289,16 @@ class MainActivity : AppCompatActivity() {
         // hit this path too. The dismiss-once check lives in FeedbackPersistence.
         maybeShowFeedbackSheet()
 
+        val soundPlayer =
+            AndroidUiSoundPlayer(
+                context = applicationContext,
+                isMediaPlaying = {
+                    audiobookPlayerController.state.value.isPlaying || ReadAloudManager.isAnyPlaying()
+                },
+                scope = lifecycleScope,
+            )
+        uiSoundPlayer = soundPlayer
+
         setContent {
             val appThemePrefs = remember { AppThemePreferences(this@MainActivity) }
             var appThemeMode by remember { mutableStateOf(appThemePrefs.load()) }
@@ -327,6 +343,7 @@ class MainActivity : AppCompatActivity() {
                     CompositionLocalProvider(
                         LocalTourTargets provides tourTargets,
                         LocalShowToursAgain provides showToursAgain,
+                        LocalUiSoundPlayer provides soundPlayer,
                     ) {
                         NexoNavHost(
                             installDeepLinkController = installDeepLinkController,
@@ -566,6 +583,12 @@ class MainActivity : AppCompatActivity() {
             return
         }
         super.onActionModeStarted(mode)
+    }
+
+    override fun onDestroy() {
+        uiSoundPlayer?.release()
+        uiSoundPlayer = null
+        super.onDestroy()
     }
 
     override fun onActionModeFinished(mode: ActionMode) {

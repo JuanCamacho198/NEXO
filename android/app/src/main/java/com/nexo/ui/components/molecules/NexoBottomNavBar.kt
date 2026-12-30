@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import com.nexo.R
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.screen.NavTags
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoDimens
 import com.nexo.ui.theme.NexoTheme
@@ -105,6 +107,7 @@ fun NexoBottomNavBar(
     tabModifier: (route: String) -> Modifier = { Modifier },
 ) {
     val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pillColor = nexoColors.accentOrange.copy(alpha = PillAlpha)
     val pillStrokeColor = nexoColors.accentOrange.copy(alpha = PillStrokeAlpha)
@@ -172,7 +175,10 @@ fun NexoBottomNavBar(
                     isSelected = isSelected,
                     modifier = Modifier.weight(1f).testTag(navTag).then(tabModifier(dest.route)),
                     onClick = {
-                        if (!isSelected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (!isSelected) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            uiSoundPlayer.play(UiSound.TAP)
+                        }
                         onTabSelected(dest.route)
                     },
                 )

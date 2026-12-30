@@ -194,6 +194,8 @@
     <string name="settings_pref_language">Idioma</string>
     <string name="settings_pref_notifications">Notificaciones</string>
     <string name="settings_pref_theme">Tema</string>
+    <string name="settings_pref_ui_sounds">Sonidos de interfaz</string>
+    <string name="settings_pref_ui_sounds_subtitle">Clics y tonos táctiles sutiles</string>
     <string name="settings_privacy_collected">Recopilamos: informes de fallos, tiempos de rendimiento agrupados y versión/plataforma de la app (vía Sentry).</string>
     <string name="settings_privacy_never">Nunca recopilamos: contenido de libros, títulos, resaltados ni tus búsquedas.</string>
     <string name="settings_privacy_title">Privacidad y telemetría</string>

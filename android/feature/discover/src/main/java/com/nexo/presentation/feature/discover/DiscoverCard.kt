@@ -3,6 +3,7 @@ package com.nexo.presentation.feature.discover
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +68,7 @@ internal fun DiscoverBookCover(
     letterSize: TextUnit = 32.sp,
     surface: String = "grid",
     author: String? = null,
+    overlay: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val colors = nexoColors
     var coverFailed by remember(coverUrl) { mutableStateOf(false) }
@@ -103,8 +105,55 @@ internal fun DiscoverBookCover(
         } else {
             TypographicCover(title = title, author = author, letterSize = letterSize)
         }
+        overlay?.invoke(this)
     }
 }
+
+/**
+ * Discrete headphones + formatted duration pill (`6h 20m` / `45m`) overlaid on
+ * audiobook covers so readers distinguish audiobooks from ebooks at a glance.
+ */
+@Composable
+internal fun AudiobookCoverBadge(
+    book: CatalogBook,
+    modifier: Modifier = Modifier,
+) {
+    if (book.mediaType != CatalogMediaType.AUDIOBOOK) return
+    val durationMs = remember(book.tracks, book.durationSeconds) { book.totalDurationMs() }
+    val label =
+        if (durationMs > 0L) {
+            formatAudiobookDuration(durationMs)
+        } else {
+            stringResource(R.string.discover_audiobook_badge_fallback)
+        }
+    Row(
+        modifier =
+            modifier
+                .padding(6.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(AUDIOBOOK_BADGE_SCRIM)
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Headphones,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(11.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private val AUDIOBOOK_BADGE_SCRIM = Color(0xBF141414)
 
 /** Warm paper-white backdrop behind loaded covers so transparent PNG illustrations stay legible in dark mode. */
 private val COVER_PAPER_BACKGROUND = Color(0xFFF7F5F0)
@@ -213,6 +262,12 @@ fun DiscoverCard(
                 Modifier
                     .fillMaxWidth()
                     .height(GRID_COVER_HEIGHT),
+            overlay = {
+                AudiobookCoverBadge(
+                    book = book,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
+            },
         )
         Text(
             text = book.title,

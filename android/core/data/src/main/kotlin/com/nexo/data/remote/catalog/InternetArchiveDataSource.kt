@@ -131,6 +131,7 @@ data class InternetArchiveFileDto(
     val size: JsonElement? = null,
     val artist: JsonElement? = null,
     val album: JsonElement? = null,
+    @SerialName("private") val isPrivate: JsonElement? = null,
 )
 
 /** Builds the Lucene query used against `archive.org/advancedsearch.php`. */

@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.nexoColors
 
@@ -230,12 +232,20 @@ fun NexoSettingsSwitchRow(
     accent: Color = nexoColors.accentOrange,
 ) {
     val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     Row(
         modifier =
             Modifier
                 .settingsRowPadding()
-                .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-                .padding(horizontal = RowHorizontalPadding, vertical = 10.dp),
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = { next ->
+                        uiSoundPlayer.play(if (next) UiSound.TAP else UiSound.TOGGLE_OFF)
+                        onCheckedChange(next)
+                    },
+                ).padding(horizontal = RowHorizontalPadding, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {

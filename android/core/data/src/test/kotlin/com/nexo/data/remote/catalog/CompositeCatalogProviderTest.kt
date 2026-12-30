@@ -271,4 +271,31 @@ class CompositeCatalogProviderTest {
             assertEquals(1, gutendex.topicCalls)
             assertEquals(0, ia.searchCalls.size)
         }
+
+    @Test fun getDetails_routesArchiveAudiobookPrefixToInternetArchiveProvider() =
+        runTest {
+            val detailBody =
+                """
+                {
+                  "metadata": {
+                    "identifier": "odyssey_audio",
+                    "title": "The Odyssey",
+                    "creator": "Homer",
+                    "language": "English"
+                  },
+                  "files": [
+                    {"name": "01.mp3", "format": "VBR MP3", "title": "Chapter 1", "track": "1", "length": "5:00", "size": "1000"}
+                  ]
+                }
+                """.trimIndent()
+            val transport = FakeCatalogHttpTransport(handler = { CatalogHttpResponse(200, detailBody) })
+            val iaAudio = InternetArchiveCatalogProvider(InternetArchiveDataSource(transport))
+            val composite = CompositeCatalogProvider(listOf(iaAudio))
+
+            val detail = composite.getDetails("archive:odyssey_audio")
+
+            assertEquals("archive:odyssey_audio", detail.id)
+            assertEquals(BUILTIN_INTERNET_ARCHIVE, detail.provider)
+            assertEquals(1, detail.tracks.size)
+        }
 }
