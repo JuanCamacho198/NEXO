@@ -1,19 +1,20 @@
 <script lang="ts">
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import ArrowRight from 'lucide-svelte/icons/arrow-right';
-  import { railGrid } from '$lib/shared/ui/emberStyles';
   import type { CatalogBook } from '$lib/shared/services/catalog';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { DiscoverRailState } from './DiscoverRailsDomainState.svelte';
+  import { deduplicateCatalogBooksByTitle } from './discoverRailRanking';
   import { deriveVisibleRailCount } from './railPlan';
   import DiscoverCard from './DiscoverCard.svelte';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
   /**
-   * Per-rail renderer: owns its Loaded grid (with the "Ver todo" affordance).
-   * `Loading`, `Hidden`, `Error`, and a chip filter that matched nothing render
-   * no section at all — no skeleton or heading ever flashes and disappears.
+   * Per-rail renderer: owns its Loaded single-row grid (with the "Ver todo"
+   * affordance). `Loading`, `Hidden`, `Error`, and a filter that matched
+   * nothing render no section at all — no skeleton or heading ever flashes and
+   * disappears.
    */
   let {
     title,
@@ -27,7 +28,7 @@
   }: {
     title: string;
     state: DiscoverRailState;
-    /** Already chip-filtered books; used only while the rail is `Loaded`. */
+    /** Already filtered books; used only while the rail is `Loaded`. */
     books?: CatalogBook[];
     /**
      * False for a rail with no pageable query (the fixed-source shelves), so the
@@ -53,19 +54,42 @@
   $effect(() => {
     const element = sectionEl;
     if (!element || typeof ResizeObserver === 'undefined') return;
+    let frameId: number | null = null;
+    const scheduleWidthUpdate = (nextWidth: number): void => {
+      if (typeof requestAnimationFrame !== 'function') {
+        railWidth = nextWidth;
+        return;
+      }
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => {
+        frameId = null;
+        if (railWidth !== nextWidth) {
+          railWidth = nextWidth;
+        }
+      });
+    };
     const observer = new ResizeObserver((entries) => {
-      railWidth = entries[0]?.contentRect.width ?? element.clientWidth;
+      const nextWidth = entries[0]?.contentRect.width ?? element.clientWidth;
+      scheduleWidthUpdate(nextWidth);
     });
     observer.observe(element);
     railWidth = element.clientWidth;
-    return () => observer.disconnect();
+    return () => {
+      if (frameId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frameId);
+      }
+      observer.disconnect();
+    };
   });
 
   /**
-   * One filled row at any width.
+   * Single horizontal row at any width: `visibleCount` drives both the slice
+   * and `grid-template-columns: repeat(visibleCount, minmax(0, 1fr))`, so a
+   * card can never spill onto a second row when the sidebar collapses/expands.
    */
+  const dedupedBooks = $derived(deduplicateCatalogBooksByTitle(books));
   const visibleCount = $derived(deriveVisibleRailCount(railWidth));
-  const visible = $derived(books.slice(0, visibleCount));
+  const visible = $derived(dedupedBooks.slice(0, visibleCount));
 </script>
 
 {#if railState.kind === 'Loaded' && visible.length > 0}
@@ -79,7 +103,11 @@
         </Button>
       {/if}
     </div>
-    <div class={railGrid}>
+    <div
+      data-testid="discover-rail-grid"
+      class="grid gap-3"
+      style:grid-template-columns={`repeat(${visibleCount}, minmax(0, 1fr))`}
+    >
       {#each visible as book (book.id)}
         <DiscoverCard {book} {onOpen} {onPrefetch} {t} />
       {/each}

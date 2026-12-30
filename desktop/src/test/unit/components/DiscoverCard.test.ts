@@ -2,7 +2,12 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import DiscoverCard from '$lib/features/discover/DiscoverCard.svelte';
-import { BUILTIN_GUTENDEX, BUILTIN_LIBRIVOX, type CatalogBook } from '$lib/shared/services/catalog';
+import {
+  BUILTIN_GUTENDEX,
+  BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_LIBRIVOX,
+  type CatalogBook,
+} from '$lib/shared/services/catalog';
 import type { MessageKey } from '$lib/shared/i18n/messages.en';
 import { messagesEs } from '$lib/shared/i18n/messages.es';
 
@@ -86,5 +91,29 @@ describe('DiscoverCard — audiobook badge', () => {
 
     expect(screen.queryByTestId('discover-card-audiobook-badge')).toBeNull();
     expect(screen.getByTestId('discover-card-meta-badge')).toHaveTextContent('EN · EPUB');
+  });
+
+  it('renders a compact single-line provider badge on covers (short "Archive" with full tooltip)', () => {
+    const archiveAudio: CatalogBook = {
+      id: 'archive:quijote',
+      provider: BUILTIN_INTERNET_ARCHIVE,
+      mediaType: 'audiobook',
+      title: 'Don Quijote',
+      authors: ['Cervantes'],
+      coverUrl: 'https://archive.org/services/img/quijote',
+      languages: ['es'],
+      subjects: [],
+      downloadUrl: null,
+      durationSeconds: 7200,
+    };
+
+    render(DiscoverCard, { props: { book: archiveAudio, onOpen: vi.fn(), t: tEs } });
+
+    const providerBadge = screen.getByTestId('discover-card-provider-badge');
+    expect(providerBadge).toHaveTextContent('Archive');
+    expect(providerBadge).toHaveAttribute('title', 'Internet Archive');
+    expect(providerBadge.className).toContain('whitespace-nowrap');
+    expect(providerBadge.className).toContain('truncate');
+    expect(providerBadge.className).toContain('text-[10px]');
   });
 });

@@ -33,7 +33,7 @@ class NotificationStoreTest {
 
         override suspend fun save(notification: Notification) {
             saved += notification
-            _items.value = (_items.value + notification).distinctBy { it.id }
+            _items.value = _items.value.filterNot { it.id == notification.id } + notification
             _unread.value = _items.value.count { it.readAt == null }
         }
 
@@ -161,5 +161,72 @@ class NotificationStoreTest {
             assertFalse(second.accepted)
             assertEquals(PolicyRejection.DUPLICATE, second.reason)
             assertEquals(1, history.saved.size)
+        }
+
+    @Test
+    fun `raw technical exceptions and stack traces are filtered out before reaching tray or surfaces`() =
+        runTest {
+            val history = FakeHistory()
+            foreground.set(true)
+            val store = store(history)
+
+            val rawDrafts =
+                listOf(
+                    importDraft.copy(i18nParams = mapOf("p1" to "IllegalStateException: database closed")),
+                    importDraft.copy(i18nParams = mapOf("p1" to "Exception: unexpected EOF")),
+                    importDraft.copy(
+                        i18nParams =
+                            mapOf(
+                                "p1" to
+                                    "java.lang.NullPointerException: boom\n\tat com.nexo.data.SyncWorker.run(SyncWorker.kt:42)",
+                            ),
+                    ),
+                    importDraft.copy(i18nParams = mapOf("p1" to "TypeError: Cannot read properties of undefined")),
+                )
+
+            for (draft in rawDrafts) {
+                val resolution = store.emit(draft)
+                assertFalse(resolution.accepted)
+                assertEquals(PolicyRejection.FILTERED, resolution.reason)
+            }
+
+            assertTrue(history.saved.isEmpty())
+            assertTrue(toastQueue.isEmpty())
+            assertTrue(osQueue.isEmpty())
+        }
+
+    @Test
+    fun `identical notifications within 30s dedup window refresh timestamp without stacking duplicates`() =
+        runTest {
+            val history = FakeHistory()
+            foreground.set(true)
+            var clock = 10_000L
+            val store = store(history, now = { clock })
+
+            val first = store.emit(importDraft)
+            assertTrue(first.accepted)
+            assertEquals(1, history.items.value.size)
+            assertEquals(1, toastQueue.size)
+
+            // Same notification 10s later (inside 30s window): collapsed, timestamp refreshed.
+            clock = 20_000L
+            val duplicate = store.emit(importDraft)
+            assertFalse(duplicate.accepted)
+            assertEquals(PolicyRejection.DUPLICATE, duplicate.reason)
+            assertEquals(1, history.items.value.size)
+            assertEquals(
+                20_000L,
+                history.items.value
+                    .single()
+                    .createdAt,
+            )
+            assertEquals(1, toastQueue.size)
+
+            // Same notification 31s after refresh (outside 30s window): accepted as a new entry.
+            clock = 51_000L
+            val afterWindow = store.emit(importDraft)
+            assertTrue(afterWindow.accepted)
+            assertEquals(2, history.items.value.size)
+            assertEquals(2, toastQueue.size)
         }
 }

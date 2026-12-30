@@ -166,6 +166,28 @@ data class DiscoverUiState(
     val activeFilterCount: Int
         get() = filters.activeCount + if (sourceFilter is DiscoverSourceFilter.Source) 1 else 0
 
+    /**
+     * Active filters owned by the collapsible filter bar (excludes the primary
+     * top media-type pills so switching between All / Books / Audiobooks does
+     * not badge or auto-expand the Filters panel).
+     */
+    val panelFilterCount: Int
+        get() {
+            var count = 0
+            if (filters.language != DiscoverLanguageFilter.ALL) count++
+            if (sourceFilter is DiscoverSourceFilter.Source) count++
+            if (filters.downloadableOnly) count++
+            if (filters.mediaType != DiscoverMediaTypeFilter.AUDIOBOOKS &&
+                filters.format != DiscoverFormatFilter.ALL
+            ) {
+                count++
+            }
+            if (status != DiscoverStatus.IDLE && filters.sort != DiscoverSortOrder.RELEVANCE) {
+                count++
+            }
+            return count
+        }
+
     /** True when any filter (language, source, downloadableOnly, format, or sort) is active. */
     val hasActiveFilters: Boolean
         get() = activeFilterCount > 0
@@ -285,6 +307,26 @@ internal fun matchesDiscoverSourceFilter(
     } else {
         providerId == filterSourceId
     }
+
+/**
+ * Strict language match used by language-scoped audiobook rails (such as
+ * "Audiolibros en tu idioma"): unlike lenient addon matching, books with no
+ * declared language or a different language are rejected.
+ */
+internal fun CatalogBook.matchesStrictLanguage(languageCode: String?): Boolean {
+    val filter = DiscoverLanguageFilter.fromCode(languageCode)
+    if (filter == DiscoverLanguageFilter.ALL) return true
+    if (languages.isEmpty()) return false
+    return languages.any { raw ->
+        val normalized =
+            raw
+                .trim()
+                .lowercase()
+                .substringBefore('-')
+                .substringBefore('_')
+        normalized == filter.iso639_1 || normalized == filter.iso639_2
+    }
+}
 
 /** Rails carry no source/client filter of their own, so narrowing is a presentation concern. */
 private fun DiscoverRailState.narrowTo(
@@ -1743,9 +1785,14 @@ class DiscoverViewModel(
         try {
             val language = _uiState.value.filters.language.iso639_1
             val rawResult = fetchRailResult(spec, language)
+            val strictAudiobookLang = spec.railLanguage ?: language
             val result =
                 if (spec.isAudiobookRail) {
-                    val audiobooks = rawResult.results.filter { it.isAudiobook() }
+                    val audiobooks =
+                        rawResult.results.filter { book ->
+                            book.isAudiobook() &&
+                                (strictAudiobookLang == null || book.matchesStrictLanguage(strictAudiobookLang))
+                        }
                     PagedResult(
                         results = audiobooks,
                         nexoPage = rawResult.nexoPage,
@@ -1776,11 +1823,20 @@ class DiscoverViewModel(
                         preferredLang = effectivePreferredLanguage(),
                         ownedSourceIds = ownedSourceIds.value,
                     )
+                val effectiveSourceId =
+                    if (spec is RailSpec.AudiobookInLanguage &&
+                        rankedBooks.isNotEmpty() &&
+                        rankedBooks.all { it.provider == BUILTIN_INTERNET_ARCHIVE }
+                    ) {
+                        BUILTIN_INTERNET_ARCHIVE
+                    } else {
+                        spec.sourceId
+                    }
                 CatalogRailLog.loaded(spec.railLogId, spec.railLogSource, spec.railLogTerm, rankedBooks.size)
                 DiscoverRailState.Loaded(
                     sectionTitleRes = spec.sectionTitleRes,
                     sort = spec.sort?.name,
-                    sourceId = spec.sourceId,
+                    sourceId = effectiveSourceId,
                     books = rankedBooks,
                     totalCount = result.totalCount,
                     topicTerm = spec.topicTerm,
@@ -1801,6 +1857,51 @@ class DiscoverViewModel(
             DiscoverRailState.Error(codeOf(err), spec.sourceId ?: BUILTIN_GUTENDEX)
         }
 
+    private suspend fun fetchAudiobookInLanguage(targetLanguage: String): PagedResult {
+        var librivoxError: Throwable? = null
+        val librivoxStrict =
+            try {
+                catalogProvider
+                    .searchSource(
+                        sourceId = BUILTIN_LIBRIVOX,
+                        query = "",
+                        page = 1,
+                        language = targetLanguage,
+                        sort = DiscoverSortOrder.RELEVANCE,
+                    ).results
+                    .filter { it.isAudiobook() && it.matchesStrictLanguage(targetLanguage) }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Throwable) {
+                librivoxError = err
+                emptyList()
+            }
+        if (librivoxStrict.size >= MIN_RAIL_COVERS) {
+            return PagedResult(librivoxStrict, null, librivoxStrict.size)
+        }
+        val archiveStrict =
+            try {
+                catalogProvider
+                    .searchSource(
+                        sourceId = BUILTIN_INTERNET_ARCHIVE,
+                        query = "",
+                        page = 1,
+                        language = targetLanguage,
+                        sort = DiscoverSortOrder.POPULAR,
+                    ).results
+                    .filter { it.isAudiobook() && it.matchesStrictLanguage(targetLanguage) }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        val merged = (librivoxStrict + archiveStrict).distinctBy { it.id }
+        if (merged.isEmpty() && librivoxError != null) {
+            throw librivoxError
+        }
+        return PagedResult(merged, null, merged.size)
+    }
+
     private suspend fun fetchRailResult(
         spec: RailSpec,
         language: String?,
@@ -1810,14 +1911,7 @@ class DiscoverViewModel(
             // passed to `search` answer 6 books against 3 530 from `topic`.
             is RailSpec.Topic -> catalogProvider.topic(spec.topicTerm, page = 1, language = language)
             is RailSpec.Popular -> catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1, language = language)
-            is RailSpec.AudiobookInLanguage ->
-                catalogProvider.searchSource(
-                    sourceId = BUILTIN_LIBRIVOX,
-                    query = "",
-                    page = 1,
-                    language = spec.targetLanguage,
-                    sort = DiscoverSortOrder.RELEVANCE,
-                )
+            is RailSpec.AudiobookInLanguage -> fetchAudiobookInLanguage(spec.targetLanguage)
             is RailSpec.AudiobookClassics ->
                 catalogProvider.searchSource(
                     sourceId = BUILTIN_LIBRIVOX,

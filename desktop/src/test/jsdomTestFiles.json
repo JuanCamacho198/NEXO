@@ -25,6 +25,7 @@
     "src/test/unit/components/DictionaryView.test.ts",
     "src/test/unit/components/DiscoverCard.test.ts",
     "src/test/unit/components/DiscoverFilterBar.test.ts",
+    "src/test/unit/components/DiscoverHeader.test.ts",
     "src/test/unit/components/DiscoverHero.test.ts",
     "src/test/unit/components/DropMenu.test.ts",
     "src/test/unit/components/Dropdown.test.ts",

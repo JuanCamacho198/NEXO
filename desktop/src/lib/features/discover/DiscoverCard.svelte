@@ -12,7 +12,7 @@
     audiobookDurationSeconds,
     formatAudioDuration,
   } from '$lib/shared/books/audiobookFormat';
-  import { providerLabel } from './discoverProviderLabel';
+  import { cardProviderLabel, providerLabel } from './discoverProviderLabel';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -112,9 +112,13 @@
       </div>
     {/if}
     <span
-      class="absolute top-2 left-2 rounded-full border border-(--color-edge) bg-(--color-horizon-fade)/85 px-2 py-0.5 text-micro font-semibold uppercase tracking-[0.12em] text-(--color-secondary) backdrop-blur-sm"
+      data-testid="discover-card-provider-badge"
+      title={providerLabel(book.provider)}
+      class="absolute top-2 left-2 {isAudiobook && langBadge
+        ? 'max-w-[calc(100%-3.5rem)]'
+        : 'max-w-[calc(100%-1rem)]'} truncate rounded-full border border-(--color-edge) bg-(--color-horizon-fade)/85 px-2 py-0.5 text-[10px] leading-tight font-semibold whitespace-nowrap uppercase tracking-[0.08em] text-(--color-secondary) backdrop-blur-sm"
     >
-      {providerLabel(book.provider)}
+      {cardProviderLabel(book.provider)}
     </span>
     {#if isAudiobook && langBadge}
       <span

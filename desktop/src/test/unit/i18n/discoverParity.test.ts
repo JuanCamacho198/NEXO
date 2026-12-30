@@ -82,6 +82,14 @@ describe('discover i18n EN+ES parity (PR4)', () => {
       'discover.railScope.back',
       'discover.railScope.singlePage',
       'discover.sourceFilter.all',
+      'discover.filtersToggle',
+      'discover.filtersToggleCount',
+      'discover.detailTitleBook',
+      'discover.detailTitleAudiobook',
+      'discover.audiobook.showAllChapters',
+      'discover.audiobook.showLessChapters',
+      'discover.audiobook.downloadingPct',
+      'discover.audiobook.chaptersShort',
       'discover.filter.barAria',
       'discover.filter.languageLabel',
       'discover.filter.languageAll',
@@ -116,6 +124,10 @@ describe('discover i18n EN+ES parity (PR4)', () => {
     expect(messagesEn['discover.railScope.back']).toBeTruthy();
     expect(messagesEs['discover.sourceFilter.all']).toBeTruthy();
     expect(messagesEn['discover.sourceFilter.all']).toBeTruthy();
+    expect(messagesEn['discover.filtersToggle']).toBe('Filters');
+    expect(messagesEs['discover.filtersToggle']).toBe('Filtros');
+    expect(messagesEn['discover.filtersToggleCount']).toContain('{{count}}');
+    expect(messagesEs['discover.filtersToggleCount']).toContain('{{count}}');
     expect(messagesEs['discover.railScope.singlePage']).toContain('{{count}}');
     expect(messagesEn['discover.railScope.singlePage']).toContain('{{count}}');
     expect(messagesEn['discover.inLibrary']).toBe('Already in your library');

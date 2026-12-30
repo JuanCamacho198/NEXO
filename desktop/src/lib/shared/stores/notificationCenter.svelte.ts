@@ -32,9 +32,12 @@ import type {
 import type { MessageKey } from '$lib/shared/i18n';
 import {
   notificationPolicy,
+  defaultCategory,
+  defaultInterruption,
   type PolicyResolution,
   type PolicySnapshot,
 } from '$lib/shared/services/notificationPolicy';
+import { isRawTechnicalErrorText } from '$lib/shared/utils/errorHygiene';
 import { getCachedNotificationPreferences } from '$lib/shared/services/notificationPreferences';
 import { applyNotificationRetention } from '$lib/shared/services/notificationRetention';
 import {
@@ -53,6 +56,9 @@ export const MAX_NOTIFICATIONS = 50;
 
 /** Nudge rate-limit records are pruned past this window. */
 const NUDGE_LOG_TTL_MS = 48 * 60 * 60 * 1000;
+
+/** Identical tray notifications within this window refresh timestamp instead of stacking. */
+export const NOTIFICATION_DEDUP_WINDOW_MS = 30_000;
 
 // ─── Persistence seam ─────────────────────────────────────────────────
 
@@ -157,8 +163,77 @@ function snapshotFor(now: number): PolicySnapshot {
  * asynchronously on disk, and dispatched exactly once to its
  * policy-allowed surfaces (toast/OS; the tray is the stored entry itself).
  */
+function stableParamsKey(params?: NotificationI18nParams): string {
+  if (!params) return '';
+  return Object.keys(params)
+    .sort()
+    .map((key) => `${key}=${String(params[key] ?? '')}`)
+    .join('&');
+}
+
+function draftFingerprint(draft: {
+  source: NotificationSource;
+  severity: Severity;
+  i18nKey: MessageKey;
+  dedupKey?: string;
+  i18nParams?: NotificationI18nParams;
+}): string {
+  return `${draft.source}::${draft.severity}::${draft.i18nKey}::${draft.dedupKey ?? ''}::${stableParamsKey(draft.i18nParams)}`;
+}
+
+function containsRawTechnicalError(params?: NotificationI18nParams): boolean {
+  if (!params) return false;
+  for (const field of ['detail', 'message', 'error', 'reason'] as const) {
+    const val = params[field];
+    if (typeof val === 'string' && isRawTechnicalErrorText(val)) return true;
+  }
+  return false;
+}
+
 export function notify(draft: NotifyDraft, context: NotifyContext = {}): NotifyOutcome {
   const now = context.now ?? Date.now();
+  const category = draft.category ?? defaultCategory(draft.source);
+  const interruption =
+    draft.interruption ?? defaultInterruption(draft.source, draft.severity, category);
+
+  // Never pollute the user Notification Center with raw JS/browser technical exceptions.
+  if (containsRawTechnicalError(draft.i18nParams)) {
+    return {
+      notification: null,
+      resolution: {
+        accepted: false,
+        reason: 'filtered',
+        category,
+        interruption,
+        delivery: { tray: false, toast: false, os: false },
+      },
+    };
+  }
+
+  // Collapse identical notifications arriving within the short dedup window by
+  // refreshing the existing entry's timestamp instead of stacking duplicates.
+  const fingerprint = draftFingerprint(draft);
+  for (let i = notifications.length - 1; i >= 0; i -= 1) {
+    const existing = notifications[i]!;
+    if (
+      draftFingerprint(existing) === fingerprint &&
+      Math.abs(now - existing.createdAt) < NOTIFICATION_DEDUP_WINDOW_MS
+    ) {
+      existing.createdAt = now;
+      persistNotification(existing, now);
+      return {
+        notification: null,
+        resolution: {
+          accepted: false,
+          reason: 'duplicate',
+          category: existing.category,
+          interruption: existing.interruption,
+          delivery: { tray: false, toast: false, os: false },
+        },
+      };
+    }
+  }
+
   const resolution = notificationPolicy({
     source: draft.source,
     severity: draft.severity,

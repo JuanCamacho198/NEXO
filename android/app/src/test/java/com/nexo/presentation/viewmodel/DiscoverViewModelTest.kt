@@ -1708,7 +1708,7 @@ class DiscoverViewModelTest {
                         }
                     },
                 )
-            val vm = DiscoverViewModel(provider)
+            val vm = DiscoverViewModel(provider, initialLanguage = DiscoverLanguageFilter.EN)
             advanceUntilIdle()
 
             vm.setMediaTypeFilter(DiscoverMediaTypeFilter.AUDIOBOOKS)
@@ -3215,7 +3215,7 @@ class DiscoverViewModelTest {
                         }
                     },
                 )
-            val vm = DiscoverViewModel(audioProvider)
+            val vm = DiscoverViewModel(audioProvider, initialLanguage = DiscoverLanguageFilter.EN)
             advanceUntilIdle()
 
             val allVisible =
@@ -3342,6 +3342,112 @@ class DiscoverViewModelTest {
                 vm.uiState.value.visibleBooks
                     .map { it.id },
             )
+        }
+
+    @Test
+    fun audiobookInYourLanguageRail_strictlyFiltersByActiveLanguageAndRejectsDeFrEn() =
+        runTest {
+            val esBook =
+                audiobookCatalogBook().copy(
+                    id = "librivox:es1",
+                    title = "Cuentos en Español",
+                    languages = listOf("es"),
+                )
+            val deBook =
+                audiobookCatalogBook().copy(
+                    id = "librivox:de1",
+                    title = "Faust",
+                    languages = listOf("de"),
+                )
+            val frBook =
+                audiobookCatalogBook().copy(
+                    id = "librivox:fr1",
+                    title = "Les Miserables",
+                    languages = listOf("fr"),
+                )
+            val enBook =
+                audiobookCatalogBook().copy(
+                    id = "librivox:en1",
+                    title = "Moby Dick",
+                    languages = listOf("en"),
+                )
+            val unlabeledBook =
+                audiobookCatalogBook().copy(
+                    id = "librivox:none",
+                    title = "Unlabeled Audio",
+                    languages = emptyList(),
+                )
+            val iaEsBook =
+                audiobookCatalogBook().copy(
+                    id = "archive:es_ia_1",
+                    provider = BUILTIN_INTERNET_ARCHIVE,
+                    title = "Don Quijote Audio",
+                    languages = listOf("es"),
+                )
+            val provider =
+                FakeRailProvider(
+                    extraSourceResults = { sourceId ->
+                        when (sourceId) {
+                            BUILTIN_LIBRIVOX ->
+                                PagedResult(listOf(esBook, deBook, frBook, enBook, unlabeledBook), null, 5)
+                            BUILTIN_INTERNET_ARCHIVE ->
+                                PagedResult(listOf(iaEsBook, deBook.copy(id = "archive:de_ia", provider = BUILTIN_INTERNET_ARCHIVE)), null, 2)
+                            else -> PagedResult(emptyList(), null, 0)
+                        }
+                    },
+                )
+            val vm = DiscoverViewModel(provider, initialLanguage = DiscoverLanguageFilter.ES)
+            advanceUntilIdle()
+
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.AUDIOBOOKS)
+            advanceUntilIdle()
+
+            val inLanguageRail =
+                vm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+                    .first { it.sectionTitleRes == FeatureR.string.discover_rail_audiobook_in_your_language }
+            assertEquals(listOf("librivox:es1", "archive:es_ia_1"), inLanguageRail.books.map { it.id })
+            assertTrue(inLanguageRail.books.all { "es" in it.languages })
+
+            vm.setLanguageFilter(DiscoverLanguageFilter.EN)
+            advanceUntilIdle()
+
+            val englishRail =
+                vm.uiState.value.visibleRails
+                    .filterIsInstance<DiscoverRailState.Loaded>()
+                    .first { it.sectionTitleRes == FeatureR.string.discover_rail_audiobook_in_your_language }
+            assertEquals(listOf("librivox:en1"), englishRail.books.map { it.id })
+            assertTrue(englishRail.books.all { "en" in it.languages })
+        }
+
+    @Test
+    fun panelFilterCount_excludesTopMediaTabsAndCountsCollapsibleFiltersOnly() =
+        runTest {
+            val provider = FakeCatalogProvider()
+            val vm = DiscoverViewModel(provider)
+            advanceUntilIdle()
+
+            assertEquals(0, vm.uiState.value.panelFilterCount)
+
+            // Switching primary media tabs must NOT increment the Filters toggle badge.
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.BOOKS)
+            assertEquals(0, vm.uiState.value.panelFilterCount)
+
+            vm.setLanguageFilter(DiscoverLanguageFilter.ES)
+            assertEquals(1, vm.uiState.value.panelFilterCount)
+
+            vm.toggleDownloadableOnly()
+            assertEquals(2, vm.uiState.value.panelFilterCount)
+
+            vm.setFormatFilter(DiscoverFormatFilter.EPUB)
+            assertEquals(3, vm.uiState.value.panelFilterCount)
+
+            // Switching to Audiobooks hides ebook format filter from panel count.
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.AUDIOBOOKS)
+            assertEquals(2, vm.uiState.value.panelFilterCount)
+
+            vm.clearFilters()
+            assertEquals(0, vm.uiState.value.panelFilterCount)
         }
 
     private companion object {

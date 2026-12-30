@@ -113,7 +113,7 @@ export interface DeliveryDecision {
   os: boolean;
 }
 
-export type PolicyRejection = 'duplicate' | 'nudge-daily-cap';
+export type PolicyRejection = 'duplicate' | 'nudge-daily-cap' | 'filtered';
 
 export interface PolicyResolution {
   accepted: boolean;

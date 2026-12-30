@@ -255,6 +255,30 @@ describe('LibriVox normalization helpers', () => {
       'librivox:250',
     ]);
   });
+
+  it('strictly filters out foreign-language records post-response when a language filter is active', async () => {
+    const mixedPayload = JSON.stringify({
+      books: [
+        { id: '1', title: 'English Book', language: 'English', totaltimesecs: 3600 },
+        { id: '2', title: 'Don Quijote', language: 'Spanish', totaltimesecs: 7200 },
+        { id: '3', title: 'Faust', language: 'German', totaltimesecs: 5400 },
+        { id: '4', title: 'Les Misérables', language: 'French', totaltimesecs: 9000 },
+        { id: '5', title: 'Dutch Tales', language: 'Dutch', totaltimesecs: 4000 },
+        { id: '6', title: 'La Regenta', language: 'Spanish', totaltimesecs: 6000 },
+      ],
+    });
+    const fetchFn = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        text: async () => mixedPayload,
+      }) as unknown as Response) as unknown as typeof fetch;
+
+    const ds = new LibriVoxDataSource(fetchFn);
+    const spanish = await ds.featured(1, 24, { language: 'es', sort: 'newest' });
+    expect(spanish.books.map((b) => b.id)).toEqual(['librivox:6', 'librivox:2']);
+    expect(spanish.books.every((b) => b.languages.includes('es'))).toBe(true);
+  });
 });
 
 describe('LibriVoxCatalogProvider routing', () => {

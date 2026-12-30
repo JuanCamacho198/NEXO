@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Download, X } from 'lucide-svelte';
+  import Download from 'lucide-svelte/icons/download';
+  import X from 'lucide-svelte/icons/x';
   import { i18n } from '$lib/shared/i18n';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import Button from '$lib/shared/ui/forms/Button.svelte';

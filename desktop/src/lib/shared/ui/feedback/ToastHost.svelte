@@ -30,7 +30,7 @@
       message={toast.message}
       visible={true}
       stacked
-      onDismiss={() => dismiss(toast.id)}
+      onDismiss={() => dismiss(toast.id, { preserveCooldown: true })}
     >
       {#snippet action()}
         {#if toast.action}

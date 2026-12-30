@@ -3,6 +3,7 @@ package com.nexo.presentation.notification
 import androidx.annotation.StringRes
 import com.nexo.R
 import com.nexo.domain.event.UiEvent
+import com.nexo.domain.notification.NotificationErrorHygiene
 import com.nexo.domain.notification.ToastRequest
 import com.nexo.domain.notification.ToastSink
 import com.nexo.domain.notification.ToastType
@@ -15,19 +16,47 @@ import com.nexo.domain.notification.ToastType
  * so the domain layer keeps storing keys, never resolved strings; re-rendering a
  * history row (or the toast) after a language switch uses the same lookup.
  *
- * Toast visual type is carried in the event message prefix-free — the app's
- * toast primitives are text-only, so [ToastType] is currently informational
- * only and a later surface can consume it without a domain change.
+ * Guards user-facing toasts with raw technical-error hygiene and a short
+ * deduplication window ([TOAST_DEDUP_WINDOW_MS]) matching Desktop's toast queue.
  */
 class UiEventToastSink(
     private val emit: (UiEvent) -> Unit,
     private val resolveMessage: (ToastRequest) -> String,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : ToastSink {
+    private val recentToasts = mutableMapOf<String, Long>()
+
     override fun push(request: ToastRequest) {
-        emit(UiEvent.ShowToast(resolveMessage(request)))
+        if (NotificationErrorHygiene.containsRawTechnicalError(request.i18nParams)) return
+        val message = resolveMessage(request).trim()
+        if (message.isEmpty()) return
+        if (request.type == ToastType.ERROR && NotificationErrorHygiene.isRawTechnicalErrorText(message)) {
+            return
+        }
+
+        val timestamp = now()
+        val dedupKey = "${request.type.name}::$message"
+        val isDuplicate =
+            synchronized(recentToasts) {
+                recentToasts.entries.removeAll { (_, seenAt) -> timestamp - seenAt >= TOAST_DEDUP_WINDOW_MS }
+                val previous = recentToasts[dedupKey]
+                if (previous != null && timestamp - previous < TOAST_DEDUP_WINDOW_MS) {
+                    recentToasts[dedupKey] = timestamp
+                    true
+                } else {
+                    recentToasts[dedupKey] = timestamp
+                    false
+                }
+            }
+        if (isDuplicate) return
+
+        emit(UiEvent.ShowToast(message))
     }
 
     companion object {
+        /** Identical toasts within this window refresh their cooldown instead of stacking. */
+        const val TOAST_DEDUP_WINDOW_MS: Long = 30_000L
+
         /**
          * Key -> string resource. Shared with [AndroidOsNotifier] so the toast
          * and the OS banner render the same message. Unknown keys degrade to

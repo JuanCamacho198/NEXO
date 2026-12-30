@@ -20,6 +20,7 @@ import {
   buildRailSpecs,
   DISCOVER_RAIL_FETCH_LIMIT,
   filterAudiobookRailCovers,
+  filterBooksByStrictLanguage,
   loadRail,
   railMediaTypeOf,
   railSourceOf,
@@ -201,6 +202,8 @@ export class DiscoverRailsDomainState {
   private generation = 0;
   /** Guards rapid `rotateTopics()` clicks from overwriting a newer topic pair. */
   private topicGeneration = 0;
+  /** Guards an in-flight language-rail fetch when the app locale changes before settle. */
+  private languageRailGeneration = 0;
   /**
    * Automatic retries consumed per rail index. Bounded by
    * `AUTO_RETRY_DELAYS_MS.length`, reset on `Loaded` and on a manual retry.
@@ -355,14 +358,15 @@ export class DiscoverRailsDomainState {
   setAppLanguage(language: CatalogLanguageCode): void {
     if (this.appLanguage === language) return;
     this.appLanguage = language;
-    if (!this.settled || this.railFilters?.language) return;
+    if ((!this.settled && this.inFlight === null) || this.railFilters?.language) return;
     const generation = this.generation;
+    const langGen = (this.languageRailGeneration += 1);
     this.specs.forEach((spec, index) => {
       if (spec.kind === 'audiobook' && spec.audiobookKind === 'language') {
         this.clearAutoRetry(index);
         this.retryAttempts[index] = 0;
         this.rails[index] = { kind: 'Loading' };
-        void this.loadInto(index, spec, generation);
+        void this.loadInto(index, spec, generation, langGen);
       }
     });
   }
@@ -437,10 +441,13 @@ export class DiscoverRailsDomainState {
     this.failedGroups = [];
     const generation = (this.generation += 1);
     this.topicGeneration += 1;
+    const langGen = (this.languageRailGeneration += 1);
     // Every rail is in flight immediately; awaiting them one by one lets
     // `refreshRails` settle the whole set without gating any publish on the
     // slowest rail (no all-settled publish).
-    const pending = this.specs.map((spec, index) => this.loadInto(index, spec, generation));
+    const pending = this.specs.map((spec, index) =>
+      this.loadInto(index, spec, generation, langGen),
+    );
     for (const rail of pending) await rail;
     if (generation !== this.generation) return;
     this.settled = true;
@@ -556,6 +563,11 @@ export class DiscoverRailsDomainState {
           ? this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1, scopeFilters)
           : this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1);
       let page = await withDeadline(request, this.timeoutMs);
+      const strictLang = this.railFilters?.language ?? scope.languageOverride ?? null;
+      if (strictLang && scope.languageOverride) {
+        const filtered = filterBooksByStrictLanguage(page.results, strictLang);
+        page = { ...page, results: filtered };
+      }
       if (
         !scope.topic &&
         page.results.length === 0 &&
@@ -572,8 +584,14 @@ export class DiscoverRailsDomainState {
               )
             : this.provider.searchSource(scope.fallbackSourceId, scope.term, this.scopePage + 1);
         const fallbackPage = await withDeadline(fallbackRequest, this.timeoutMs).catch(() => null);
-        if (fallbackPage && fallbackPage.results.length > 0) {
-          page = fallbackPage;
+        if (fallbackPage) {
+          const fallbackResults =
+            strictLang && scope.languageOverride
+              ? filterBooksByStrictLanguage(fallbackPage.results, strictLang)
+              : fallbackPage.results;
+          if (fallbackResults.length > 0) {
+            page = { ...fallbackPage, results: fallbackResults };
+          }
         }
       }
       if (this.scope !== scope) return;
@@ -604,9 +622,21 @@ export class DiscoverRailsDomainState {
   }
 
   /** Resolve one rail and publish it in place; a stale generation never writes. */
-  private async loadInto(index: number, spec: DiscoverRailSpec, generation: number): Promise<void> {
+  private async loadInto(
+    index: number,
+    spec: DiscoverRailSpec,
+    generation: number,
+    langGen: number = this.languageRailGeneration,
+  ): Promise<void> {
     const settled = await this.loadOne(spec);
     if (generation !== this.generation) return;
+    if (
+      spec.kind === 'audiobook' &&
+      spec.audiobookKind === 'language' &&
+      langGen !== this.languageRailGeneration
+    ) {
+      return;
+    }
     this.rails[index] = settled;
     this.afterSettle(index, settled);
   }
@@ -727,8 +757,12 @@ export class DiscoverRailsDomainState {
       const bounded = boundRailPage(page, DISCOVER_RAIL_FETCH_LIMIT);
       // Audiobook rails keep only entries with covers for clean visual shelves;
       // eBook rails keep coverless entries (rendered as typographic text cards).
-      const results =
+      let results =
         spec.kind === 'audiobook' ? filterAudiobookRailCovers(bounded.results) : bounded.results;
+      if (spec.kind === 'audiobook' && spec.audiobookKind === 'language') {
+        const targetLanguage = this.railFilters?.language ?? this.appLanguage;
+        results = filterBooksByStrictLanguage(results, targetLanguage);
+      }
       if (results.length === 0) {
         // Say WHY the shelf disappears: an empty page is not an exception, and
         // without this line a hidden rail is indistinguishable from a failure.

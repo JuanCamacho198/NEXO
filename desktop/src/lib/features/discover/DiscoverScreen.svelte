@@ -1,13 +1,15 @@
 <script lang="ts">
+  import { cubicOut } from 'svelte/easing';
+  import { slide } from 'svelte/transition';
   import BookOpen from 'lucide-svelte/icons/book-open';
   import Headphones from 'lucide-svelte/icons/headphones';
   import Shuffle from 'lucide-svelte/icons/shuffle';
+  import SlidersHorizontal from 'lucide-svelte/icons/sliders-horizontal';
   import Button from '$lib/shared/ui/forms/Button.svelte';
-  import FilterChip from '$lib/shared/ui/forms/FilterChip.svelte';
   import { coverGrid, focusRing, railGrid } from '$lib/shared/ui/emberStyles';
   import { playUiSound } from '$lib/shared/audio/uiSounds';
   import { i18n } from '$lib/shared/i18n';
-  import { discoverState, filterBooksByChip } from './DiscoverDomainState.svelte';
+  import { ALL_SOURCES, discoverState } from './DiscoverDomainState.svelte';
   import { discoverErrorKey } from './discoverErrorCopy';
   import {
     DISCOVER_RAIL_LIMIT,
@@ -69,8 +71,9 @@
    * never issues a second `listSources()`.
    */
   let sources = $state<CatalogSourceInfo[]>([]);
-  /** Selected trending chip; filters loaded rails client-side only (no catalog call). */
-  let selectedChip = $state<string | null>(null);
+  /** Collapsible technical filter bar state (collapsed by default during idle browse). */
+  let filtersExpanded = $state(false);
+  let prevAutoExpandFilters = false;
 
   /**
    * Library row holding the open catalog detail, if any. A row with no usable
@@ -214,8 +217,7 @@
     discoverState.rails.map((rail, index) => {
       const spec = discoverState.railsState.specs[index]!;
       if (rail.kind !== 'Loaded') return { index, spec, state: rail, books: [] as CatalogBook[] };
-      const chipFiltered = filterBooksByChip(rail.books, selectedChip);
-      const filtered = discoverState.applyClientFilters(chipFiltered);
+      const filtered = discoverState.applyClientFilters(rail.books);
       if (filtered.length === 0) {
         return { index, spec, state: { kind: 'Hidden' } as DiscoverRailState, books: [] };
       }
@@ -234,9 +236,34 @@
 
   const filteredSearchBooks = $derived(discoverState.applyClientFilters(discoverState.books));
 
-  const totalActiveFilters = $derived(
-    discoverState.activeFilterCount + (selectedChip !== null ? 1 : 0),
-  );
+  const totalActiveFilters = $derived(discoverState.activeFilterCount);
+
+  /** Active filters owned by the collapsible filter panel (excludes the top media tabs). */
+  const panelFilterCount = $derived.by(() => {
+    let count = 0;
+    if (discoverState.languageFilter !== 'all') count += 1;
+    if (discoverState.selectedSource !== ALL_SOURCES) count += 1;
+    if (discoverState.downloadableOnly) count += 1;
+    if (discoverState.mediaFilter !== 'audiobook' && discoverState.formatFilter !== 'all') {
+      count += 1;
+    }
+    if ((searchActive || scopeView !== null) && discoverState.sortOrder !== 'relevance') {
+      count += 1;
+    }
+    return count;
+  });
+
+  const shouldAutoExpandFilters = $derived(searchActive || panelFilterCount > 0);
+
+  $effect(() => {
+    const trigger = shouldAutoExpandFilters;
+    if (trigger && !prevAutoExpandFilters) {
+      filtersExpanded = true;
+    } else if (!trigger && prevAutoExpandFilters) {
+      filtersExpanded = false;
+    }
+    prevAutoExpandFilters = trigger;
+  });
 
   const activeMediaRails = $derived(
     discoverState.rails.filter((_, idx) => {
@@ -293,7 +320,9 @@
         term: spec.term ?? '',
         titleKey: spec.titleKey,
         sourceId: spec.sourceId,
-        ...(spec.audiobookKind === 'topic' ? { fallbackSourceId: BUILTIN_INTERNET_ARCHIVE } : {}),
+        ...(spec.audiobookKind === 'topic' || spec.audiobookKind === 'language'
+          ? { fallbackSourceId: BUILTIN_INTERNET_ARCHIVE }
+          : {}),
         ...(spec.audiobookKind === 'language' ? { languageOverride: appLang } : {}),
       });
     }
@@ -307,6 +336,23 @@
       sourceId: BUILTIN_GUTENDEX,
       topic: true,
     });
+  }
+
+  function toggleTopicGenre(entry: TopicRailEntry): void {
+    playUiSound('pill');
+    if (discoverState.railsState.scope?.term === entry.term) {
+      discoverState.closeRailScope();
+      return;
+    }
+    openTopicGenre(entry);
+  }
+
+  function shuffleTopics(): void {
+    playUiSound('pill');
+    if (discoverState.railsState.scope !== null) {
+      discoverState.closeRailScope();
+    }
+    void discoverState.rotateTopics();
   }
 
   function railHasScope(spec: DiscoverRailSpec): boolean {
@@ -331,8 +377,14 @@
     !discoverState.isOnline && discoverState.rails.every((rail) => rail.kind !== 'Loaded'),
   );
 
+  const showGenreBar = $derived(
+    discoverState.mediaFilter !== 'audiobook' &&
+      !resultsBranchActive &&
+      !showOffline &&
+      !allRailsFailed,
+  );
+
   function clearAllFilters(): void {
-    selectedChip = null;
     discoverState.clearFilters();
   }
 
@@ -352,70 +404,150 @@
   Flow layout (`h-auto`, no `overflow-y-auto`): the AppRouter `#main-content`
   is the single scroller for the rail page; titlebar/sidebar stay fixed.
 -->
-<section aria-labelledby="discover-heading" class="flex h-auto flex-col gap-6">
-  <DiscoverHero
-    {t}
-    {sourceCount}
-    isOnline={discoverState.isOnline}
-    {selectedChip}
-    onSelectChip={(chip) => (selectedChip = chip)}
-    onSearchSubmit={submitSearch}
-  />
+<section aria-labelledby="discover-heading" class="flex h-auto flex-col gap-5">
+  <div class="flex flex-col gap-3">
+    <DiscoverHero {t} {sourceCount} isOnline={discoverState.isOnline} onSearchSubmit={submitSearch}>
+      {#snippet mediaTabs()}
+        <!-- Primary content-type pills: All · Books · Audiobooks -->
+        <div
+          role="tablist"
+          aria-label={t('discover.filter.mediaLabel')}
+          data-testid="discover-media-tabs"
+          class="inline-flex w-fit flex-wrap items-center gap-1 rounded-full border border-(--color-edge) bg-(--color-surface-subtle) p-1"
+        >
+          {#each MEDIA_TABS as tab (tab.value)}
+            {@const active = discoverState.mediaFilter === tab.value}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`discover-media-tab-${tab.value}`}
+              onclick={() => {
+                if (discoverState.mediaFilter !== tab.value) {
+                  playUiSound('pill');
+                }
+                discoverState.setMediaFilter(tab.value);
+              }}
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow,transform] duration-[180ms] ease-(--ease-out) active:scale-[0.97] {focusRing} {active
+                ? 'bg-(--color-brand) text-white shadow-sm'
+                : 'text-(--color-text-muted) hover:text-(--color-primary)'}"
+            >
+              {#if tab.value === 'book'}
+                <BookOpen class="size-3.5 shrink-0" aria-hidden="true" />
+              {:else if tab.value === 'audiobook'}
+                <Headphones class="size-3.5 shrink-0" aria-hidden="true" />
+              {/if}
+              {t(tab.labelKey)}
+            </button>
+          {/each}
+        </div>
+      {/snippet}
 
-  <!-- Direct format pills: All · Books · Audiobooks -->
-  <div
-    role="tablist"
-    aria-label={t('discover.filter.mediaLabel')}
-    data-testid="discover-media-tabs"
-    class="inline-flex w-fit flex-wrap items-center gap-1 rounded-full border border-(--color-edge) bg-(--color-surface-subtle) p-1"
-  >
-    {#each MEDIA_TABS as tab (tab.value)}
-      {@const active = discoverState.mediaFilter === tab.value}
-      <button
-        type="button"
-        role="tab"
-        aria-selected={active}
-        data-testid={`discover-media-tab-${tab.value}`}
-        onclick={() => {
-          if (discoverState.mediaFilter !== tab.value) {
+      {#snippet searchActions()}
+        <button
+          type="button"
+          data-testid="discover-filters-toggle"
+          aria-expanded={filtersExpanded}
+          aria-controls="discover-filters-panel"
+          aria-label={panelFilterCount > 0
+            ? t('discover.filtersToggleCount', { count: panelFilterCount })
+            : t('discover.filtersToggle')}
+          onclick={() => {
             playUiSound('pill');
-          }
-          discoverState.setMediaFilter(tab.value);
-        }}
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow,transform] duration-[180ms] ease-(--ease-out) active:scale-[0.97] {focusRing} {active
-          ? 'bg-(--color-brand) text-white shadow-sm'
-          : 'text-(--color-text-muted) hover:text-(--color-primary)'}"
-      >
-        {#if tab.value === 'book'}
-          <BookOpen class="size-3.5 shrink-0" aria-hidden="true" />
-        {:else if tab.value === 'audiobook'}
-          <Headphones class="size-3.5 shrink-0" aria-hidden="true" />
-        {/if}
-        {t(tab.labelKey)}
-      </button>
-    {/each}
-  </div>
+            filtersExpanded = !filtersExpanded;
+          }}
+          class="inline-flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-2xl border px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,border-color,color,transform] duration-150 ease-(--ease-out) active:scale-[0.97] {focusRing} {filtersExpanded ||
+          panelFilterCount > 0
+            ? 'border-(--color-edge-strong) bg-(--color-surface-subtle) text-(--color-primary)'
+            : 'border-(--color-border) bg-(--color-background) text-(--color-text-muted) hover:border-(--color-edge-strong) hover:bg-(--color-surface-subtle) hover:text-(--color-primary)'}"
+        >
+          <SlidersHorizontal class="size-4 shrink-0" aria-hidden="true" />
+          <span>{t('discover.filtersToggle')}</span>
+          {#if panelFilterCount > 0}
+            <span
+              data-testid="discover-filters-badge"
+              class="inline-flex min-w-5 items-center justify-center rounded-full bg-(--color-brand-soft) px-1.5 py-0.5 text-[11px] leading-none font-semibold text-(--color-brand-text)"
+            >
+              {panelFilterCount}
+            </span>
+          {/if}
+        </button>
+      {/snippet}
+    </DiscoverHero>
 
-  <DiscoverFilterBar
-    {t}
-    {sources}
-    mediaFilter={discoverState.mediaFilter}
-    showMediaFilter={false}
-    language={discoverState.languageFilter}
-    selectedSource={discoverState.selectedSource}
-    downloadableOnly={discoverState.downloadableOnly}
-    format={discoverState.formatFilter}
-    sort={discoverState.sortOrder}
-    showSort={searchActive || scopeView !== null}
-    activeFilterCount={totalActiveFilters}
-    onMediaChange={(media) => discoverState.setMediaFilter(media)}
-    onLanguageChange={(lang) => discoverState.setLanguageFilter(lang)}
-    onSourceChange={(source) => discoverState.selectSource(source)}
-    onDownloadableOnlyChange={(enabled) => discoverState.setDownloadableOnly(enabled)}
-    onFormatChange={(fmt) => discoverState.setFormatFilter(fmt)}
-    onSortChange={(sort) => discoverState.setSortOrder(sort)}
-    onClearFilters={clearAllFilters}
-  />
+    {#if filtersExpanded}
+      <div
+        id="discover-filters-panel"
+        data-testid="discover-filters-panel"
+        transition:slide={{ duration: 180, easing: cubicOut }}
+      >
+        <DiscoverFilterBar
+          {t}
+          {sources}
+          mediaFilter={discoverState.mediaFilter}
+          showMediaFilter={false}
+          language={discoverState.languageFilter}
+          selectedSource={discoverState.selectedSource}
+          downloadableOnly={discoverState.downloadableOnly}
+          format={discoverState.formatFilter}
+          sort={discoverState.sortOrder}
+          showSort={searchActive || scopeView !== null}
+          activeFilterCount={panelFilterCount}
+          onMediaChange={(media) => discoverState.setMediaFilter(media)}
+          onLanguageChange={(lang) => discoverState.setLanguageFilter(lang)}
+          onSourceChange={(source) => discoverState.selectSource(source)}
+          onDownloadableOnlyChange={(enabled) => discoverState.setDownloadableOnly(enabled)}
+          onFormatChange={(fmt) => discoverState.setFormatFilter(fmt)}
+          onSortChange={(sort) => discoverState.setSortOrder(sort)}
+          onClearFilters={clearAllFilters}
+        />
+      </div>
+    {/if}
+
+    {#if showGenreBar}
+      <div
+        role="region"
+        aria-label={t('discover.genreBar.aria')}
+        data-testid="discover-genre-bar"
+        class="flex items-center justify-between gap-2"
+      >
+        <div
+          class="scrollbar-hidden -mx-0.5 -my-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-1 pr-6 pl-0.5 [mask-image:linear-gradient(to_right,black_90%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_right,black_90%,transparent_100%)]"
+        >
+          {#each TOPIC_ROTATION as entry (entry.slug)}
+            {@const isOpenedGenre =
+              scopeView !== null && discoverState.railsState.scope?.term === entry.term}
+            {@const isFeaturedShelf = scopeView === null && activeTopicTerms.has(entry.term)}
+            <button
+              type="button"
+              aria-pressed={isOpenedGenre}
+              data-testid={`discover-genre-chip-${entry.slug}`}
+              onclick={() => toggleTopicGenre(entry)}
+              class="inline-flex h-7 shrink-0 cursor-pointer items-center rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color,transform] duration-(--duration-fast) ease-(--ease-smooth) active:scale-[0.97] {focusRing} {isOpenedGenre
+                ? 'border-(--color-primary)/35 bg-(--color-surface-hover) font-semibold text-(--color-primary)'
+                : isFeaturedShelf
+                  ? 'border-(--color-edge-strong) bg-(--color-surface-subtle) text-(--color-primary)'
+                  : 'border-(--color-edge) bg-transparent text-(--color-text-muted) hover:border-(--color-edge-strong) hover:bg-(--color-surface-subtle) hover:text-(--color-primary)'}"
+            >
+              {t(entry.titleKey)}
+            </button>
+          {/each}
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onclick={shuffleTopics}
+          data-testid="discover-genre-shuffle"
+          class="h-7 shrink-0 px-2.5! text-xs! text-(--color-text-muted) hover:text-(--color-primary)"
+        >
+          {#snippet leadingIcon()}
+            <Shuffle class="size-3.5 shrink-0" aria-hidden="true" />
+          {/snippet}
+          {t('discover.genreBar.shuffle')}
+        </Button>
+      </div>
+    {/if}
+  </div>
 
   {#if discoverState.detailStatus !== 'closed'}
     <DiscoverDetail
@@ -580,39 +712,6 @@
       </Button>
     </div>
   {:else}
-    {#if discoverState.mediaFilter !== 'audiobook'}
-      <div
-        role="region"
-        aria-label={t('discover.genreBar.aria')}
-        data-testid="discover-genre-bar"
-        class="flex flex-wrap items-center justify-between gap-2"
-      >
-        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          {#each TOPIC_ROTATION as entry (entry.slug)}
-            <FilterChip
-              selected={activeTopicTerms.has(entry.term)}
-              onclick={() => openTopicGenre(entry)}
-              data-testid={`discover-genre-chip-${entry.slug}`}
-              class="px-3! text-xs!"
-            >
-              {t(entry.titleKey)}
-            </FilterChip>
-          {/each}
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onclick={() => void discoverState.rotateTopics()}
-          data-testid="discover-genre-shuffle"
-          class="h-8 shrink-0 px-2.5! text-xs! text-(--color-text-muted) hover:text-(--color-primary)"
-        >
-          {#snippet leadingIcon()}
-            <Shuffle class="size-3.5 shrink-0" aria-hidden="true" />
-          {/snippet}
-          {t('discover.genreBar.shuffle')}
-        </Button>
-      </div>
-    {/if}
     {#if allRailsHiddenByFilters}
       <div class="flex max-w-2xl flex-col items-start gap-3">
         <p class="m-0 text-sm text-(--color-text-muted)">

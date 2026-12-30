@@ -7,6 +7,7 @@ import {
   BUILTIN_STANDARD_EBOOKS,
   BUILTIN_WIKISOURCE,
   catalogError,
+  normalizeLanguageTag,
   type CatalogBook,
   type CatalogFilterOptions,
   type CatalogLanguageCode,
@@ -190,6 +191,22 @@ export function filterAudiobookRailCovers(books: readonly CatalogBook[]): Catalo
 }
 
 /**
+ * Strict language filter for language-specific shelves ("Audiobooks in your
+ * language"): requires the book's primary language tag to match `language` so
+ * EN/DE/FR/unknown audiobooks can never leak into a Spanish (or other locale)
+ * shelf.
+ */
+export function filterBooksByStrictLanguage(
+  books: readonly CatalogBook[],
+  language: CatalogLanguageCode,
+): CatalogBook[] {
+  return books.filter((item) => {
+    const primary = item.languages[0];
+    return typeof primary === 'string' && normalizeLanguageTag(primary) === language;
+  });
+}
+
+/**
  * Select at most `MAX_VISIBLE_BOOK_RAILS` (5) loaded eBook rails with balanced
  * source mixing and automatic silent fallback:
  * - When Gutendex and other sources are both healthy: 2 Gutendex + 3 others.
@@ -354,16 +371,51 @@ export async function loadRail(
   appLanguage: CatalogLanguageCode = 'en',
 ): Promise<PagedResult> {
   switch (spec.kind) {
-    case 'topic':
+    case 'topic': {
       // The Gutendex `?topic=` selector of a term from the closed table in
       // `railRotation.ts` — NEVER `searchSource`. Measured live, the same words
       // through `?search=` answer 6 books where `?topic=` answers 3 530, so the
       // free-text door turns a full shelf into an empty one. `topic()` caches
       // read-through under its own `t:` namespace, so a cold fan-out of two topic
       // rails never multiplies upstream pressure.
-      return filters !== undefined
-        ? provider.topic(spec.term, 1, filters)
-        : provider.topic(spec.term, 1);
+      if (filters !== undefined) {
+        return provider.topic(spec.term, 1, filters);
+      }
+      const primary = await provider.topic(spec.term, 1);
+      // When Gutendex failed/emptied and `provider.topic` fell back to Internet
+      // Archive eBooks with no language filter, prioritize books in the active
+      // app language (e.g. Spanish) and only backfill with other languages if
+      // there are not enough titles to fill the row.
+      const cameFromIaFallback =
+        primary.results.length > 0 &&
+        primary.results.every((item) => item.provider === BUILTIN_INTERNET_ARCHIVE_EBOOKS);
+      if (
+        cameFromIaFallback &&
+        filterBooksByStrictLanguage(primary.results, appLanguage).length < DISCOVER_RAIL_LIMIT
+      ) {
+        try {
+          const localized = await provider.searchSource(
+            BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+            spec.term,
+            1,
+            { language: appLanguage },
+          );
+          const matching = filterBooksByStrictLanguage(localized.results, appLanguage);
+          if (matching.length > 0) {
+            const seen = new Set(matching.map((item) => item.id));
+            const merged = [...matching, ...primary.results.filter((item) => !seen.has(item.id))];
+            return {
+              ...primary,
+              results: merged,
+              totalCount: Math.max(primary.totalCount, merged.length),
+            };
+          }
+        } catch {
+          // Best-effort localization: keep the fallback shelf untouched on failure.
+        }
+      }
+      return primary;
+    }
     case 'popular':
       // The featured POPULAR ordering, never an empty term search: measured
       // against the live API, `?search=&page=1` is an unfiltered full scan that
@@ -397,7 +449,35 @@ async function loadAudiobookRail(
 ): Promise<PagedResult> {
   if (spec.audiobookKind === 'language') {
     const language = filters?.language ?? appLanguage;
-    return provider.searchSource(BUILTIN_LIBRIVOX, '', 1, { language, sort: 'newest' });
+    const primary = await provider.searchSource(BUILTIN_LIBRIVOX, '', 1, {
+      language,
+      sort: 'newest',
+    });
+    const primaryBooks = filterBooksByStrictLanguage(primary.results, language);
+    const coveredPrimary = filterAudiobookRailCovers(primaryBooks);
+    const needsFallback =
+      coveredPrimary.length === 0 ||
+      (language !== 'en' && coveredPrimary.length < DISCOVER_RAIL_LIMIT);
+    if (!needsFallback) {
+      return { results: primaryBooks, nexoPage: null, totalCount: primaryBooks.length };
+    }
+
+    try {
+      const fallback = await provider.searchSource(BUILTIN_INTERNET_ARCHIVE, '', 1, {
+        language,
+        sort: 'popular',
+      });
+      const strictFallback = filterBooksByStrictLanguage(fallback.results, language);
+      const seen = new Set(primaryBooks.map((book) => book.id));
+      const merged = [...primaryBooks, ...strictFallback.filter((book) => !seen.has(book.id))];
+      if (merged.length > 0) {
+        return { results: merged, nexoPage: null, totalCount: merged.length };
+      }
+    } catch {
+      // Best-effort top-up: return whatever LibriVox already matched.
+    }
+
+    return { results: primaryBooks, nexoPage: null, totalCount: primaryBooks.length };
   }
   if (spec.audiobookKind === 'classics') {
     const classicFilters: CatalogFilterOptions = { ...(filters ?? {}), sort: 'popular' };

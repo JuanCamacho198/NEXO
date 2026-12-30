@@ -47,19 +47,45 @@ export function collectOwnedCatalogIds(
   return owned;
 }
 
-function normalizeTitle(title: string): string {
-  return title
+function normalizeText(value: string): string {
+  return value
     .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+function normalizeTitle(title: string): string {
+  return normalizeText(title);
+}
+
 /**
- * Collapse duplicate catalog editions sharing the same normalized title while
- * preserving relevance order. If an earlier duplicate has no cover and a later
- * duplicate has one (with matching ownership when `ownedSourceIds` is provided),
- * the covered edition replaces it in place.
+ * Strip parenthetical/bracketed edition markers so duplicate editions by the
+ * same author (e.g. `"Historia de Roma (Vol. 1)"` vs `"Historia de Roma"`)
+ * collapse onto a single card in a rail without merging distinct titles that
+ * share a colon prefix.
+ */
+function normalizeBaseTitle(title: string): string {
+  const withoutBrackets = title.replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ');
+  return normalizeText(withoutBrackets) || normalizeTitle(title);
+}
+
+function normalizeAuthorsKey(authors: readonly string[]): string {
+  return authors
+    .map((author) => normalizeText(author))
+    .filter((author) => author !== '')
+    .sort()
+    .join(',');
+}
+
+/**
+ * Collapse duplicate catalog editions sharing the same `id`, normalized title,
+ * or normalized `(baseTitle, authors)` pair while preserving relevance order.
+ * If an earlier duplicate has no cover and a later duplicate has one (with
+ * matching ownership when `ownedSourceIds` is provided), the covered edition
+ * replaces it in place.
  */
 export function deduplicateCatalogBooksByTitle(
   books: readonly CatalogBook[],
@@ -67,13 +93,26 @@ export function deduplicateCatalogBooksByTitle(
 ): CatalogBook[] {
   if (books.length <= 1) return [...books];
   const deduped: CatalogBook[] = [];
-  const indexByTitle = new Map<string, number>();
+  const seenIds = new Set<string>();
+  const indexByKey = new Map<string, number>();
 
   for (const book of books) {
-    const key = normalizeTitle(book.title) || book.id;
-    const existingIdx = indexByTitle.get(key);
+    if (seenIds.has(book.id)) continue;
+    seenIds.add(book.id);
+
+    const titleKey = normalizeTitle(book.title) || book.id;
+    const authorsKey = normalizeAuthorsKey(book.authors);
+    const authorTitleKey =
+      authorsKey !== '' ? `${normalizeBaseTitle(book.title)}::${authorsKey}` : null;
+
+    const existingIdx =
+      indexByKey.get(`t:${titleKey}`) ??
+      (authorTitleKey !== null ? indexByKey.get(`at:${authorTitleKey}`) : undefined);
+
     if (existingIdx === undefined) {
-      indexByTitle.set(key, deduped.length);
+      const nextIdx = deduped.length;
+      indexByKey.set(`t:${titleKey}`, nextIdx);
+      if (authorTitleKey !== null) indexByKey.set(`at:${authorTitleKey}`, nextIdx);
       deduped.push(book);
     } else {
       const existing = deduped[existingIdx];

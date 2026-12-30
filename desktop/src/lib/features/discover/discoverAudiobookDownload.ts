@@ -1,7 +1,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { addonSourceIdOf, type CatalogBook } from '$lib/shared/services/catalog';
-import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
+import type { LibraryPort, UpsertBookInput } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import {
   cancelAudiobookDownload,
@@ -162,6 +162,32 @@ export async function resolveAudiobookLocalId(book: CatalogBook): Promise<string
   return crypto.randomUUID();
 }
 
+function buildLocalAudiobookBookInput(
+  book: CatalogBook,
+  localId: string,
+  filePath: string,
+  now: string,
+): UpsertBookInput {
+  const totalChapters = book.chapterCount ?? book.tracks?.length ?? 0;
+  return {
+    id: localId,
+    title: book.title,
+    author: book.authors[0] ?? '',
+    filePath,
+    format: 'audiobook',
+    syncStatus: 'local',
+    currentPage: 0,
+    totalPages: totalChapters,
+    createdAt: now,
+    updatedAt: now,
+    genre: book.subjects[0] ?? null,
+    language: book.languages[0] ?? null,
+    publicationDate: null,
+    sourceAddonId: addonSourceIdOf(book.provider),
+    sourceItemId: book.id,
+  };
+}
+
 function buildAudiobookRow(
   book: CatalogBook,
   localId: string,
@@ -291,18 +317,9 @@ export async function importDiscoverAudiobookStreaming(
   const now = new Date().toISOString();
   const directory = `audiobooks/${localId}`;
   try {
-    await discoverLibraryPort.upsertBook({
-      id: localId,
-      title: book.title,
-      author: book.authors[0] ?? '',
-      filePath: directory,
-      format: 'audiobook',
-      createdAt: now,
-      updatedAt: now,
-      language: book.languages[0] ?? null,
-      sourceAddonId: addonSourceIdOf(book.provider),
-      sourceItemId: book.id,
-    });
+    await discoverLibraryPort.upsertBook(
+      buildLocalAudiobookBookInput(book, localId, directory, now),
+    );
     const saveTracks = ports.saveTracks ?? saveAudiobookTracks;
     await saveTracks(localId, buildStreamingTrackInputs(book));
     await persistAudiobookDescription(book, localId);
@@ -347,18 +364,9 @@ export async function importDiscoverAudiobook(
   const localId = presetLocalId ?? (await resolveAudiobookLocalId(book));
   const now = new Date().toISOString();
   try {
-    await discoverLibraryPort.upsertBook({
-      id: localId,
-      title: book.title,
-      author: book.authors[0] ?? '',
-      filePath: outcome.directory,
-      format: 'audiobook',
-      createdAt: now,
-      updatedAt: now,
-      language: book.languages[0] ?? null,
-      sourceAddonId: addonSourceIdOf(book.provider),
-      sourceItemId: book.id,
-    });
+    await discoverLibraryPort.upsertBook(
+      buildLocalAudiobookBookInput(book, localId, outcome.directory, now),
+    );
     const saveTracks = ports.saveTracks ?? saveAudiobookTracks;
     await saveTracks(localId, buildTrackInputs(book, outcome));
     await persistAudiobookDescription(book, localId);
