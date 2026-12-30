@@ -295,7 +295,25 @@ export const upsertBook = async (book: {
   sourceAddonId?: string | null;
   sourceItemId?: string | null;
 }): Promise<void> => {
-  await invoke('upsertBook', { book });
+  await invoke('upsertBook', {
+    book: {
+      id: book.id,
+      title: book.title,
+      author: book.author,
+      filePath: book.filePath ?? '',
+      format: book.format ?? 'epub',
+      syncStatus: book.syncStatus ?? 'local',
+      currentPage: book.currentPage ?? 0,
+      totalPages: book.totalPages ?? 0,
+      createdAt: book.createdAt,
+      updatedAt: book.updatedAt,
+      genre: book.genre ?? null,
+      language: book.language ?? null,
+      publicationDate: book.publicationDate ?? null,
+      sourceAddonId: book.sourceAddonId ?? null,
+      sourceItemId: book.sourceItemId ?? null,
+    },
+  });
 };
 
 export const getProgress = async (bookId: string): Promise<ReadingProgressDto | null> => {

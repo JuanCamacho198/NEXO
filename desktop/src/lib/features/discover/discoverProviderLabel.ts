@@ -23,6 +23,20 @@ export function providerLabel(provider: string): string {
   return provider;
 }
 
+/**
+ * Compact attribution for book-cover overlay badges so the pill always fits on
+ * one line without covering the artwork. Detail sheets and filter dropdowns
+ * keep the full `providerLabel`.
+ */
+export function cardProviderLabel(provider: string): string {
+  if (provider === 'builtin:internet-archive') return 'Archive';
+  if (provider === 'builtin:internet-archive-ebooks') return 'Archive';
+  if (provider === 'builtin:gutenberg-opds') return 'Gutenberg';
+  if (provider === 'builtin:standard-ebooks') return 'Standard';
+  if (provider === 'builtin:doab-oapen') return 'OAPEN';
+  return providerLabel(provider);
+}
+
 /** `some-new-source` / `foo_bar` -> `Some New Source` / `Foo Bar`. */
 function humanize(id: string): string {
   return id

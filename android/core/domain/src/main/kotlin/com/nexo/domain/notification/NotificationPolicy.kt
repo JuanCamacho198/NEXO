@@ -98,6 +98,7 @@ data class DeliveryDecision(
 enum class PolicyRejection {
     DUPLICATE,
     NUDGE_DAILY_CAP,
+    FILTERED,
 }
 
 data class PolicyResolution(

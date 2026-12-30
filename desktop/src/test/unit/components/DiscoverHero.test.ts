@@ -6,35 +6,30 @@ import DiscoverHero from '$lib/features/discover/DiscoverHero.svelte';
 const t = (key: string): string => key;
 
 type HeroProps = {
-  selectedChip?: string | null;
   isOnline?: boolean;
 };
 
-function renderHero(props: HeroProps = {}): {
-  onSearchSubmit: ReturnType<typeof vi.fn>;
-  onSelectChip: ReturnType<typeof vi.fn>;
-} {
+function renderHero(props: HeroProps = {}) {
   const onSearchSubmit = vi.fn();
-  const onSelectChip = vi.fn();
-  render(DiscoverHero, {
+  const view = render(DiscoverHero, {
     props: {
       t,
       sourceCount: 3,
       isOnline: props.isOnline ?? true,
-      selectedChip: props.selectedChip ?? null,
-      onSelectChip,
       onSearchSubmit,
     },
   });
-  return { onSearchSubmit, onSelectChip };
+  return { ...view, onSearchSubmit };
 }
 
 describe('DiscoverHero search field', () => {
-  it('no longer renders the breadcrumb', () => {
+  it('no longer renders the breadcrumb or duplicate trending chip row', () => {
     renderHero();
 
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
     expect(screen.queryByText('sidebar.home')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'discover.trending' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'home.shelfTab.all' })).toBeNull();
   });
 
   it('shows the `/` keycap and focuses the field from the shortcut', async () => {
@@ -74,51 +69,13 @@ describe('DiscoverHero search field', () => {
 
     expect(onSearchSubmit).toHaveBeenCalledWith('dune');
   });
-});
 
-describe('DiscoverHero genre chips', () => {
-  it('marks the leading "All" chip pressed while no genre is active', () => {
-    renderHero();
+  it('renders the online/offline status pill', () => {
+    const { unmount } = renderHero({ isOnline: true });
+    expect(screen.getByRole('status')).toHaveTextContent('discover.onlineSources');
+    unmount();
 
-    expect(screen.getByRole('button', { name: 'home.shelfTab.all' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-  });
-
-  it('leaves the "All" chip unpressed while a genre is active', () => {
-    renderHero({ selectedChip: 'Ficción' });
-
-    expect(screen.getByRole('button', { name: 'home.shelfTab.all' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-  });
-
-  it('clears the genre selection when the "All" chip is pressed', async () => {
-    const { onSelectChip } = renderHero({ selectedChip: 'Ficción' });
-    const user = userEvent.setup();
-
-    await user.click(screen.getByRole('button', { name: 'home.shelfTab.all' }));
-
-    expect(onSelectChip).toHaveBeenCalledWith(null);
-  });
-
-  it('emits the stable chip id from a genre chip', async () => {
-    const { onSelectChip } = renderHero();
-    const user = userEvent.setup();
-
-    await user.click(screen.getByRole('button', { name: 'discover.rail.thematic.fiction' }));
-
-    expect(onSelectChip).toHaveBeenCalledWith('fiction');
-  });
-
-  it('marks the active genre chip pressed by its stable id', () => {
-    renderHero({ selectedChip: 'fiction' });
-
-    expect(screen.getByRole('button', { name: 'discover.rail.thematic.fiction' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    renderHero({ isOnline: false });
+    expect(screen.getByRole('status')).toHaveTextContent('discover.offlineLabel');
   });
 });

@@ -128,6 +128,9 @@
     <string name="discover_offline_go_to_library">Go to my library</string>
 
     <string name="discover_filter_language_all">Language: All</string>
+    <string name="discover_filters_toggle">Filters</string>
+    <string name="discover_filters_toggle_count">Filters (%1$d)</string>
+    <string name="discover_provider_archive_short">Archive</string>
     <string name="discover_filter_language_prefix">Language: %1$s</string>
     <string name="discover_filter_language_option_all">All languages</string>
     <string name="discover_filter_source_all">Source: All</string>

@@ -5,15 +5,17 @@
  * no-op for unknown ids).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { toastQueue, pushToast, dismiss } from '$lib/shared/stores/ToastQueue.svelte';
+import {
+  toastQueue,
+  pushToast,
+  dismiss,
+  clearToasts,
+  TOAST_DEDUP_WINDOW_MS,
+} from '$lib/shared/stores/ToastQueue.svelte';
 
 describe('toastQueue', () => {
   beforeEach(() => {
-    // Reset the module-level queue between tests. Iterate a COPY: the queue is
-    // mutated by dismiss during the loop, which would make for...of skip items.
-    for (const toast of [...toastQueue.items]) {
-      dismiss(toast.id);
-    }
+    clearToasts();
   });
 
   it('pushToast appends a toast with type and message', () => {
@@ -47,6 +49,34 @@ describe('toastQueue', () => {
 
     dismiss(9999);
 
+    expect(toastQueue.items).toHaveLength(1);
+  });
+
+  it('deduplicates identical toasts within the 30s window and allows them again after expiry', () => {
+    const t0 = 1_700_000_000_000;
+    pushToast('error', 'Sync failed', undefined, t0);
+    pushToast('error', 'Sync failed', undefined, t0 + 5_000);
+    expect(toastQueue.items).toHaveLength(1);
+
+    // Dismissing with cooldown (as ToastHost does) still suppresses repeats within 30s.
+    dismiss(toastQueue.items[0]!.id, { preserveCooldown: true });
+    pushToast('error', 'Sync failed', undefined, t0 + 10_000);
+    expect(toastQueue.items).toHaveLength(0);
+
+    // Past the 30s dedup window, the same message can appear again.
+    pushToast('error', 'Sync failed', undefined, t0 + 10_000 + TOAST_DEDUP_WINDOW_MS);
+    expect(toastQueue.items).toHaveLength(1);
+  });
+
+  it('drops benign browser warnings and raw JS runtime errors from error toasts', () => {
+    pushToast('error', 'ResizeObserver loop completed with undelivered notifications.');
+    pushToast('error', 'ResizeObserver loop limit exceeded');
+    pushToast('error', 'AbortError: The user aborted a request.');
+    pushToast('error', "TypeError: Cannot read properties of undefined (reading 'id')");
+    pushToast('error', 'Unhandled Promise rejection');
+    expect(toastQueue.items).toHaveLength(0);
+
+    pushToast('error', 'No se pudo descargar el libro.');
     expect(toastQueue.items).toHaveLength(1);
   });
 });

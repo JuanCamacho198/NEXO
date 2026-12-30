@@ -265,8 +265,18 @@ describe('audiobook import persistence', () => {
       expect.objectContaining({
         id: 'book-1',
         title: 'Pride and Prejudice',
+        author: 'Jane Austen',
         filePath: '/data/books/audiobooks/book-1',
         format: 'audiobook',
+        syncStatus: 'local',
+        currentPage: 0,
+        totalPages: 2,
+        createdAt: expect.any(String),
+        updatedAt: expect.any(String),
+        genre: null,
+        language: 'en',
+        publicationDate: null,
+        sourceAddonId: null,
         sourceItemId: 'librivox:123',
       }),
     );
@@ -351,8 +361,19 @@ describe('audiobook import persistence', () => {
     expect(library.upsertBook).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'book-stream',
+        title: 'Pride and Prejudice',
+        author: 'Jane Austen',
         format: 'audiobook',
         filePath: 'audiobooks/book-stream',
+        syncStatus: 'local',
+        currentPage: 0,
+        totalPages: 2,
+        createdAt: expect.any(String),
+        updatedAt: expect.any(String),
+        genre: null,
+        language: 'en',
+        publicationDate: null,
+        sourceAddonId: null,
         sourceItemId: 'librivox:123',
       }),
     );

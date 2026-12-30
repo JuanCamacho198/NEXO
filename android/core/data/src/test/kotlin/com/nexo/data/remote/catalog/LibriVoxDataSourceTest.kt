@@ -21,8 +21,8 @@ class LibriVoxDataSourceTest {
                                     """
                                     {
                                       "books": [
-                                        {"id": "10", "title": "Sobre Cervantes", "authors": [{"last_name": "Otro"}]},
-                                        {"id": "20", "title": "Cervantes", "authors": [{"last_name": "Biografo"}]}
+                                        {"id": "10", "title": "Sobre Cervantes", "language": "Spanish", "authors": [{"last_name": "Otro"}]},
+                                        {"id": "20", "title": "Cervantes", "language": "Spanish", "authors": [{"last_name": "Biografo"}]}
                                       ]
                                     }
                                     """.trimIndent(),
@@ -33,8 +33,8 @@ class LibriVoxDataSourceTest {
                                     """
                                     {
                                       "books": [
-                                        {"id": "10", "title": "Sobre Cervantes", "authors": [{"last_name": "Otro"}]},
-                                        {"id": "30", "title": "Don Quijote de la Mancha", "authors": [{"first_name": "Miguel de", "last_name": "Cervantes"}]}
+                                        {"id": "10", "title": "Sobre Cervantes", "language": "Spanish", "authors": [{"last_name": "Otro"}]},
+                                        {"id": "30", "title": "Don Quijote de la Mancha", "language": "Spanish", "authors": [{"first_name": "Miguel de", "last_name": "Cervantes"}]}
                                       ]
                                     }
                                     """.trimIndent(),
@@ -97,9 +97,9 @@ class LibriVoxDataSourceTest {
                 """
                 {
                   "books": [
-                    {"id": "100", "title": "Short Poem", "totaltimesecs": 180},
-                    {"id": "500", "title": "New Release", "totaltimesecs": 3600},
-                    {"id": "250", "title": "Epic Novel", "totaltimesecs": 28800}
+                    {"id": "100", "title": "Short Poem", "language": "Spanish", "totaltimesecs": 180},
+                    {"id": "500", "title": "New Release", "language": "Spanish", "totaltimesecs": 3600},
+                    {"id": "250", "title": "Epic Novel", "language": "Spanish", "totaltimesecs": 28800}
                   ]
                 }
                 """.trimIndent()
@@ -111,5 +111,37 @@ class LibriVoxDataSourceTest {
 
             val popular = ds.featured(CatalogFeaturedSort.POPULAR, page = 1, language = "es")
             assertEquals(listOf("librivox:250", "librivox:500", "librivox:100"), popular.books.map { it.id })
+        }
+
+    @Test
+    fun `language filter strictly excludes non-matching and unlabeled books from LibriVox feed`() =
+        runTest {
+            val mixedFeed =
+                """
+                {
+                  "books": [
+                    {"id": "1", "title": "El Quijote", "language": "Spanish"},
+                    {"id": "2", "title": "Faust", "language": "German"},
+                    {"id": "3", "title": "Les Miserables", "language": "French"},
+                    {"id": "4", "title": "Moby Dick", "language": "English"},
+                    {"id": "5", "title": "Dutch Tale", "language": "Dutch"},
+                    {"id": "6", "title": "Unknown Language Book", "language": ""}
+                  ]
+                }
+                """.trimIndent()
+            val transport = FakeCatalogHttpTransport(handler = { CatalogHttpResponse(200, mixedFeed) })
+            val ds = LibriVoxDataSource(transport)
+
+            val spanishBrowse = ds.search("", page = 1, pageSize = 24, language = "es")
+            assertEquals(listOf("librivox:1"), spanishBrowse.books.map { it.id })
+
+            val englishBrowse = ds.search("", page = 1, pageSize = 24, language = "en")
+            assertEquals(listOf("librivox:4"), englishBrowse.books.map { it.id })
+
+            val spanishFeatured = ds.featured(CatalogFeaturedSort.POPULAR, page = 1, language = "es")
+            assertEquals(listOf("librivox:1"), spanishFeatured.books.map { it.id })
+
+            val unfiltered = ds.search("", page = 1, pageSize = 24, language = null)
+            assertEquals(6, unfiltered.books.size)
         }
 }

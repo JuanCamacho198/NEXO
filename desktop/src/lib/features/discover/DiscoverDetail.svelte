@@ -34,6 +34,8 @@
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
+  const CHAPTER_PREVIEW_LIMIT = 8;
+
   let {
     detail,
     detailStatus,
@@ -108,6 +110,7 @@
   // svelte-ignore state_referenced_locally
   let open = $state(detailStatus !== 'closed');
   let coverFailed = $state(false);
+  let chaptersExpanded = $state(false);
 
   // Keep `open` in step with the domain status; a user close (Escape,
   // backdrop, close button) flows back through `onDismiss`.
@@ -117,16 +120,22 @@
   $effect(() => {
     if (!open && detailStatus !== 'closed') onDismiss();
   });
-  // Reset-on-close: never show a stale cover fallback on reopen.
+  // Reset-on-close: never show a stale cover fallback or expanded chapter list on reopen.
   $effect(() => {
-    if (!open) coverFailed = false;
+    if (!open) {
+      coverFailed = false;
+      chaptersExpanded = false;
+    }
   });
 
-  // Reset the cover fallback and format selection whenever a different book loads.
+  // Reset the cover fallback, expanded chapters, and format selection whenever a different book loads.
   let lastDetailId: string | null = $state(null);
   let selectedFormat = $state<DownloadFormat | null>(null);
   const downloadOptions = $derived(detail?.formats ? resolveDownloadOptions(detail.formats) : []);
   const isAudiobook = $derived(detail?.mediaType === 'audiobook');
+  const modalTitle = $derived(
+    isAudiobook ? t('discover.detailTitleAudiobook') : t('discover.detailTitleBook'),
+  );
   const audioTracks = $derived(detail?.tracks ?? []);
   const audioDurationSeconds = $derived(audiobookDurationSeconds(detail));
   const audioDurationLabel = $derived(formatAudioDuration(audioDurationSeconds));
@@ -139,13 +148,17 @@
       .filter(Boolean)
       .join(', '),
   );
-  const audioChapterPreview = $derived(audioTracks.slice(0, 8));
+  const hasMoreChapters = $derived(audioTracks.length > CHAPTER_PREVIEW_LIMIT);
+  const visibleAudioTracks = $derived(
+    chaptersExpanded ? audioTracks : audioTracks.slice(0, CHAPTER_PREVIEW_LIMIT),
+  );
 
   $effect(() => {
     const id = detail?.id ?? null;
     if (id !== lastDetailId) {
       lastDetailId = id;
       coverFailed = false;
+      chaptersExpanded = false;
       selectedFormat = null;
     }
   });
@@ -189,19 +202,91 @@
   const downloadInFlight = $derived(
     downloadState === 'downloading' || downloadState === 'importing',
   );
+
+  // Monotonic global audiobook progress (0..1): LibriVox RSS feeds often omit
+  // per-track byte sizes, so the backend's `totalBytes` grows chapter by
+  // chapter. Computing global progress by chapter + current-chapter byte slice
+  // keeps the bar advancing smoothly from 0% to 100% without jumping backwards.
+  const allTracksHaveByteSize = $derived(
+    audioTracks.length > 0 && audioTracks.every((track) => track.byteSize > 0),
+  );
+  let lastCompletedChapters = 0;
+  let chapterStartBytes = 0;
+  let audiobookHighWater = $state(0);
+
+  const rawAudiobookProgress = $derived.by(() => {
+    if (!isAudiobook || downloadState !== 'downloading') return 0;
+    if (allTracksHaveByteSize && progressTotal !== null && progressTotal > 0) {
+      return Math.min(1, Math.max(0, progressBytes / progressTotal));
+    }
+    if (progressChaptersTotal > 0) {
+      const completed = Math.min(progressChaptersTotal, Math.max(0, progressChaptersCompleted));
+      let currentTrackFraction = 0;
+      if (
+        completed < progressChaptersTotal &&
+        progressTotal !== null &&
+        progressTotal > chapterStartBytes
+      ) {
+        const chapterSize = progressTotal - chapterStartBytes;
+        const chapterDownloaded = Math.max(0, progressBytes - chapterStartBytes);
+        currentTrackFraction = Math.min(0.99, chapterDownloaded / chapterSize);
+      }
+      return Math.min(1, Math.max(0, (completed + currentTrackFraction) / progressChaptersTotal));
+    }
+    return Math.min(1, Math.max(0, progressFraction));
+  });
+
+  $effect(() => {
+    if (downloadState !== 'downloading') {
+      lastCompletedChapters = 0;
+      chapterStartBytes = 0;
+      audiobookHighWater = 0;
+      return;
+    }
+    if (progressChaptersCompleted !== lastCompletedChapters) {
+      lastCompletedChapters = progressChaptersCompleted;
+      chapterStartBytes = progressBytes;
+    }
+    if (rawAudiobookProgress > audiobookHighWater) {
+      audiobookHighWater = rawAudiobookProgress;
+    }
+  });
+
+  const audiobookProgressFraction = $derived(
+    isAudiobook && downloadState === 'downloading'
+      ? Math.max(audiobookHighWater, rawAudiobookProgress)
+      : 0,
+  );
+
   const progressPct = $derived.by(() => {
     if (isAudiobook) {
-      return progressFraction > 0 ? Math.min(100, Math.round(progressFraction * 100)) : 0;
+      return Math.min(100, Math.round(audiobookProgressFraction * 100));
     }
     return progressTotal !== null && progressTotal > 0
       ? Math.min(100, Math.round((progressBytes / progressTotal) * 100))
       : null;
   });
+
+  const audiobookMetaRight = $derived.by(() => {
+    const parts: string[] = [];
+    if (progressChaptersTotal > 0) {
+      parts.push(
+        t('discover.audiobook.chaptersShort', {
+          completed: progressChaptersCompleted,
+          total: progressChaptersTotal,
+        }),
+      );
+    }
+    if (progressBytes > 0) {
+      parts.push(formatFileSize(progressBytes));
+    }
+    return parts.join(' · ');
+  });
 </script>
 
-<!-- The header names the context; the book's title is the body's own heading,
-  so it is not printed twice one line apart. -->
-<Modal bind:open title={t('sidebar.discover')} size="xl">
+<!-- Contextual modal header; the book's title is the body's own heading, and
+  Modal's top-right close button is the single dismiss chrome (no redundant footer). -->
+<Modal bind:open title={modalTitle} size="xl">
   {#snippet children()}
     {#if detailStatus === 'loading'}
       <p class="text-sm text-(--color-text-muted)">{t('discover.loading')}</p>
@@ -255,126 +340,127 @@
           >
             {detail.title}
           </h3>
-          <p class="mt-1.5 text-base text-(--color-secondary)">
+          <p class="mt-1 text-base text-(--color-secondary)">
             {t('discover.byAuthors', { authors: detail.authors.join(', ') })}
           </p>
 
-          <dl class="mt-4 flex flex-col gap-2 text-sm">
-            {#if detail.languages.length > 0}
-              <div class="flex items-baseline gap-2">
-                <dt class="shrink-0 font-medium text-(--color-text-muted)">
-                  {t('discover.languages')}
-                </dt>
-                <dd class="m-0 text-(--color-primary) uppercase">{detail.languages.join(', ')}</dd>
-              </div>
-            {/if}
+          <!-- Compact 1-row metadata pills -->
+          <div
+            data-testid="discover-detail-metadata"
+            class="mt-3 flex flex-wrap items-center gap-2 text-xs"
+          >
             {#if isAudiobook}
-              <div class="flex flex-wrap items-center gap-2 text-(--color-brand-text)">
-                <Headphones class="size-4 shrink-0" aria-hidden="true" />
-                <span class="text-sm font-medium">{t('discover.audiobooksTitle')}</span>
-              </div>
+              <span
+                class="inline-flex items-center gap-1.5 rounded-full border border-(--color-brand)/30 bg-(--color-brand-soft) px-2.5 py-0.5 font-semibold text-(--color-brand-text)"
+              >
+                <Headphones class="size-3.5 shrink-0" aria-hidden="true" />
+                {t('audiobook.formatLabel')}
+              </span>
               {#if audioDurationSeconds > 0}
-                <div class="flex items-baseline gap-2">
-                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
-                    {t('discover.audiobook.duration')}
-                  </dt>
-                  <dd class="m-0 text-(--color-primary)">{audioDurationLabel}</dd>
-                </div>
+                <span
+                  class="inline-flex items-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) px-2.5 py-0.5 font-medium tabular-nums text-(--color-primary)"
+                >
+                  {audioDurationLabel}
+                </span>
               {/if}
               {#if audioChapterCount > 0}
-                <div class="flex items-baseline gap-2">
-                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
-                    {t('discover.audiobook.chapters')}
-                  </dt>
-                  <dd class="m-0 text-(--color-primary)">{audioChapterCount}</dd>
-                </div>
+                <span
+                  class="inline-flex items-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) px-2.5 py-0.5 font-medium tabular-nums text-(--color-primary)"
+                >
+                  {t(
+                    audioChapterCount === 1
+                      ? 'audiobook.chapterCountOne'
+                      : 'audiobook.chapterCount',
+                    { count: audioChapterCount },
+                  )}
+                </span>
               {/if}
               {#if audioSizeBytes > 0}
-                <div class="flex items-baseline gap-2">
-                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
-                    {t('discover.audiobook.downloadSize')}
-                  </dt>
-                  <dd class="m-0 text-(--color-primary)">{audioSizeLabel}</dd>
-                </div>
-              {/if}
-              {#if audioNarrators !== ''}
-                <div class="flex items-baseline gap-2">
-                  <dt class="shrink-0 font-medium text-(--color-text-muted)">
-                    {t('discover.audiobook.narrators')}
-                  </dt>
-                  <dd class="m-0 text-(--color-primary)">{audioNarrators}</dd>
-                </div>
+                <span
+                  class="inline-flex items-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) px-2.5 py-0.5 font-medium tabular-nums text-(--color-secondary)"
+                >
+                  {audioSizeLabel}
+                </span>
               {/if}
             {/if}
-            {#if canSelectDownloadFormat && downloadOptions.length > 1}
-              <div class="flex flex-wrap items-center gap-1.5">
-                <dt class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
-                  {t('discover.formats')}
-                </dt>
-                <dd class="m-0 flex flex-wrap items-center gap-1.5">
-                  <div
-                    role="radiogroup"
-                    aria-label={t('discover.downloadFormatLabel')}
-                    class="flex flex-wrap items-center gap-1.5"
-                  >
-                    {#each downloadOptions as option (option.format)}
-                      {@const isSelected = selectedOption?.format === option.format}
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={isSelected}
-                        disabled={downloadInFlight}
-                        onclick={() => {
-                          if (selectedOption?.format !== option.format) playUiSound('pill');
-                          selectedFormat = option.format;
-                        }}
-                        class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide transition-[background-color,color,border-color,transform] duration-[180ms] ease-(--ease-out) active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-brand) disabled:cursor-not-allowed disabled:opacity-60 {isSelected
-                          ? 'border-(--color-brand) bg-(--color-brand-soft) text-(--color-brand-text)'
-                          : 'border-(--color-edge) bg-transparent text-(--color-secondary) hover:border-(--color-brand)/50 hover:text-(--color-primary)'}"
-                      >
-                        <span>{option.label}</span>
-                        {#if option.recommended}
-                          <span class="text-[11px] font-medium opacity-85"
-                            >· {t('discover.recommended')}</span
-                          >
-                        {/if}
-                      </button>
-                    {/each}
-                  </div>
-                </dd>
-              </div>
-            {:else if canSelectDownloadFormat && downloadOptions.length === 1}
-              {@const onlyOption = downloadOptions[0]}
-              <div class="flex flex-wrap items-center gap-1.5">
-                <dt class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
-                  {t('discover.formats')}
-                </dt>
-                <dd
-                  class="m-0 inline-flex items-center gap-1 rounded-full border border-(--color-brand) bg-(--color-brand-soft) px-2.5 py-0.5 text-xs font-semibold tracking-wide text-(--color-brand-text)"
+            {#if detail.languages.length > 0}
+              <span
+                class="inline-flex items-center rounded-full border border-(--color-edge) bg-(--color-surface-subtle) px-2.5 py-0.5 font-semibold tracking-wide text-(--color-secondary) uppercase"
+              >
+                {detail.languages.join(', ')}
+              </span>
+            {/if}
+            {#if !canSelectDownloadFormat && formatLabels.length > 0}
+              <span class="sr-only">{t('discover.formats')}</span>
+              {#each formatLabels as label (label)}
+                <span
+                  class="inline-flex items-center rounded-full border border-(--color-edge) px-2.5 py-0.5 font-semibold tracking-wide text-(--color-secondary)"
                 >
-                  <span>{onlyOption.label}</span>
-                  {#if onlyOption.recommended}
-                    <span class="text-[11px] font-medium opacity-85"
-                      >· {t('discover.recommended')}</span
-                    >
-                  {/if}
-                </dd>
-              </div>
-            {:else if formatLabels.length > 0}
-              <div class="flex flex-wrap items-center gap-1.5">
-                <dt class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
-                  {t('discover.formats')}
-                </dt>
-                {#each formatLabels as label (label)}
-                  <dd
-                    class="m-0 inline-flex items-center rounded-full border border-(--color-edge) px-2 py-0.5 text-xs font-semibold tracking-wide text-(--color-secondary)"
+                  {label}
+                </span>
+              {/each}
+            {/if}
+          </div>
+
+          {#if isAudiobook && audioNarrators !== ''}
+            <p class="mt-2 m-0 text-xs text-(--color-text-muted)">
+              {t('discover.audiobook.narratedBy', { narrators: audioNarrators })}
+            </p>
+          {/if}
+
+          {#if canSelectDownloadFormat && downloadOptions.length > 1}
+            <div class="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
+              <span class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
+                {t('discover.formats')}
+              </span>
+              <div
+                role="radiogroup"
+                aria-label={t('discover.downloadFormatLabel')}
+                class="flex flex-wrap items-center gap-1.5"
+              >
+                {#each downloadOptions as option (option.format)}
+                  {@const isSelected = selectedOption?.format === option.format}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    disabled={downloadInFlight}
+                    onclick={() => {
+                      if (selectedOption?.format !== option.format) playUiSound('pill');
+                      selectedFormat = option.format;
+                    }}
+                    class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide transition-[background-color,color,border-color,transform] duration-[180ms] ease-(--ease-out) active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-brand) disabled:cursor-not-allowed disabled:opacity-60 {isSelected
+                      ? 'border-(--color-brand) bg-(--color-brand-soft) text-(--color-brand-text)'
+                      : 'border-(--color-edge) bg-transparent text-(--color-secondary) hover:border-(--color-brand)/50 hover:text-(--color-primary)'}"
                   >
-                    {label}
-                  </dd>
+                    <span>{option.label}</span>
+                    {#if option.recommended}
+                      <span class="text-[11px] font-medium opacity-85"
+                        >· {t('discover.recommended')}</span
+                      >
+                    {/if}
+                  </button>
                 {/each}
               </div>
-            {/if}
-          </dl>
+            </div>
+          {:else if canSelectDownloadFormat && downloadOptions.length === 1}
+            {@const onlyOption = downloadOptions[0]}
+            <div class="mt-3 flex flex-wrap items-center gap-1.5 text-sm">
+              <span class="mr-0.5 shrink-0 font-medium text-(--color-text-muted)">
+                {t('discover.formats')}
+              </span>
+              <span
+                class="inline-flex items-center gap-1 rounded-full border border-(--color-brand) bg-(--color-brand-soft) px-2.5 py-0.5 text-xs font-semibold tracking-wide text-(--color-brand-text)"
+              >
+                <span>{onlyOption.label}</span>
+                {#if onlyOption.recommended}
+                  <span class="text-[11px] font-medium opacity-85"
+                    >· {t('discover.recommended')}</span
+                  >
+                {/if}
+              </span>
+            </div>
+          {/if}
 
           {#if detail.subjects.length > 0}
             <div class="mt-3 flex flex-wrap gap-1.5">
@@ -388,54 +474,21 @@
             </div>
           {/if}
 
-          {#if isAudiobook && audioChapterPreview.length > 0}
-            <div class="mt-4" data-testid="discover-audiobook-chapters">
-              <p
-                class="m-0 text-xs font-semibold tracking-wide text-(--color-text-muted) uppercase"
-              >
-                {t('discover.audiobook.chapterList')}
-              </p>
-              <ol class="m-0 mt-2 flex list-none flex-col gap-1 p-0 text-sm">
-                {#each audioChapterPreview as track (track.index)}
-                  <li class="flex items-baseline justify-between gap-3">
-                    <span class="min-w-0 truncate text-(--color-primary)">
-                      <span class="mr-1.5 tabular-nums text-(--color-text-muted)"
-                        >{track.index + 1}.</span
-                      >{track.title}
-                    </span>
-                    <span class="shrink-0 text-xs tabular-nums text-(--color-text-muted)"
-                      >{formatTrackDuration(track.durationMs)}</span
-                    >
-                  </li>
-                {/each}
-              </ol>
-              {#if audioTracks.length > audioChapterPreview.length}
-                <p class="m-0 mt-1.5 text-xs text-(--color-text-muted)">
-                  {t('discover.audiobook.moreChapters', {
-                    count: audioTracks.length - audioChapterPreview.length,
-                  })}
-                </p>
-              {/if}
-            </div>
-          {/if}
-
-          <div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+          <!-- Primary CTAs / download progress ABOVE chapter list -->
+          <div
+            data-testid="discover-detail-actions"
+            class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-3"
+          >
             <!--
               An addon book has no in-app download CTA (its options live in the
               read sheet), but once it is in the library it still says so here.
             -->
             {#if showDownloadCta || (isAddonSourced && inLibrary)}
-              <div class="min-w-0">
+              <div class="min-w-0 {isAudiobook && downloadState === 'downloading' ? 'w-full' : ''}">
                 {#if downloadState === 'idle' || (downloadState === 'imported' && inLibrary)}
                   {#if inLibrary}
-                    <!--
-                      A library row holds this catalog item (see
-                      openableCatalogBook), either from before or because the
-                      download just finished. Any other transfer state keeps
-                      its own rendering below.
-                    -->
                     <div class="flex flex-wrap items-center gap-3">
-                      <p role="status" class="text-sm font-medium text-(--color-primary)">
+                      <p role="status" class="m-0 text-sm font-medium text-(--color-primary)">
                         {t('discover.inLibrary')}
                       </p>
                       <Button variant="secondary" size="sm" onclick={onOpenBook}>
@@ -530,67 +583,88 @@
                     </Button>
                   {/if}
                 {:else if downloadState === 'downloading'}
-                  <p role="status" class="text-sm text-(--color-text-muted)">
-                    {t('discover.downloading')}
-                  </p>
-                  {#if isAudiobook && progressChaptersTotal > 0}
-                    <p
-                      role="status"
-                      data-testid="discover-audiobook-download-progress"
-                      class="mt-1 text-sm text-(--color-text-muted)"
-                    >
-                      {t('discover.audiobook.downloadingChapters', {
-                        completed: progressChaptersCompleted,
-                        total: progressChaptersTotal,
-                      })}
-                    </p>
-                  {/if}
-                  {#if isAudiobook && progressBytes > 0}
-                    <p class="mt-1 text-xs tabular-nums text-(--color-text-muted)">
-                      {formatFileSize(
-                        progressBytes,
-                      )}{#if progressTotal !== null && progressTotal > 0}
-                        / {formatFileSize(progressTotal)}{/if}
-                    </p>
-                  {/if}
-                  {#if progressPct !== null}
+                  {#if isAudiobook}
                     <div
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={progressPct}
-                      class="mt-2 h-1.5 w-56 overflow-hidden rounded-full bg-(--color-edge)"
+                      data-testid="discover-audiobook-download-progress"
+                      class="w-full max-w-md rounded-xl border border-(--color-edge) bg-(--color-surface-subtle)/60 p-3"
                     >
+                      <div class="flex items-center justify-between gap-3 text-xs tabular-nums">
+                        <span role="status" class="font-semibold text-(--color-primary)">
+                          {t('discover.audiobook.downloadingPct', {
+                            percent: progressPct ?? 0,
+                          })}
+                        </span>
+                        {#if audiobookMetaRight}
+                          <span class="text-(--color-text-muted)">
+                            {audiobookMetaRight}
+                          </span>
+                        {/if}
+                      </div>
                       <div
-                        class="h-full w-full origin-left rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) transition-transform duration-200 ease-(--ease-out)"
-                        style="transform: scaleX({progressPct / 100})"
-                      ></div>
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={progressPct ?? 0}
+                        class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-(--color-edge)"
+                      >
+                        <div
+                          class="h-full w-full origin-left rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) transition-transform duration-200 ease-out"
+                          style="transform: scaleX({audiobookProgressFraction})"
+                        ></div>
+                      </div>
+                      <div class="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          class="cursor-pointer text-xs font-semibold text-(--color-brand-text) underline-offset-4 hover:underline"
+                          onclick={onCancelDownload}
+                        >
+                          {t('discover.downloadCancel')}
+                        </button>
+                      </div>
                     </div>
+                  {:else}
+                    <p role="status" class="m-0 text-sm text-(--color-text-muted)">
+                      {t('discover.downloading')}
+                    </p>
+                    {#if progressPct !== null}
+                      <div
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={progressPct}
+                        class="mt-2 h-1.5 w-56 overflow-hidden rounded-full bg-(--color-edge)"
+                      >
+                        <div
+                          class="h-full w-full origin-left rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) transition-transform duration-200 ease-(--ease-out)"
+                          style="transform: scaleX({progressPct / 100})"
+                        ></div>
+                      </div>
+                    {/if}
+                    <button
+                      type="button"
+                      class="mt-2 cursor-pointer text-sm font-semibold text-(--color-brand-text) underline-offset-4 hover:underline"
+                      onclick={onCancelDownload}
+                    >
+                      {t('discover.downloadCancel')}
+                    </button>
                   {/if}
-                  <button
-                    type="button"
-                    class="mt-2 text-sm font-semibold text-(--color-brand-text) underline-offset-4 hover:underline"
-                    onclick={onCancelDownload}
-                  >
-                    {t('discover.downloadCancel')}
-                  </button>
                 {:else if downloadState === 'importing'}
-                  <p role="status" class="text-sm text-(--color-text-muted)">
+                  <p role="status" class="m-0 text-sm text-(--color-text-muted)">
                     {t('discover.importing')}
                   </p>
                 {:else if downloadState === 'imported'}
-                  <p role="status" class="text-sm font-medium text-(--color-primary)">
+                  <p role="status" class="m-0 text-sm font-medium text-(--color-primary)">
                     {t('discover.imported')}
                   </p>
                 {:else if downloadState === 'cancelled'}
-                  <p role="status" class="text-sm text-(--color-text-muted)">
+                  <p role="status" class="m-0 text-sm text-(--color-text-muted)">
                     {t('discover.downloadCancelled')}
                   </p>
                   <Button variant="secondary" size="sm" class="mt-2" onclick={onRetryDownload}>
                     {t('discover.retry')}
                   </Button>
                 {:else}
-                  <p role="alert" class="text-sm text-(--color-text-muted)">
+                  <p role="alert" class="m-0 text-sm text-(--color-text-muted)">
                     {t('discover.downloadFailed')}{#if downloadError !== null}
                       {` (${downloadError})`}{/if}
                   </p>
@@ -612,6 +686,56 @@
               </a>
             {/if}
           </div>
+
+          <!-- Scrollable / expandable chapter list card (below CTAs) -->
+          {#if isAudiobook && audioTracks.length > 0}
+            <div class="mt-5" data-testid="discover-audiobook-chapters">
+              <div class="mb-2 flex items-center justify-between gap-2">
+                <p
+                  class="m-0 text-xs font-semibold tracking-wide text-(--color-text-muted) uppercase"
+                >
+                  {t('discover.audiobook.chapterList')}
+                </p>
+                <span class="text-xs tabular-nums text-(--color-text-muted)">
+                  {audioTracks.length}
+                </span>
+              </div>
+              <div
+                class="overflow-hidden rounded-xl border border-(--color-edge) bg-(--color-surface-subtle)/40"
+              >
+                <ol
+                  class="m-0 max-h-56 list-none divide-y divide-(--color-edge)/50 overflow-y-auto p-0 text-sm"
+                >
+                  {#each visibleAudioTracks as track (track.index)}
+                    <li
+                      class="flex items-baseline justify-between gap-3 px-3 py-2 transition-colors hover:bg-(--color-surface-hover)/60"
+                    >
+                      <span class="min-w-0 truncate text-(--color-primary)">
+                        <span class="mr-2 tabular-nums text-(--color-text-muted)"
+                          >{track.index + 1}.</span
+                        >{track.title}
+                      </span>
+                      <span class="shrink-0 text-xs tabular-nums text-(--color-text-muted)"
+                        >{formatTrackDuration(track.durationMs)}</span
+                      >
+                    </li>
+                  {/each}
+                </ol>
+                {#if hasMoreChapters}
+                  <button
+                    type="button"
+                    data-testid="discover-audiobook-chapters-toggle"
+                    onclick={() => (chaptersExpanded = !chaptersExpanded)}
+                    class="w-full cursor-pointer border-t border-(--color-edge)/60 bg-(--color-surface-subtle)/70 px-3 py-2 text-center text-xs font-semibold text-(--color-brand-text) transition-colors hover:bg-(--color-surface-hover)"
+                  >
+                    {chaptersExpanded
+                      ? t('discover.audiobook.showLessChapters')
+                      : t('discover.audiobook.showAllChapters', { count: audioTracks.length })}
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/if}
         </div>
       </div>
 
@@ -635,10 +759,5 @@
         <DiscoverAccessSection {access} {t} />
       {/if}
     {/if}
-  {/snippet}
-  {#snippet footer()}
-    <Button variant="secondary" size="sm" onclick={onDismiss}>
-      {t('discover.dismiss')}
-    </Button>
   {/snippet}
 </Modal>

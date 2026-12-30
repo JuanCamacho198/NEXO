@@ -7,17 +7,22 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -40,9 +45,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.domain.discover.DiscoverFilters
 import com.nexo.domain.discover.DiscoverFormatFilter
@@ -92,86 +102,172 @@ fun DiscoverMediaTypePills(
     )
     val hasMeasuredBounds = activeBounds != null && indicatorWidth > 0f
 
+    Box(
+        modifier =
+            modifier
+                .horizontalScroll(rememberScrollState()),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .clip(CircleShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, CircleShape)
+                    .padding(3.dp)
+                    .drawBehind {
+                        if (hasMeasuredBounds) {
+                            val radius = CornerRadius(size.height / 2f)
+                            drawRoundRect(
+                                color = colors.accentOrange,
+                                topLeft = Offset(indicatorLeft, 0f),
+                                size = Size(indicatorWidth, size.height),
+                                cornerRadius = radius,
+                            )
+                        }
+                    },
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val pills =
+                listOf(
+                    Triple(DiscoverMediaTypeFilter.ALL, R.string.discover_media_all, null),
+                    Triple(DiscoverMediaTypeFilter.BOOKS, R.string.discover_media_books, NexoIcons.Book),
+                    Triple(DiscoverMediaTypeFilter.AUDIOBOOKS, R.string.discover_media_audiobooks, Icons.Rounded.Headphones),
+                )
+            pills.forEach { (filter, labelRes, icon) ->
+                val active = selected == filter
+                val label = stringResource(labelRes)
+                val containerColor by animateColorAsState(
+                    targetValue =
+                        when {
+                            active && !hasMeasuredBounds -> colors.accentOrange
+                            else -> Color.Transparent
+                        },
+                    animationSpec = tween(if (animationsEnabled) 180 else 0),
+                    label = "mediaPillContainer",
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (active) colors.onAccentOrange else colors.textSecondary,
+                    animationSpec = tween(if (animationsEnabled) 180 else 0),
+                    label = "mediaPillContent",
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (active) colors.onAccentOrange else colors.textSecondary,
+                    animationSpec = tween(if (animationsEnabled) 180 else 0),
+                    label = "mediaPillIcon",
+                )
+                Row(
+                    modifier =
+                        Modifier
+                            .onGloballyPositioned { coords ->
+                                pillBounds[filter] = coords.positionInParent().x to coords.size.width.toFloat()
+                            }.clip(CircleShape)
+                            .background(containerColor)
+                            .clickable(onClickLabel = label) {
+                                if (!active) uiSoundPlayer.play(UiSound.PILL)
+                                onSelect(filter)
+                            }.padding(horizontal = 13.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = iconTint,
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = contentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact collapsible Filters toggle placed beside [DiscoverSearchField].
+ * Shows a subtle surface/border style (never competing with the primary solid
+ * accent of [DiscoverMediaTypePills]) and displays a numeric badge whenever
+ * panel filters are active.
+ */
+@Composable
+fun DiscoverFiltersToggleButton(
+    expanded: Boolean,
+    activeFilterCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val highlighted = expanded || activeFilterCount > 0
+    val shape = RoundedCornerShape(12.dp)
+    val label = stringResource(R.string.discover_filters_toggle)
+    val accessibilityLabel =
+        if (activeFilterCount > 0) {
+            stringResource(R.string.discover_filters_toggle_count, activeFilterCount)
+        } else {
+            label
+        }
+    val containerColor = if (highlighted) colors.surfaceVariant else colors.surface
+    val borderColor = if (highlighted) colors.textSecondary.copy(alpha = 0.35f) else colors.borderSubtle
+    val contentColor = if (highlighted) colors.textPrimary else colors.textSecondary
+
     Row(
         modifier =
             modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    if (hasMeasuredBounds) {
-                        val radius = CornerRadius(size.height / 2f)
-                        drawRoundRect(
-                            color = colors.accentOrange,
-                            topLeft = Offset(indicatorLeft, 0f),
-                            size = Size(indicatorWidth, size.height),
-                            cornerRadius = radius,
-                        )
-                    }
-                },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .height(48.dp)
+                .clip(shape)
+                .background(containerColor)
+                .border(1.dp, borderColor, shape)
+                .clickable(onClickLabel = accessibilityLabel) {
+                    uiSoundPlayer.play(UiSound.PILL)
+                    onClick()
+                }.semantics(mergeDescendants = true) {
+                    contentDescription = accessibilityLabel
+                }.testTag("discover_filters_toggle")
+                .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val pills =
-            listOf(
-                Triple(DiscoverMediaTypeFilter.ALL, R.string.discover_media_all, null),
-                Triple(DiscoverMediaTypeFilter.BOOKS, R.string.discover_media_books, NexoIcons.Book),
-                Triple(DiscoverMediaTypeFilter.AUDIOBOOKS, R.string.discover_media_audiobooks, Icons.Rounded.Headphones),
-            )
-        pills.forEach { (filter, labelRes, icon) ->
-            val active = selected == filter
-            val label = stringResource(labelRes)
-            val containerColor by animateColorAsState(
-                targetValue =
-                    when {
-                        active && !hasMeasuredBounds -> colors.accentOrange
-                        active -> Color.Transparent
-                        else -> colors.surface
-                    },
-                animationSpec = tween(if (animationsEnabled) 180 else 0),
-                label = "mediaPillContainer",
-            )
-            val contentColor by animateColorAsState(
-                targetValue = if (active) colors.onAccentOrange else colors.textPrimary,
-                animationSpec = tween(if (animationsEnabled) 180 else 0),
-                label = "mediaPillContent",
-            )
-            val iconTint by animateColorAsState(
-                targetValue = if (active) colors.onAccentOrange else colors.accentOrange,
-                animationSpec = tween(if (animationsEnabled) 180 else 0),
-                label = "mediaPillIcon",
-            )
-            val borderColor by animateColorAsState(
-                targetValue = if (active) Color.Transparent else colors.borderSubtle,
-                animationSpec = tween(if (animationsEnabled) 180 else 0),
-                label = "mediaPillBorder",
-            )
-            Row(
+        Icon(
+            imageVector = Icons.Rounded.Tune,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = contentColor,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (activeFilterCount > 0) {
+            Box(
                 modifier =
                     Modifier
-                        .onGloballyPositioned { coords ->
-                            pillBounds[filter] = coords.positionInParent().x to coords.size.width.toFloat()
-                        }.clip(CircleShape)
-                        .background(containerColor)
-                        .border(1.dp, borderColor, CircleShape)
-                        .clickable(onClickLabel = label) {
-                            if (!active) uiSoundPlayer.play(UiSound.PILL)
-                            onSelect(filter)
-                        }.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        .defaultMinSize(minWidth = 20.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentOrange.copy(alpha = 0.18f))
+                        .testTag("discover_filters_badge")
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = iconTint,
-                    )
-                }
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    color = contentColor,
+                    text = activeFilterCount.toString(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.accentOrange,
+                    maxLines = 1,
                 )
             }
         }
@@ -206,6 +302,7 @@ fun DiscoverFilterBar(
     onSortChange: ((DiscoverSortOrder) -> Unit)? = null,
     activeFilterCount: Int = filters.activeCount + if (sourceFilter is DiscoverSourceFilter.Source) 1 else 0,
     onMediaTypeChange: ((DiscoverMediaTypeFilter) -> Unit)? = null,
+    showFormat: Boolean = true,
 ) {
     val colors = nexoColors
     LazyRow(
@@ -248,11 +345,13 @@ fun DiscoverFilterBar(
             )
         }
 
-        item(key = "filter_format") {
-            FormatFilterChip(
-                selected = filters.format,
-                onSelect = onFormatChange,
-            )
+        if (showFormat) {
+            item(key = "filter_format") {
+                FormatFilterChip(
+                    selected = filters.format,
+                    onSelect = onFormatChange,
+                )
+            }
         }
 
         if (showSort && onSortChange != null) {
@@ -527,6 +626,8 @@ private fun DropdownFilterChip(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Icon(
             imageVector = NexoIcons.ChevronDown,

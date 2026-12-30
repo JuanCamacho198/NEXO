@@ -1908,4 +1908,122 @@ describe('discover rails — 5-rail eBook budget, silent fallback & audiobook in
     const blank = { ...book('librivox:3'), coverUrl: '   ' };
     expect(filterAudiobookRailCovers([covered, coverless, blank])).toEqual([covered]);
   });
+
+  it('strictly keeps only target-language audiobooks in "Audiolibros en tu idioma" and tops up from Internet Archive', async () => {
+    const lvEs: CatalogBook = {
+      ...book('librivox:es-1'),
+      provider: BUILTIN_LIBRIVOX,
+      languages: ['es'],
+    };
+    const lvEn: CatalogBook = {
+      ...book('librivox:en-1'),
+      provider: BUILTIN_LIBRIVOX,
+      languages: ['en'],
+    };
+    const lvDe: CatalogBook = {
+      ...book('librivox:de-1'),
+      provider: BUILTIN_LIBRIVOX,
+      languages: ['de'],
+    };
+    const lvFr: CatalogBook = {
+      ...book('librivox:fr-1'),
+      provider: BUILTIN_LIBRIVOX,
+      languages: ['fr'],
+    };
+    const iaEs: CatalogBook = {
+      ...book('archive:es-2'),
+      provider: BUILTIN_INTERNET_ARCHIVE,
+      languages: ['es'],
+    };
+    const iaEn: CatalogBook = {
+      ...book('archive:en-2'),
+      provider: BUILTIN_INTERNET_ARCHIVE,
+      languages: ['en'],
+    };
+
+    const { provider } = recordingProvider({
+      bySource: (sourceId) => {
+        if (sourceId === BUILTIN_LIBRIVOX) return [lvEn, lvDe, lvFr, lvEs];
+        if (sourceId === BUILTIN_INTERNET_ARCHIVE) return [iaEs, iaEn];
+        return [book(`${sourceId}:ok`)];
+      },
+    });
+
+    const state = new DiscoverRailsDomainState({ provider, now: pinnedNow, appLanguage: 'es' });
+    await state.refreshRails();
+
+    const langRailIndex = state.specs.findIndex(
+      (spec) => spec.kind === 'audiobook' && spec.audiobookKind === 'language',
+    );
+    expect(langRailIndex).toBeGreaterThanOrEqual(0);
+    const langRail = state.rails[langRailIndex];
+    expect(langRail?.kind).toBe('Loaded');
+    if (langRail?.kind === 'Loaded') {
+      expect(langRail.books.map((b) => b.id)).toEqual(['librivox:es-1', 'archive:es-2']);
+      expect(langRail.books.every((b) => b.languages[0] === 'es')).toBe(true);
+    }
+    state.dispose();
+  });
+
+  it('prioritizes app language when a topic shelf falls back to Internet Archive eBooks', async () => {
+    const iaEn1: CatalogBook = {
+      ...book('archive-ebook:en-1'),
+      provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      title: 'English History 1',
+      languages: ['en'],
+    };
+    const iaEn2: CatalogBook = {
+      ...book('archive-ebook:en-2'),
+      provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      title: 'English History 2',
+      languages: ['en'],
+    };
+    const iaEs1: CatalogBook = {
+      ...book('archive-ebook:es-1'),
+      provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      title: 'Historia de España',
+      languages: ['es'],
+    };
+    const iaEs2: CatalogBook = {
+      ...book('archive-ebook:es-2'),
+      provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      title: 'Historia de América',
+      languages: ['es'],
+    };
+
+    const requests: Array<{ sourceId: string; query: string; language?: string | null }> = [];
+    const base = recordingProvider().provider;
+    const provider: CatalogProvider = {
+      ...base,
+      async topic(_term): Promise<PagedResult> {
+        // Simulates CompositeCatalogProvider falling back to Internet Archive eBooks without language filter.
+        return paged([iaEn1, iaEn2]);
+      },
+      async searchSource(sourceId, query, _page, filters): Promise<PagedResult> {
+        requests.push({ sourceId, query, language: filters?.language });
+        if (sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS && filters?.language === 'es') {
+          return paged([iaEs1, iaEs2]);
+        }
+        return paged([]);
+      },
+    };
+
+    const result = await loadRail(
+      provider,
+      { kind: 'topic', term: 'history', titleKey: 'discover.rail.topic.history' },
+      DISCOVER_RAIL_FETCH_LIMIT,
+      undefined,
+      'es',
+    );
+
+    expect(requests).toEqual([
+      { sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS, query: 'history', language: 'es' },
+    ]);
+    expect(result.results.map((b) => b.id)).toEqual([
+      'archive-ebook:es-1',
+      'archive-ebook:es-2',
+      'archive-ebook:en-1',
+      'archive-ebook:en-2',
+    ]);
+  });
 });

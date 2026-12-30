@@ -88,6 +88,32 @@ fun librivoxLanguageCode(name: String?): String? {
 }
 
 /**
+ * Strict client-side language check for LibriVox feed records.
+ *
+ * The LibriVox `/api/feed/audiobooks/` endpoint ignores `&language=` on browse
+ * queries and returns audiobooks in every language (DE, FR, EN, NL, etc.). When
+ * a supported [requestedLanguage] is supplied, only records whose `language`
+ * field explicitly includes that language survive; blank or unmapped languages
+ * are rejected so non-matching books can never leak into a language-scoped rail.
+ */
+internal fun matchesLibriVoxLanguage(
+    recordLanguage: String,
+    requestedLanguage: String?,
+): Boolean {
+    val targetCode =
+        requestedLanguage
+            ?.trim()
+            ?.lowercase()
+            ?.substringBefore('-')
+            ?.substringBefore('_')
+            ?.takeIf { it.isNotEmpty() } ?: return true
+    if (targetCode !in LIBRIVOX_LANGUAGE_NAMES) return true
+    val raw = recordLanguage.trim()
+    if (raw.isEmpty()) return false
+    return targetCode in libriVoxLanguageCodes(raw)
+}
+
+/**
  * LibriVox datasource over the public JSON feed and each book's RSS enclosure
  * list. Search/browse pages the feed by limit/offset; detail fetches the JSON
  * record plus its `url_rss` XML. Pure mapping helpers are exposed for offline
@@ -111,8 +137,11 @@ open class LibriVoxDataSource(
             val params = buildFeedParams(size, offset, language)
             val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
             val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
-            val books = records.mapNotNull { mapLibriVoxBook(it) }
-            val totalCount = offset + books.size + if (books.size >= size) 1 else 0
+            val books =
+                records
+                    .filter { matchesLibriVoxLanguage(it.language, language) }
+                    .mapNotNull { mapLibriVoxBook(it) }
+            val totalCount = offset + books.size + if (records.size >= size) 1 else 0
             return CatalogSearchResult(books, totalCount)
         }
 
@@ -120,8 +149,8 @@ open class LibriVoxDataSource(
         val authorParams = buildFeedParams(size, offset, language, extra = "&author=${trimmedQuery.encode()}")
         val (titleResult, authorResult) =
             coroutineScope {
-                val titleDeferred = async { fetchFeedBooks(titleParams) }
-                val authorDeferred = async { fetchFeedBooks(authorParams) }
+                val titleDeferred = async { fetchFeedBooks(titleParams, language) }
+                val authorDeferred = async { fetchFeedBooks(authorParams, language) }
                 titleDeferred.await() to authorDeferred.await()
             }
         if (titleResult.isFailure && authorResult.isFailure) {
@@ -151,8 +180,14 @@ open class LibriVoxDataSource(
         val params = buildFeedParams(size, offset, language)
         val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
         val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
-        val books = sortLibriVoxFeatured(records.mapNotNull { mapLibriVoxBook(it) }, sort)
-        val totalCount = offset + books.size + if (books.size >= size) 1 else 0
+        val books =
+            sortLibriVoxFeatured(
+                records
+                    .filter { matchesLibriVoxLanguage(it.language, language) }
+                    .mapNotNull { mapLibriVoxBook(it) },
+                sort,
+            )
+        val totalCount = offset + books.size + if (records.size >= size) 1 else 0
         return CatalogSearchResult(books, totalCount)
     }
 
@@ -168,11 +203,18 @@ open class LibriVoxDataSource(
             librivoxLanguageName(language)?.let { append("&language=${it.encode()}") }
         }
 
-    private suspend fun fetchFeedBooks(params: String): Result<List<CatalogBook>> =
+    private suspend fun fetchFeedBooks(
+        params: String,
+        language: String?,
+    ): Result<List<CatalogBook>> =
         try {
             val res = transport.getWithRetry("$baseUrl/api/feed/audiobooks/?$params")
             val records = json.decodeFromString<LibriVoxFeedResponse>(res.body).books
-            Result.success(records.mapNotNull { mapLibriVoxBook(it) })
+            Result.success(
+                records
+                    .filter { matchesLibriVoxLanguage(it.language, language) }
+                    .mapNotNull { mapLibriVoxBook(it) },
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

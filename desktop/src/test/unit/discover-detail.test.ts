@@ -318,7 +318,8 @@ describe('DiscoverDetail modal (WU2)', () => {
     // The title renders once, as the detail heading; the modal header names the
     // context instead of repeating it one line above.
     expect(screen.getAllByText('Pride and Prejudice')).toHaveLength(1);
-    expect(screen.getByRole('dialog')).toHaveAccessibleName('sidebar.discover');
+    expect(screen.getByRole('dialog')).toHaveAccessibleName('discover.detailTitleBook');
+    expect(screen.queryByRole('button', { name: 'discover.dismiss' })).not.toBeInTheDocument();
     expect(screen.getByText('Gutenberg')).toBeInTheDocument();
     expect(screen.getByText('A classic novel.')).toBeInTheDocument();
     expect(screen.getByText('EPUB')).toBeInTheDocument();
@@ -412,6 +413,107 @@ describe('DiscoverDetail modal (WU2)', () => {
 
     render(DiscoverDetail, { props: { ...base, downloadState: 'imported' } });
     expect(await screen.findByText('discover.imported')).toBeInTheDocument();
+  });
+
+  it('renders redesigned audiobook detail with compact metadata, CTAs above chapters, expandable chapter list, and smooth monotonic progress', async () => {
+    const tracks = Array.from({ length: 12 }, (_, idx) => ({
+      index: idx,
+      title: `Capítulo ${idx + 1}`,
+      remoteUrl: `https://archive.org/download/esopo/${idx + 1}.mp3`,
+      durationMs: 180_000,
+      byteSize: 0,
+    }));
+    const audiobook = fakeBook({
+      id: 'librivox:99',
+      provider: 'builtin:librivox',
+      mediaType: 'audiobook',
+      title: 'Fábulas de Esopo, Vol. 1',
+      authors: ['Esopo'],
+      languages: ['es'],
+      durationSeconds: 41 * 60,
+      chapterCount: 12,
+      tracks,
+      formats: undefined,
+      downloadUrl: null,
+    });
+
+    const onCancelDownload = vi.fn();
+    const { rerender } = render(DiscoverDetail, {
+      props: {
+        detail: audiobook,
+        detailStatus: 'loaded',
+        t,
+        onDismiss: vi.fn(),
+        downloadState: 'idle',
+        onCancelDownload,
+      },
+    });
+
+    // Contextual audiobook modal title and no redundant footer dismiss button.
+    expect(await screen.findByRole('dialog')).toHaveAccessibleName('discover.detailTitleAudiobook');
+    expect(screen.queryByRole('button', { name: 'discover.dismiss' })).not.toBeInTheDocument();
+
+    // Compact 1-row metadata pills and CTAs rendered BEFORE the chapter list.
+    const metaRow = screen.getByTestId('discover-detail-metadata');
+    const actionsRow = screen.getByTestId('discover-detail-actions');
+    const chaptersBlock = screen.getByTestId('discover-audiobook-chapters');
+    expect(metaRow).toBeInTheDocument();
+    expect(
+      Boolean(actionsRow.compareDocumentPosition(chaptersBlock) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+
+    // Chapter list initially shows 8 items and expands all 12 on click.
+    expect(chaptersBlock.querySelectorAll('li')).toHaveLength(8);
+    const toggleBtn = screen.getByTestId('discover-audiobook-chapters-toggle');
+    await fireEvent.click(toggleBtn);
+    expect(chaptersBlock.querySelectorAll('li')).toHaveLength(12);
+
+    // Downloading state uses global chapter-based progress (no redundant "discover.downloading",
+    // never jumps to 96% when halfway through 15/30 chapters, never regresses).
+    await rerender({
+      detail: audiobook,
+      detailStatus: 'loaded',
+      t,
+      onDismiss: vi.fn(),
+      downloadState: 'downloading',
+      progressChaptersCompleted: 15,
+      progressChaptersTotal: 30,
+      progressBytes: 10_100_000,
+      progressTotal: 10_500_000,
+      progressFraction: 0.96,
+      onCancelDownload,
+    });
+
+    expect(screen.queryByText('discover.downloading')).not.toBeInTheDocument();
+    const progressCard = screen.getByTestId('discover-audiobook-download-progress');
+    expect(progressCard).toHaveTextContent('discover.audiobook.downloadingPct');
+    expect(progressCard).toHaveTextContent('discover.audiobook.chaptersShort');
+    expect(progressCard).not.toHaveTextContent('/ 10.5');
+    // At 15/30 chapters completed with partial byte totals, global progress stays near 50-53%, never 96%!
+    const firstVal = Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'));
+    expect(firstVal).toBeGreaterThanOrEqual(50);
+    expect(firstVal).toBeLessThanOrEqual(55);
+
+    // Starting chapter 16 (totalBytes grows) must NEVER jump the progress bar backwards.
+    await rerender({
+      detail: audiobook,
+      detailStatus: 'loaded',
+      t,
+      onDismiss: vi.fn(),
+      downloadState: 'downloading',
+      progressChaptersCompleted: 16,
+      progressChaptersTotal: 30,
+      progressBytes: 10_500_000,
+      progressTotal: 11_200_000,
+      progressFraction: 0.93,
+      onCancelDownload,
+    });
+    const secondVal = Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'));
+    expect(secondVal).toBeGreaterThanOrEqual(firstVal);
+    expect(secondVal).toBeLessThanOrEqual(56);
+
+    await fireEvent.click(screen.getByText('discover.downloadCancel'));
+    expect(onCancelDownload).toHaveBeenCalledOnce();
   });
 
   it('Escape closes through onDismiss (reset-on-close)', async () => {

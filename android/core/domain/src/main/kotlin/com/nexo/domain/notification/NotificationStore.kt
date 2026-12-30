@@ -2,6 +2,7 @@ package com.nexo.domain.notification
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
 
 /**
  * One entry point that composes policy + history + surfaces (U7).
@@ -55,6 +56,46 @@ class NotificationStore(
         ensureLoaded()
         val timestamp = now()
         val notification = draft.toNotification(timestamp)
+
+        // Never pollute the user Notification Center with raw technical exceptions or stack traces.
+        if (NotificationErrorHygiene.isRawTechnicalErrorText(notification.i18nKey) ||
+            NotificationErrorHygiene.containsRawTechnicalError(notification.i18nParams)
+        ) {
+            return PolicyResolution(
+                accepted = false,
+                reason = PolicyRejection.FILTERED,
+                category = notification.category,
+                interruption = notification.interruption,
+                delivery = DeliveryDecision(tray = false, toast = false, os = false),
+            )
+        }
+
+        val items = currentItems()
+
+        // Collapse identical notifications arriving within the short dedup window
+        // by refreshing the existing entry's timestamp instead of stacking duplicates.
+        val hasExistingDedupKey = notification.dedupKey != null && items.any { it.dedupKey == notification.dedupKey }
+        if (!hasExistingDedupKey) {
+            val targetFingerprint = notification.fingerprint()
+            val recentMatch =
+                items.lastOrNull { existing ->
+                    existing.fingerprint() == targetFingerprint &&
+                        abs(timestamp - existing.createdAt) < NOTIFICATION_DEDUP_WINDOW_MS
+                }
+            if (recentMatch != null) {
+                if (timestamp > recentMatch.createdAt) {
+                    history.save(recentMatch.copy(createdAt = timestamp))
+                }
+                return PolicyResolution(
+                    accepted = false,
+                    reason = PolicyRejection.DUPLICATE,
+                    category = recentMatch.category,
+                    interruption = recentMatch.interruption,
+                    delivery = DeliveryDecision(tray = false, toast = false, os = false),
+                )
+            }
+        }
+
         val resolution =
             decide(
                 PolicyInput(
@@ -66,7 +107,7 @@ class NotificationStore(
                     isAppForeground = foreground.isForeground.value,
                     isReading = isReading(),
                     now = timestamp,
-                    snapshot = snapshot(),
+                    snapshot = snapshot(items),
                     preferences = preferencesProvider(),
                 ),
             )
@@ -89,9 +130,8 @@ class NotificationStore(
      * with a dedup key), so a re-emission on the same day is capped without a
      * second store.
      */
-    private fun snapshot(): PolicySnapshot {
-        val items = currentItems()
-        return PolicySnapshot(
+    private fun snapshot(items: List<Notification>): PolicySnapshot =
+        PolicySnapshot(
             dedupKeys = items.mapNotNull { it.dedupKey }.toSet(),
             nudges =
                 items
@@ -100,7 +140,6 @@ class NotificationStore(
                         item.dedupKey?.let { NudgeRecord(it, item.createdAt) }
                     },
         )
-    }
 
     /**
      * A best-effort synchronous read of the tray for the snapshot. The
@@ -124,7 +163,20 @@ class NotificationStore(
             dedupKey = dedupKey,
         )
 
+    private fun Notification.fingerprint(): String {
+        val paramsKey =
+            i18nParams
+                ?.entries
+                ?.sortedBy { it.key }
+                ?.joinToString("&") { (key, value) -> "$key=${value.trim()}" }
+                .orEmpty()
+        return "${source.name}::${severity.name}::$i18nKey::${dedupKey.orEmpty()}::$paramsKey"
+    }
+
     companion object {
         private const val DEFAULT_ID_PREFIX = "nexo:"
+
+        /** Identical tray notifications within this window refresh timestamp instead of stacking. */
+        const val NOTIFICATION_DEDUP_WINDOW_MS: Long = 30_000L
     }
 }

@@ -104,7 +104,8 @@ class NotificationRepository(
     }
 
     private fun integrate(incoming: List<Notification>) {
-        val merged = (_items.value + incoming).distinctBy { it.id }
+        val incomingIds = incoming.mapTo(HashSet()) { it.id }
+        val merged = _items.value.filterNot { it.id in incomingIds } + incoming
         val retained = NotificationRetention.apply(merged, clockMillis())
         _items.value = retained.takeLast(MAX_NOTIFICATIONS)
         recomputeUnread()

@@ -198,4 +198,69 @@ describe('notificationCenter', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
   });
+
+  it('deduplicates identical notifications within 30s by refreshing createdAt instead of stacking', () => {
+    const t0 = 1_700_000_000_000;
+    const first = notify(
+      {
+        source: 'sync',
+        severity: 'error',
+        i18nKey: 'notifications.kind.syncFailure',
+        i18nParams: { detail: 'Offline' },
+      },
+      { now: t0, isReading: true },
+    );
+    const second = notify(
+      {
+        source: 'sync',
+        severity: 'error',
+        i18nKey: 'notifications.kind.syncFailure',
+        i18nParams: { detail: 'Offline' },
+      },
+      { now: t0 + 10_000, isReading: true },
+    );
+
+    expect(first.notification).not.toBeNull();
+    expect(second.notification).toBeNull();
+    expect(second.resolution.reason).toBe('duplicate');
+    expect(notificationCenter.items).toHaveLength(1);
+    expect(notificationCenter.items[0]!.createdAt).toBe(t0 + 10_000);
+
+    // After 30s, a new event is recorded separately.
+    const third = notify(
+      {
+        source: 'sync',
+        severity: 'error',
+        i18nKey: 'notifications.kind.syncFailure',
+        i18nParams: { detail: 'Offline' },
+      },
+      { now: t0 + 45_000, isReading: true },
+    );
+    expect(third.notification).not.toBeNull();
+    expect(notificationCenter.items).toHaveLength(2);
+  });
+
+  it('filters out raw technical JS/browser errors from the notification bell', () => {
+    const technicalDetails = [
+      'ResizeObserver loop completed with undelivered notifications.',
+      "TypeError: Cannot read properties of null (reading 'focus')",
+      'ReferenceError: foo is not defined',
+      'Unhandled Promise rejection',
+    ];
+    for (const detail of technicalDetails) {
+      const outcome = notify(
+        {
+          source: 'sync',
+          severity: 'error',
+          i18nKey: 'notifications.kind.syncFailure',
+          i18nParams: { detail },
+        },
+        { isReading: true },
+      );
+      expect(outcome.notification).toBeNull();
+      expect(outcome.resolution.reason).toBe('filtered');
+    }
+    expect(notificationCenter.items).toHaveLength(0);
+    expect(notificationCenter.unreadCount).toBe(0);
+  });
 });

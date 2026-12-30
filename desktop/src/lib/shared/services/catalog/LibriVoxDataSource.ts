@@ -340,8 +340,23 @@ export class LibriVoxDataSource {
     return params;
   }
 
-  private mapFeedBooks(feed: LibriVoxFeedResponse): CatalogBook[] {
-    return (feed.books ?? [])
+  private mapFeedBooks(
+    feed: LibriVoxFeedResponse,
+    language?: CatalogLanguageCode | null,
+  ): CatalogBook[] {
+    // LibriVox's `/api/feed/audiobooks/` endpoint ignores the `lang` query
+    // parameter and returns mixed languages. Strictly filter records whose
+    // `language` metadata is present so foreign-language audiobooks never leak
+    // into a language-scoped shelf or filter.
+    const records = feed.books ?? [];
+    const matching = language
+      ? records.filter((record) => {
+          const raw = (record.language ?? '').trim();
+          if (raw === '') return true;
+          return librivoxLanguageCode(raw) === language;
+        })
+      : records;
+    return matching
       .map((record) => mapLibriVoxBook(record, ''))
       .filter((book): book is CatalogBook => book !== null);
   }
@@ -363,7 +378,7 @@ export class LibriVoxDataSource {
     if (trimmed === '') {
       const params = this.buildBaseParams(limit, offset, filters);
       const feed = await this.getFeed(params, SEARCH_DEADLINE_MS);
-      const books = this.mapFeedBooks(feed);
+      const books = this.mapFeedBooks(feed, filters?.language);
       return { books, totalCount: offset + books.length };
     }
 
@@ -382,9 +397,13 @@ export class LibriVoxDataSource {
     }
 
     const titleBooks =
-      titleResult.status === 'fulfilled' ? this.mapFeedBooks(titleResult.value) : [];
+      titleResult.status === 'fulfilled'
+        ? this.mapFeedBooks(titleResult.value, filters?.language)
+        : [];
     const authorBooks =
-      authorResult.status === 'fulfilled' ? this.mapFeedBooks(authorResult.value) : [];
+      authorResult.status === 'fulfilled'
+        ? this.mapFeedBooks(authorResult.value, filters?.language)
+        : [];
     const books = mergeLibriVoxSearchResults(trimmed, titleBooks, authorBooks, limit);
     return { books, totalCount: offset + books.length };
   }

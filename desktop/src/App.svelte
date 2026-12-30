@@ -25,6 +25,7 @@
   } from '$lib/shared/shortcuts';
   import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
   import { logger } from '$lib/shared/logger/Logger';
+  import { isBenignBrowserError } from '$lib/shared/utils/errorHygiene';
   import {
     defaultUpdateCheckDeps,
     resolveUpdateFeedUrl,
@@ -74,13 +75,34 @@
     });
 
     // Global error handler (replaces Svelte 5's missing ErrorBoundary).
-    // Uncaught errors and unhandled rejections route through the leveled
-    // logger so universal redaction, levels, and caps apply to them.
+    // Benign browser layout/abort warnings are ignored silently. Real uncaught
+    // errors and unhandled rejections route through the leveled logger for
+    // Debug/Sentry diagnostics only — never surfaced as raw English toasts or
+    // pushed into the user Notification Center.
     const handleError = (event: ErrorEvent | PromiseRejectionEvent): void => {
       const isRejection = event instanceof PromiseRejectionEvent;
       const message = isRejection
         ? (event.reason?.message ?? event.reason?.toString() ?? 'Unhandled Promise rejection')
         : event.message;
+      const errorName = isRejection
+        ? event.reason instanceof Error
+          ? event.reason.name
+          : typeof event.reason?.name === 'string'
+            ? event.reason.name
+            : null
+        : event.error instanceof Error
+          ? event.error.name
+          : null;
+
+      if (isBenignBrowserError(message, errorName)) {
+        if (typeof event.preventDefault === 'function') {
+          try {
+            event.preventDefault();
+          } catch {}
+        }
+        return;
+      }
+
       logger.error(
         message,
         isRejection
@@ -99,9 +121,6 @@
             },
         'app_shell',
       );
-      try {
-        pushToast('error', message);
-      } catch {}
       if (isRejection && typeof event.preventDefault === 'function') {
         try {
           event.preventDefault();
@@ -176,13 +195,29 @@
     };
   });
 
-  // Track viewport for debug panel
+  // Track viewport for debug panel (deferred to rAF to avoid ResizeObserver loop warnings)
   $effect(() => {
     if (typeof window === 'undefined') return;
     debugState.updateViewport();
-    const ro = new ResizeObserver(() => debugState.updateViewport());
+    let frameId: number | null = null;
+    const ro = new ResizeObserver(() => {
+      if (typeof requestAnimationFrame !== 'function') {
+        debugState.updateViewport();
+        return;
+      }
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      frameId = requestAnimationFrame(() => {
+        frameId = null;
+        debugState.updateViewport();
+      });
+    });
     ro.observe(document.body);
-    return () => ro.disconnect();
+    return () => {
+      if (frameId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frameId);
+      }
+      ro.disconnect();
+    };
   });
 
   // Dynamically update HTML lang attribute when locale changes
