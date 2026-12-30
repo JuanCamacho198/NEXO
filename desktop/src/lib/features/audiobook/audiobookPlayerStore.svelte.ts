@@ -43,6 +43,7 @@ import {
   type AudioEffectGraphFactory,
   type AudiobookVolumeBoost,
 } from './audiobookAudioEffects';
+import { registerAudiobookPlayingCheck } from '$lib/shared/audio/uiSounds';
 
 export const AUDIOBOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
 export type AudiobookPlaybackRate = (typeof AUDIOBOOK_PLAYBACK_RATES)[number];
@@ -1512,3 +1513,4 @@ const defaultDeps: AudiobookPlayerDeps = {
 };
 
 export const audiobookPlayerStore = new AudiobookPlayerStore(defaultDeps);
+registerAudiobookPlayingCheck(() => audiobookPlayerStore.isPlaying);

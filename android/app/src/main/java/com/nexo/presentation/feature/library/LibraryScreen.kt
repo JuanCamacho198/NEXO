@@ -199,10 +199,18 @@ fun LibraryScreenContent(
             LibraryEmptyRenderState.NONE -> null
         }
     val shelfFooterContent: @Composable () -> Unit = {
-        DownloadableBooksSection(books = uiState.downloadableBooks, downloadStateMap = uiState.downloadState, isLoading = uiState.isDownloadableLoading, isDriveAuthorized = driveAuthHelper == null || driveAuthHelper.isAuthorized(), onConnectDrive = { row ->
-            pendingDownloadId = row.id
-            showDriveConnectDialog = true
-        }, onConfirmDownload = onDownload)
+        DownloadableBooksSection(
+            books = uiState.downloadableBooks,
+            downloadStateMap = uiState.downloadState,
+            progressPercentByBook = uiState.progressPercentByBook,
+            isLoading = uiState.isDownloadableLoading,
+            isDriveAuthorized = driveAuthHelper == null || driveAuthHelper.isAuthorized(),
+            onConnectDrive = { row ->
+                pendingDownloadId = row.id
+                showDriveConnectDialog = true
+            },
+            onConfirmDownload = onDownload,
+        )
     }
     val bottomInset = contentPadding.calculateBottomPadding()
     val shelf: @Composable (List<Book>, (@Composable () -> Unit)?, (@Composable () -> Unit)?) -> Unit = { books, empty, footer ->

@@ -115,3 +115,52 @@ export function topicEntriesFor(
   const start = (((baseStart + step) % length) + length) % length;
   return Array.from({ length: count }, (_, offset) => TOPIC_ROTATION[(start + offset) % length]!);
 }
+
+/** One curated daily audiobook genre shelf. */
+export interface AudiobookTopicRailEntry {
+  readonly slug: string;
+  readonly titleKey: MessageKey;
+  readonly term: string;
+}
+
+/**
+ * Daily rotating genres for the "Género narrado del día" audiobook rail:
+ * science fiction, mystery, adventure, short stories, philosophy.
+ */
+export const AUDIOBOOK_TOPIC_ROTATION: readonly AudiobookTopicRailEntry[] = [
+  {
+    slug: 'science-fiction',
+    titleKey: 'discover.rail.audiobookTopic.science-fiction',
+    term: 'science fiction',
+  },
+  {
+    slug: 'mystery',
+    titleKey: 'discover.rail.audiobookTopic.mystery',
+    term: 'mystery',
+  },
+  {
+    slug: 'adventure',
+    titleKey: 'discover.rail.audiobookTopic.adventure',
+    term: 'adventure',
+  },
+  {
+    slug: 'short-stories',
+    titleKey: 'discover.rail.audiobookTopic.short-stories',
+    term: 'short stories',
+  },
+  {
+    slug: 'philosophy',
+    titleKey: 'discover.rail.audiobookTopic.philosophy',
+    term: 'philosophy',
+  },
+];
+
+/** Deterministic daily audiobook genre entry (rotates every local calendar day). */
+export function audiobookTopicEntryFor(
+  date: Date = new Date(),
+  offset: number = 0,
+): AudiobookTopicRailEntry {
+  const length = AUDIOBOOK_TOPIC_ROTATION.length;
+  const index = (((dayOfYear(date) - 1 + Math.trunc(offset)) % length) + length) % length;
+  return AUDIOBOOK_TOPIC_ROTATION[index]!;
+}

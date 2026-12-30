@@ -1,6 +1,11 @@
 import {
+  BUILTIN_DOAB_OAPEN,
+  BUILTIN_GUTENBERG_OPDS,
   BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_LIBRIVOX,
+  BUILTIN_STANDARD_EBOOKS,
+  BUILTIN_WIKISOURCE,
   isBookDownloadable,
   liveCatalogProvider,
   matchesBookFormat,
@@ -13,6 +18,7 @@ import {
   type CatalogLanguageCode,
   type CatalogProvider,
   type CatalogSortOrder,
+  type CatalogSource,
   type CatalogSourceInfo,
   type DiscoverFormatFilter,
   type DiscoverLanguageFilter,
@@ -39,7 +45,9 @@ import { TRENDING_CHIPS } from './discoverChips';
 import { deduplicateCatalogBooksByTitle } from './discoverRailRanking';
 import {
   ALL_SOURCES,
+  canonicalSourceFilterId,
   filterBooksBySource,
+  isInternetArchiveSource,
   reconcileSourceFilter,
   type DiscoverSourceFilter,
 } from './discoverSourceFilter';
@@ -53,6 +61,7 @@ import {
 } from './DiscoverRailsDomainState.svelte';
 import type { DiscoverRailSource } from './railPlan';
 import { logger } from '$lib/shared/logger/Logger';
+import { playUiSound } from '$lib/shared/audio/uiSounds';
 import { describeError } from '$lib/shared/utils/describeError';
 
 export type DiscoverStatus =
@@ -70,15 +79,25 @@ export { CHIP_KEYWORDS, TRENDING_CHIPS, filterBooksByChip, matchesChip } from '.
 /** Source-filter predicate + narrowing helpers; re-exported for consumers. */
 export {
   ALL_SOURCES,
+  canonicalSourceFilterId,
   filterBooksBySource,
+  isInternetArchiveSource,
   matchesSource,
   reconcileSourceFilter,
+  unifyCatalogSources,
   type DiscoverSourceFilter,
 } from './discoverSourceFilter';
 /** Media-type filter predicate/state helpers; re-exported for consumers. */
 export { ALL_MEDIA, matchesMediaType, type DiscoverMediaFilter } from './discoverMediaFilter';
-/** The 3-rail plan lives in `railPlan.ts`; re-exported so existing imports keep working. */
-export { DISCOVER_RAIL_COUNT, DISCOVER_RAIL_LIMIT, type DiscoverRailSpec } from './railPlan';
+/** The rail plan lives in `railPlan.ts`; re-exported so existing imports keep working. */
+export {
+  DISCOVER_AUDIOBOOK_RAIL_COUNT,
+  DISCOVER_BOOK_RAIL_COUNT,
+  DISCOVER_RAIL_COUNT,
+  DISCOVER_RAIL_LIMIT,
+  MAX_VISIBLE_BOOK_RAILS,
+  type DiscoverRailSpec,
+} from './railPlan';
 export type { DiscoverBrowseScope, DiscoverRailState } from './DiscoverRailsDomainState.svelte';
 
 /** Single production transfer port; the Rust command owns the actual transfer. */
@@ -135,6 +154,8 @@ class DiscoverDomainState {
   errorCode = $state<CatalogErrorCode | null>(null);
   detail = $state<CatalogBook | null>(null);
   detailStatus = $state<DiscoverDetailStatus>('closed');
+  /** True while background `getDetails()` enrichment is running for a seeded detail. */
+  detailEnriching = $state(false);
   /** Download-to-import lifecycle for the open detail book. */
   downloadState = $state<DiscoverDownloadState>('idle');
   /** Code-only failure message for the retry UI (redacted at the boundary). */
@@ -184,6 +205,8 @@ class DiscoverDomainState {
   private lastDetailSeed: CatalogBook | null = null;
   /** Bumped per open/close so a superseded enrichment cannot touch the sheet. */
   private detailGeneration = 0;
+  /** In-flight background detail enrichment promise, awaited before download if needed. */
+  private detailEnrichPromise: Promise<void> | null = null;
   /** Book ids with a prefetch in flight, so repeated intent issues one request. */
   private readonly prefetchInFlight = new Set<string>();
   /** Transfer id of the in-flight backend download, or null. */
@@ -200,10 +223,14 @@ class DiscoverDomainState {
   constructor(
     private readonly provider: CatalogProvider = liveCatalogProvider,
     private readonly downloadPorts: DiscoverDownloadPorts = {},
-    rails: Pick<DiscoverRailsDeps, 'now'> = {},
+    rails: Pick<DiscoverRailsDeps, 'now' | 'appLanguage'> = {},
   ) {
     this.languageFilter = readPersistedLanguageFilter();
-    this.railsState = new DiscoverRailsDomainState({ provider: this.provider, now: rails.now });
+    this.railsState = new DiscoverRailsDomainState({
+      provider: this.provider,
+      now: rails.now,
+      appLanguage: rails.appLanguage,
+    });
     this.railsState.setFilters(this.railCatalogFilters());
   }
 
@@ -231,39 +258,40 @@ class DiscoverDomainState {
 
   setQuery(query: string): void {
     this.query = query;
-    if (query.trim() === '' && this.mediaFilter !== 'audiobook') {
+    if (query.trim() === '') {
       this.resetToIdle();
     }
   }
 
   /**
-   * One page of the active media-type branch. Audiobooks query LibriVox and
-   * Internet Archive through their per-source doors (forwarding the language
-   * filter); Books keeps the composite keyword search; All merges the
-   * audiobook page with the text catalog so audiobooks are discoverable
-   * without switching filters.
+   * One page of the active media-type & source branch.
+   * - Unified `"Internet Archive"` queries `builtin:internet-archive-ebooks`
+   *   (books), `builtin:internet-archive` (audiobooks), or both merged (`all`).
+   * - Dedicated per-source catalogs (LibriVox, Standard Ebooks, Gutenberg OPDS,
+   *   Wikisource, DOAB/OAPEN) route through `searchSource` when selected.
+   * - Otherwise: Audiobooks query LibriVox + Internet Archive Audio; Books keeps
+   *   the composite keyword search; All merges text + audiobooks.
    */
   private async fetchSearchPage(page: number): Promise<PagedResult> {
     const filters = this.activeCatalogFilters();
-    const idleAudiobookBrowse = this.query.trim() === '' && this.mediaFilter === 'audiobook';
-    const audiobookFilters: CatalogFilterOptions | undefined =
-      idleAudiobookBrowse && !filters?.sort ? { ...(filters ?? {}), sort: 'popular' } : filters;
+    const empty: PagedResult = { results: [], nexoPage: null, totalCount: 0 };
     const searchText = (): Promise<PagedResult> =>
       filters !== undefined
         ? this.provider.search(this.query, page, filters)
         : this.provider.search(this.query, page);
+    const searchSingleSource = (
+      sourceId: CatalogSource,
+      sourceFilters: CatalogFilterOptions | undefined,
+    ): Promise<PagedResult> => {
+      if (typeof this.provider.searchSource !== 'function') return Promise.resolve(empty);
+      return sourceFilters !== undefined
+        ? this.provider.searchSource(sourceId, this.query, page, sourceFilters)
+        : this.provider.searchSource(sourceId, this.query, page);
+    };
     const searchAudiobooks = async (): Promise<PagedResult> => {
-      if (typeof this.provider.searchSource !== 'function') {
-        return { results: [], nexoPage: null, totalCount: 0 };
-      }
-      const searchSource = (sourceId: typeof BUILTIN_LIBRIVOX): Promise<PagedResult> =>
-        audiobookFilters !== undefined
-          ? this.provider.searchSource!(sourceId, this.query, page, audiobookFilters)
-          : this.provider.searchSource!(sourceId, this.query, page);
-      const empty: PagedResult = { results: [], nexoPage: null, totalCount: 0 };
       const [libriVoxPage, archivePage] = await Promise.all([
-        searchSource(BUILTIN_LIBRIVOX),
-        searchSource(BUILTIN_INTERNET_ARCHIVE).catch(() => empty),
+        searchSingleSource(BUILTIN_LIBRIVOX, filters),
+        searchSingleSource(BUILTIN_INTERNET_ARCHIVE, filters).catch(() => empty),
       ]);
       return {
         results: mergeResults(libriVoxPage.results, archivePage.results),
@@ -271,6 +299,44 @@ class DiscoverDomainState {
         nexoPage: libriVoxPage.nexoPage ?? archivePage.nexoPage,
       };
     };
+
+    if (isInternetArchiveSource(this.selectedSource)) {
+      if (this.mediaFilter === 'book') {
+        return searchSingleSource(BUILTIN_INTERNET_ARCHIVE_EBOOKS, filters);
+      }
+      if (this.mediaFilter === 'audiobook') {
+        return searchSingleSource(BUILTIN_INTERNET_ARCHIVE, filters);
+      }
+      const [ebooksRes, audioRes] = await Promise.allSettled([
+        searchSingleSource(BUILTIN_INTERNET_ARCHIVE_EBOOKS, filters),
+        searchSingleSource(BUILTIN_INTERNET_ARCHIVE, filters),
+      ]);
+      if (ebooksRes.status === 'rejected' && audioRes.status === 'rejected') {
+        throw ebooksRes.reason;
+      }
+      const ebooksPage = ebooksRes.status === 'fulfilled' ? ebooksRes.value : empty;
+      const audioPage = audioRes.status === 'fulfilled' ? audioRes.value : empty;
+      return {
+        results: [...ebooksPage.results, ...audioPage.results],
+        totalCount: ebooksPage.totalCount + audioPage.totalCount,
+        nexoPage: ebooksPage.nexoPage ?? audioPage.nexoPage,
+      };
+    }
+
+    if (this.selectedSource === BUILTIN_LIBRIVOX) {
+      if (this.mediaFilter === 'book') return empty;
+      return searchSingleSource(BUILTIN_LIBRIVOX, filters);
+    }
+
+    if (
+      this.selectedSource === BUILTIN_STANDARD_EBOOKS ||
+      this.selectedSource === BUILTIN_GUTENBERG_OPDS ||
+      this.selectedSource === BUILTIN_WIKISOURCE ||
+      this.selectedSource === BUILTIN_DOAB_OAPEN
+    ) {
+      if (this.mediaFilter === 'audiobook') return empty;
+      return searchSingleSource(this.selectedSource as CatalogSource, filters);
+    }
 
     if (this.mediaFilter === 'audiobook') {
       return searchAudiobooks();
@@ -287,7 +353,7 @@ class DiscoverDomainState {
   }
 
   async searchFirstPage(): Promise<void> {
-    if (this.query.trim() === '' && this.mediaFilter !== 'audiobook') {
+    if (this.query.trim() === '') {
       this.resetToIdle();
       return;
     }
@@ -352,34 +418,45 @@ class DiscoverDomainState {
     if (seed) {
       this.detail = seed;
       this.detailStatus = 'loaded';
+      this.detailEnriching = true;
     } else {
       this.detail = null;
       this.detailStatus = 'loading';
+      this.detailEnriching = false;
     }
-    let enriched: CatalogBook;
-    try {
-      enriched = await this.provider.getDetails(id);
-    } catch (err) {
-      // A superseded open must never touch the current sheet.
+    const enrichTask = (async () => {
+      let enriched: CatalogBook;
+      try {
+        enriched = await this.provider.getDetails(id);
+      } catch (err) {
+        // A superseded open must never touch the current sheet.
+        if (this.detailGeneration !== generation) return;
+        // With a seed, enrichment is best-effort: the card's payload stays on
+        // screen instead of blanking the sheet the user is already reading.
+        if (seed) return;
+        const code = catalogCodeOf(err);
+        // Offline is its own state: the detail sheet shows connectivity copy plus
+        // a retry, not the generic "catalog unavailable" message.
+        this.detailStatus =
+          code === 'NOT_FOUND' ? 'notFound' : isOfflineCatalogCode(code) ? 'offline' : 'error';
+        return;
+      }
       if (this.detailGeneration !== generation) return;
-      // With a seed, enrichment is best-effort: the card's payload stays on
-      // screen instead of blanking the sheet the user is already reading.
-      if (seed) return;
-      const code = catalogCodeOf(err);
-      // Offline is its own state: the detail sheet shows connectivity copy plus
-      // a retry, not the generic "catalog unavailable" message.
-      this.detailStatus =
-        code === 'NOT_FOUND' ? 'notFound' : isOfflineCatalogCode(code) ? 'offline' : 'error';
-      return;
-    }
-    if (this.detailGeneration !== generation) return;
-    this.detail = enriched;
-    this.detailStatus = 'loaded';
-    // DISC-04c: additionally resolve the book's Gutendex download/PD and Open
-    // Library work/IA authorities, once per book. This runs after the seed and
-    // the enrichment are already painted, so it never delays or replaces them;
-    // a failure or a superseded generation leaves the sheet exactly as it is.
-    await this.resolveAuthorities(enriched, generation);
+      this.detail = enriched;
+      this.detailStatus = 'loaded';
+      // DISC-04c: additionally resolve the book's Gutendex download/PD and Open
+      // Library work/IA authorities, once per book. This runs after the seed and
+      // the enrichment are already painted, so it never delays or replaces them;
+      // a failure or a superseded generation leaves the sheet exactly as it is.
+      await this.resolveAuthorities(enriched, generation);
+    })().finally(() => {
+      if (this.detailGeneration === generation) {
+        this.detailEnriching = false;
+        this.detailEnrichPromise = null;
+      }
+    });
+    this.detailEnrichPromise = enrichTask;
+    await enrichTask;
   }
 
   /**
@@ -420,8 +497,38 @@ class DiscoverDomainState {
     this.detailGeneration += 1;
     this.detail = null;
     this.detailStatus = 'closed';
+    this.detailEnriching = false;
+    this.detailEnrichPromise = null;
     this.lastDetailSeed = null;
     this.resetDownload();
+  }
+
+  /**
+   * Ensure seeded detail enrichment finished (and for an audiobook still missing
+   * tracks after a transient failure, try one fresh `getDetails` fetch) before
+   * starting a download or stream.
+   */
+  private async ensureDetailReadyForTransfer(): Promise<CatalogBook | null> {
+    const generation = this.detailGeneration;
+    if (this.detailEnrichPromise !== null) {
+      await this.detailEnrichPromise.catch(() => undefined);
+      if (this.detailGeneration !== generation) return null;
+    }
+    let book = this.detail;
+    if (book && book.mediaType === 'audiobook' && (book.tracks ?? []).length === 0) {
+      this.detailEnriching = true;
+      try {
+        const refreshed = await this.provider.getDetails(book.id);
+        if (this.detailGeneration !== generation) return null;
+        this.detail = refreshed;
+        book = refreshed;
+      } catch {
+        // Keep current detail; the caller will surface UNAVAILABLE_DOWNLOAD.
+      } finally {
+        if (this.detailGeneration === generation) this.detailEnriching = false;
+      }
+    }
+    return book;
   }
 
   /**
@@ -430,16 +537,19 @@ class DiscoverDomainState {
    * stream immediately. Returns the local library book id on success.
    */
   async listenNow(): Promise<string | null> {
-    const book = this.detail;
-    if (!book || book.mediaType !== 'audiobook' || this.listenNowInFlight) return null;
-    if ((book.tracks ?? []).length === 0) {
-      this.listenNowError = 'UNAVAILABLE_DOWNLOAD';
-      return null;
-    }
+    if (this.listenNowInFlight) return null;
+    const initial = this.detail;
+    if (!initial || initial.mediaType !== 'audiobook') return null;
     this.listenNowInFlight = true;
     this.listenNowError = null;
     this.resetDownload();
     try {
+      const book = await this.ensureDetailReadyForTransfer();
+      if (!book || book.mediaType !== 'audiobook') return null;
+      if ((book.tracks ?? []).length === 0) {
+        this.listenNowError = 'UNAVAILABLE_DOWNLOAD';
+        return null;
+      }
       const result = await importDiscoverAudiobookStreaming(
         book,
         this.downloadPorts.audiobookImport,
@@ -464,22 +574,28 @@ class DiscoverDomainState {
    */
   async startDownload(option?: DownloadFormatOption): Promise<void> {
     if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
-    const book = this.detail;
+    const book = await this.ensureDetailReadyForTransfer();
     if (book?.mediaType === 'audiobook') {
       await this.startAudiobookDownload(book);
       return;
     }
-    const url = option ? option.url : (book?.downloadUrl ?? null);
+    // If enrichment replaced guessed URLs (e.g. Internet Archive eBooks metadata),
+    // prefer the enriched URL matching the requested format.
+    const enrichedOptions = book?.formats ? resolveDownloadOptions(book.formats) : [];
+    const resolvedOption = option
+      ? (enrichedOptions.find((candidate) => candidate.format === option.format) ?? option)
+      : null;
+    const url = resolvedOption ? resolvedOption.url : (book?.downloadUrl ?? null);
     if (!book || !url || url.trim() === '') {
       this.downloadState = 'error';
       this.downloadError = 'UNAVAILABLE_DOWNLOAD';
       return;
     }
     const format =
-      option?.format ??
-      resolveDownloadOptions(book.formats).find((candidate) => candidate.url === url)?.format ??
+      resolvedOption?.format ??
+      enrichedOptions.find((candidate) => candidate.url === url)?.format ??
       'epub';
-    this.lastDownloadOption = option ?? null;
+    this.lastDownloadOption = resolvedOption ?? null;
     await this.startDownloadUrl(book, url, format);
   }
 
@@ -535,6 +651,7 @@ class DiscoverDomainState {
       if (result.ok) {
         this.downloadState = 'imported';
         this.downloadError = null;
+        playUiSound('milestone');
         this.discardDownloadedFile(filePath);
         // The import landed a library row, but the module singleton was seeded
         // at boot. Refresh best-effort so the shelf reflects it immediately;
@@ -631,6 +748,7 @@ class DiscoverDomainState {
       if (result.ok) {
         this.downloadState = 'imported';
         this.downloadError = null;
+        playUiSound('milestone');
         await this.refreshLibraryAfterImport();
       } else {
         this.downloadState = 'error';
@@ -699,9 +817,19 @@ class DiscoverDomainState {
     return sources;
   }
 
-  /** Select a source (or `ALL_SOURCES`); pure state, no catalog call. */
+  /**
+   * Select a source (or `ALL_SOURCES`). Unifies `builtin:internet-archive` and
+   * `builtin:internet-archive-ebooks` under the single canonical id. Re-runs an
+   * active search so per-source catalogs (like Internet Archive) answer
+   * directly; idle rail browsing remains pure client-side narrowing.
+   */
   selectSource(source: DiscoverSourceFilter): void {
-    this.selectedSource = source;
+    const next = source === null ? ALL_SOURCES : canonicalSourceFilterId(source);
+    if (this.selectedSource === next) return;
+    this.selectedSource = next;
+    if (this.query.trim() !== '' && this.status !== 'idle') {
+      void this.searchFirstPage();
+    }
   }
 
   /**
@@ -715,12 +843,17 @@ class DiscoverDomainState {
     writePersistedLanguageFilter(language);
     this.railsState.setFilters(this.railCatalogFilters());
     void this.railsState.reloadForFilterChange();
-    if ((this.query.trim() !== '' || this.mediaFilter === 'audiobook') && this.status !== 'idle') {
+    if (this.query.trim() !== '' && this.status !== 'idle') {
       void this.searchFirstPage();
     }
     if (this.railsState.scope !== null) {
       void this.railsState.reloadScope();
     }
+  }
+
+  /** Sync the app UI language to the rails state (for the app-language audiobook rail). */
+  setAppLanguage(language: CatalogLanguageCode): void {
+    this.railsState.setAppLanguage(language);
   }
 
   /** Toggle the client-side downloadable-only filter. */
@@ -734,23 +867,22 @@ class DiscoverDomainState {
   }
 
   /**
-   * Select the media-type filter. Audiobooks browse LibriVox directly (empty
-   * query lists the catalog); Books/All return to the text rails when no
-   * search query is active.
+   * Select the media-type filter (`all` | `book` | `audiobook`).
+   * - When a search query is active, re-runs search for the selected media mode.
+   * - When idle (blank query), all three modes render curated rails
+   *   (interleaved in `all`, up to 5 book rails in `book`, 4 audiobook rails
+   *   in `audiobook`).
    */
   setMediaFilter(media: DiscoverMediaFilter): void {
     if (this.mediaFilter === media) return;
     this.mediaFilter = media;
-    const hasQuery = this.query.trim() !== '';
-    if (hasQuery || (media === 'audiobook' && this.status !== 'idle')) {
+    if (this.query.trim() !== '') {
       void this.searchFirstPage();
       return;
     }
-    if (media === 'audiobook') {
-      void this.searchFirstPage();
-      return;
+    if (this.status !== 'idle') {
+      this.resetToIdle();
     }
-    this.resetToIdle();
   }
 
   /**

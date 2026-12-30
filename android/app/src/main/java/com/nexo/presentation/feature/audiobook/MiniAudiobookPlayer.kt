@@ -1,5 +1,11 @@
 package com.nexo.presentation.feature.audiobook
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -27,6 +33,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +50,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexo.R
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.atoms.CoverThumbnail
+import com.nexo.ui.motion.rememberAnimationsEnabled
 import com.nexo.ui.theme.nexoColors
 
 /**
@@ -56,6 +70,15 @@ fun MiniAudiobookPlayer(
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    val animationsEnabled = rememberAnimationsEnabled()
+    var pendingPauseSound by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isPlaying) {
+        if (!state.isPlaying && pendingPauseSound) {
+            pendingPauseSound = false
+            uiSoundPlayer.play(UiSound.PAUSE)
+        }
+    }
     Surface(
         color = colors.surface,
         tonalElevation = 4.dp,
@@ -126,7 +149,16 @@ fun MiniAudiobookPlayer(
                     }
                 }
                 FilledIconButton(
-                    onClick = onTogglePlayPause,
+                    onClick = {
+                        if (state.isPlaying) {
+                            pendingPauseSound = true
+                            onTogglePlayPause()
+                        } else {
+                            pendingPauseSound = false
+                            uiSoundPlayer.play(UiSound.PLAY)
+                            onTogglePlayPause()
+                        }
+                    },
                     modifier = Modifier.size(40.dp),
                     shape = CircleShape,
                     colors =
@@ -135,13 +167,26 @@ fun MiniAudiobookPlayer(
                             contentColor = colors.onAccentOrange,
                         ),
                 ) {
-                    Icon(
-                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription =
-                            stringResource(
-                                if (state.isPlaying) R.string.audiobook_player_pause else R.string.audiobook_player_play,
-                            ),
-                    )
+                    AnimatedContent(
+                        targetState = state.isPlaying,
+                        transitionSpec = {
+                            if (animationsEnabled) {
+                                (scaleIn(tween(160), initialScale = 0.85f) + fadeIn(tween(160)))
+                                    .togetherWith(fadeOut(tween(120)))
+                            } else {
+                                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                            }
+                        },
+                        label = "miniPlayPauseIcon",
+                    ) { playing ->
+                        Icon(
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription =
+                                stringResource(
+                                    if (playing) R.string.audiobook_player_pause else R.string.audiobook_player_play,
+                                ),
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onClose,

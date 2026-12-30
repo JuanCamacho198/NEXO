@@ -735,6 +735,8 @@ fun NexoNavHost(
                                 activeUser = activeUserProvider,
                                 topBarIdentity = topBarIdentity,
                                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
+                                audiobookDownloader = audiobookDownloader,
+                                libraryRepository = libraryRepository,
                             )
 
                             composable(

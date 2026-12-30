@@ -9,7 +9,7 @@ import {
   matchesChip,
 } from '$lib/features/discover/DiscoverDomainState.svelte';
 import { CHIP_TAXONOMY } from '$lib/features/discover/discoverChips';
-import { DISCOVER_RAIL_FETCH_LIMIT } from '$lib/features/discover/railPlan';
+import { DISCOVER_RAIL_COUNT, DISCOVER_RAIL_FETCH_LIMIT } from '$lib/features/discover/railPlan';
 import { homeState } from '$lib/features/home/state.svelte';
 import { CompositeCatalogProvider } from '$lib/shared/services/catalog/CompositeCatalogProvider';
 import {
@@ -625,7 +625,7 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
     });
     const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
-    expect(state.rails).toHaveLength(4);
+    expect(state.rails).toHaveLength(DISCOVER_RAIL_COUNT);
     expect(state.rails[0]?.kind).toBe('Loaded');
     expect(state.rails[1]).toEqual({ kind: 'Error', code: 'UPSTREAM_ERROR', offline: false });
     // The fixed-source rails are untouched by a topic shelf's failure.
@@ -652,7 +652,7 @@ describe('desktop-descubrir Phase 3.2 — pill count, chip filter, fail-closed, 
     };
     const state = new DiscoverDomainState(provider, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
-    expect(state.rails).toHaveLength(4);
+    expect(state.rails).toHaveLength(DISCOVER_RAIL_COUNT);
     expect(state.rails[0]?.kind).toBe('Loaded');
     expect(state.rails[1]?.kind).toBe('Loaded');
     expect(state.rails[2]?.kind).toBe('Loaded');
@@ -731,8 +731,8 @@ describe('desktop-descubrir Phase 3.3 — skeleton, offline retry, discover rout
     const state = new DiscoverDomainState(flaky, {}, { now: () => new Date(2026, 5, 16) });
     await state.refreshRails();
     expect(state.isOnline).toBe(false);
-    expect(state.rails).toHaveLength(4);
-    expect(state.rails.map((rail) => rail.kind)).toEqual(['Error', 'Error', 'Error', 'Error']);
+    expect(state.rails).toHaveLength(DISCOVER_RAIL_COUNT);
+    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Error'));
     expect(state.rails[0]).toEqual({ kind: 'Error', code: 'NETWORK_ERROR', offline: true });
     failing = false;
     await state.refreshRails();

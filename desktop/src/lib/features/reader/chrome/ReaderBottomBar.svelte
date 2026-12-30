@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import ChevronLeft from 'lucide-svelte/icons/chevron-left';
   import ChevronRight from 'lucide-svelte/icons/chevron-right';
   import Bookmark from 'lucide-svelte/icons/bookmark';
@@ -92,6 +93,47 @@
   let prevButton: HTMLButtonElement | null = $state(null);
   let nextButton: HTMLButtonElement | null = $state(null);
   let focusedControl = $state<'prev' | 'next'>('prev');
+  let bookmarkRibbonDrop = $state(false);
+  let bookmarkCountPop = $state(false);
+  let ribbonTimer: ReturnType<typeof setTimeout> | undefined;
+  let countTimer: ReturnType<typeof setTimeout> | undefined;
+  let prevPageBookmarked: boolean | null = null;
+  let prevBookmarkCount: number | null = null;
+
+  onDestroy(() => {
+    clearTimeout(ribbonTimer);
+    clearTimeout(countTimer);
+  });
+
+  $effect(() => {
+    const current = pageBookmarked;
+    if (prevPageBookmarked === false && current) {
+      clearTimeout(ribbonTimer);
+      bookmarkRibbonDrop = false;
+      queueMicrotask(() => {
+        bookmarkRibbonDrop = true;
+        ribbonTimer = setTimeout(() => {
+          bookmarkRibbonDrop = false;
+        }, 220);
+      });
+    }
+    prevPageBookmarked = current;
+  });
+
+  $effect(() => {
+    const count = bookmarkCount;
+    if (prevBookmarkCount !== null && count !== prevBookmarkCount && count > 0) {
+      clearTimeout(countTimer);
+      bookmarkCountPop = false;
+      queueMicrotask(() => {
+        bookmarkCountPop = true;
+        countTimer = setTimeout(() => {
+          bookmarkCountPop = false;
+        }, 220);
+      });
+    }
+    prevBookmarkCount = count;
+  });
 
   const capabilities = $derived(getFormatCapabilities(viewerKind));
   const zoomsByScale = $derived(capabilities?.zoomKind === 'scale');
@@ -330,13 +372,18 @@
       <button
         type="button"
         onclick={onToggleBookmarks}
-        class={chromeIconButton('toggle', showBookmarks)}
+        class="{chromeIconButton('toggle', showBookmarks)} active:scale-[0.97]"
         aria-label={bookmarkControlLabel}
         title={bookmarkControlLabel}
         aria-pressed={showBookmarks}
         data-tour="reader-bookmark"
       >
-        <BookmarksIcon size={16} strokeWidth={2} class={bookmarkIconClass} aria-hidden="true" />
+        <span
+          class="inline-flex items-center justify-center"
+          class:bookmark-ribbon-drop={bookmarkRibbonDrop && !showBookmarks}
+        >
+          <BookmarksIcon size={16} strokeWidth={2} class={bookmarkIconClass} aria-hidden="true" />
+        </span>
       </button>
       {#if hasBookmarkCount}
         <!-- The count is real information, not decoration: it renders as an
@@ -348,6 +395,7 @@
           data-testid="bookmark-count"
           aria-busy={bookmarksLoading}
           class="pointer-events-none absolute top-0.5 right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-(--color-brand) px-1 text-[0.625rem] font-bold tabular-nums text-(--color-brand-on) ring-2 ring-(--color-reader-chrome)"
+          class:bookmark-count-pop={bookmarkCountPop}
         >
           {bookmarkCountText}
         </span>
@@ -359,3 +407,44 @@
     </div>
   </div>
 </footer>
+
+<style>
+  .bookmark-ribbon-drop {
+    animation: bookmark-drop 200ms var(--ease-bounce);
+  }
+
+  .bookmark-count-pop {
+    animation: bookmark-badge-pop 200ms var(--ease-bounce);
+  }
+
+  @keyframes bookmark-drop {
+    0% {
+      transform: translateY(0) scale(1);
+    }
+    45% {
+      transform: translateY(3px) scale(1.15);
+    }
+    100% {
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes bookmark-badge-pop {
+    0% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.22);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bookmark-ribbon-drop,
+    .bookmark-count-pop {
+      animation: none;
+    }
+  }
+</style>

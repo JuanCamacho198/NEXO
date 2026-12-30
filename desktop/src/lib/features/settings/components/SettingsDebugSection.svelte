@@ -2,6 +2,7 @@
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Panel from '$lib/shared/ui/layout/Panel.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import { debugState } from '$lib/shared/debug/debugState.svelte';
   import {
     getCachedDebugEnabled,
@@ -24,6 +25,7 @@
 
   async function onToggle(): Promise<void> {
     const next = !debugEnabled;
+    playUiSound(next ? 'tap' : 'toggleOff');
     debugEnabled = next;
     debugState.enabled = next;
     await setDebugEnabled(next);

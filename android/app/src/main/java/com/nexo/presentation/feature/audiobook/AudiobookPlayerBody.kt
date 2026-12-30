@@ -43,8 +43,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +60,8 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nexo.R
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.theme.nexoColors
 import kotlin.math.abs
 import kotlin.math.cos
@@ -77,6 +81,8 @@ internal fun FullPlayerBody(
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
+    val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     Column(
         modifier =
             modifier
@@ -157,7 +163,11 @@ internal fun FullPlayerBody(
             onChapters = onOpenChapters,
             onTimer = onOpenTimer,
             onSpeed = onOpenSpeed,
-            onBookmark = controller.bookmarks::addBookmark,
+            onBookmark = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                uiSoundPlayer.play(UiSound.BOOKMARK)
+                controller.bookmarks.addBookmark()
+            },
         )
         if (state.hasStreamingTracks || state.isOfflineDownloaded || state.hasRemovableOfflineAudio) {
             Spacer(modifier = Modifier.height(12.dp))

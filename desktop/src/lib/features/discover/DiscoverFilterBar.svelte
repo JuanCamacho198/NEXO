@@ -12,7 +12,12 @@
     DiscoverFormatFilter,
     DiscoverLanguageFilter,
   } from '$lib/shared/services/catalog';
-  import { ALL_SOURCES, type DiscoverSourceFilter } from './discoverSourceFilter';
+  import {
+    ALL_SOURCES,
+    canonicalSourceFilterId,
+    unifyCatalogSources,
+    type DiscoverSourceFilter,
+  } from './discoverSourceFilter';
   import { ALL_MEDIA, type DiscoverMediaFilter } from './discoverMediaFilter';
   import { providerLabel } from './discoverProviderLabel';
 
@@ -41,6 +46,7 @@
     t,
     sources,
     mediaFilter = ALL_MEDIA,
+    showMediaFilter = true,
     language,
     selectedSource,
     downloadableOnly,
@@ -59,6 +65,8 @@
     t: Translate;
     sources: readonly CatalogSourceInfo[];
     mediaFilter?: DiscoverMediaFilter;
+    /** Hide the inline media dropdown when DiscoverScreen renders the top media pill tabs. */
+    showMediaFilter?: boolean;
     language: DiscoverLanguageFilter;
     selectedSource: DiscoverSourceFilter;
     downloadableOnly: boolean;
@@ -96,9 +104,14 @@
     ...orderedLanguages.map((opt) => ({ value: opt.code, label: opt.label })),
   ]);
 
+  const unifiedSources = $derived(unifyCatalogSources(sources));
+  const normalizedSelectedSource = $derived(
+    selectedSource ? canonicalSourceFilterId(selectedSource) : '',
+  );
+
   const sourceOptions: Option[] = $derived([
     { value: '', label: t('discover.sourceFilter.all') },
-    ...sources.map((source) => ({
+    ...unifiedSources.map((source) => ({
       value: source.sourceId,
       label: providerLabel(source.sourceId),
     })),
@@ -121,16 +134,18 @@
   aria-label={t('discover.filter.barAria')}
   class="flex flex-wrap items-center gap-2"
 >
-  <!-- Media type dropdown (All / Books / Audiobooks) -->
-  <Dropdown
-    variant="pill"
-    active={mediaFilter !== ALL_MEDIA}
-    aria-label={t('discover.filter.mediaLabel')}
-    data-testid="discover-filter-media"
-    options={mediaOptions}
-    value={mediaFilter}
-    onchange={({ value }) => onMediaChange(value as DiscoverMediaFilter)}
-  />
+  <!-- Media type dropdown (All / Books / Audiobooks) — hidden when top pills are shown -->
+  {#if showMediaFilter}
+    <Dropdown
+      variant="pill"
+      active={mediaFilter !== ALL_MEDIA}
+      aria-label={t('discover.filter.mediaLabel')}
+      data-testid="discover-filter-media"
+      options={mediaOptions}
+      value={mediaFilter}
+      onchange={({ value }) => onMediaChange(value as DiscoverMediaFilter)}
+    />
+  {/if}
 
   <!-- Language dropdown -->
   <Dropdown
@@ -144,14 +159,14 @@
   />
 
   <!-- Source dropdown -->
-  {#if sources.length > 0}
+  {#if unifiedSources.length > 0}
     <Dropdown
       variant="pill"
       active={selectedSource !== ALL_SOURCES}
       aria-label={t('discover.filter.sourceLabel')}
       data-testid="discover-filter-source"
       options={sourceOptions}
-      value={selectedSource ?? ''}
+      value={normalizedSelectedSource}
       onchange={({ value }) => onSourceChange(value === '' ? ALL_SOURCES : value)}
     />
   {/if}
@@ -167,16 +182,18 @@
     {t('discover.filter.downloadableOnly')}
   </FilterChip>
 
-  <!-- Format dropdown -->
-  <Dropdown
-    variant="pill"
-    active={format !== 'all'}
-    aria-label={t('discover.filter.formatLabel')}
-    data-testid="discover-filter-format"
-    options={formatOptions}
-    value={format}
-    onchange={({ value }) => onFormatChange(value as DiscoverFormatFilter)}
-  />
+  <!-- Format dropdown (eBooks only; hidden when browsing Audiobooks) -->
+  {#if mediaFilter !== 'audiobook'}
+    <Dropdown
+      variant="pill"
+      active={format !== 'all'}
+      aria-label={t('discover.filter.formatLabel')}
+      data-testid="discover-filter-format"
+      options={formatOptions}
+      value={format}
+      onchange={({ value }) => onFormatChange(value as DiscoverFormatFilter)}
+    />
+  {/if}
 
   <!-- Sort dropdown (search results and opened sections only, never home rails) -->
   {#if showSort}

@@ -27,6 +27,8 @@ import com.nexo.domain.model.PageTurnAnimation
 import com.nexo.domain.model.ReaderColumns
 import com.nexo.domain.model.ReaderSettings
 import com.nexo.domain.model.ScrollMode
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.molecules.reader.ReaderSheetColors
 
 /** "Reading" block of the appearance panel: how pages turn, not how text looks. */
@@ -47,12 +49,18 @@ fun ReadingOptionsSection(
         )
 
         AppearanceSectionLabel(stringResource(R.string.reader_page_turn_animation))
-        SegmentedRow(modifier = Modifier.alpha(if (paginated) 1f else 0.55f)) {
+        val pageTurnItems =
             listOf(
                 PageTurnAnimation.NONE to R.string.reader_page_turn_none,
                 PageTurnAnimation.SLIDE to R.string.reader_page_turn_slide,
                 PageTurnAnimation.FADE to R.string.reader_page_turn_fade,
-            ).forEach { (animation, labelRes) ->
+            )
+        SegmentedRow(
+            selectedIndex = pageTurnItems.indexOfFirst { it.first == settings.pageTurnAnimation }.takeIf { it >= 0 },
+            segmentCount = pageTurnItems.size,
+            modifier = Modifier.alpha(if (paginated) 1f else 0.55f),
+        ) {
+            pageTurnItems.forEach { (animation, labelRes) ->
                 TextSegment(
                     selected = settings.pageTurnAnimation == animation,
                     label = stringResource(labelRes),
@@ -72,12 +80,18 @@ fun ReadingOptionsSection(
 
         Spacer(Modifier.height(16.dp))
         AppearanceSectionLabel(stringResource(R.string.reader_columns))
-        SegmentedRow(modifier = Modifier.alpha(if (paginated) 1f else 0.55f)) {
+        val columnItems =
             listOf(
                 ReaderColumns.AUTO to R.string.reader_columns_auto,
                 ReaderColumns.ONE to R.string.reader_columns_one,
                 ReaderColumns.TWO to R.string.reader_columns_two,
-            ).forEach { (columns, labelRes) ->
+            )
+        SegmentedRow(
+            selectedIndex = columnItems.indexOfFirst { it.first == settings.columns }.takeIf { it >= 0 },
+            segmentCount = columnItems.size,
+            modifier = Modifier.alpha(if (paginated) 1f else 0.55f),
+        ) {
+            columnItems.forEach { (columns, labelRes) ->
                 TextSegment(
                     selected = settings.columns == columns,
                     label = stringResource(labelRes),
@@ -165,13 +179,21 @@ private fun ReadingSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     enabled: Boolean = true,
 ) {
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .alpha(if (enabled) 1f else 0.55f)
-                .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-                .padding(vertical = 10.dp),
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = { next ->
+                        uiSoundPlayer.play(if (next) UiSound.TAP else UiSound.TOGGLE_OFF)
+                        onCheckedChange(next)
+                    },
+                ).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {

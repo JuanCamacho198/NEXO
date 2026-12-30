@@ -251,7 +251,14 @@ open class LibriVoxCatalogProvider(
         language: String?,
         sort: DiscoverSortOrder,
     ): PagedResult {
-        val result = ds.search(query, page, language = language)
+        val result =
+            if (query.isBlank() && sort != DiscoverSortOrder.RELEVANCE) {
+                val featuredSort =
+                    if (sort == DiscoverSortOrder.NEWEST) CatalogFeaturedSort.NEWEST else CatalogFeaturedSort.POPULAR
+                ds.featured(featuredSort, page, language = language)
+            } else {
+                ds.search(query, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -319,7 +326,14 @@ open class InternetArchiveCatalogProvider(
         language: String?,
         sort: DiscoverSortOrder,
     ): PagedResult {
-        val result = ds.search(query, page, language = language)
+        val result =
+            if (query.isBlank() && sort != DiscoverSortOrder.RELEVANCE) {
+                val featuredSort =
+                    if (sort == DiscoverSortOrder.NEWEST) CatalogFeaturedSort.NEWEST else CatalogFeaturedSort.POPULAR
+                ds.featured(featuredSort, page, language = language)
+            } else {
+                ds.search(query, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -386,7 +400,14 @@ open class InternetArchiveEbooksCatalogProvider(
         language: String?,
         sort: DiscoverSortOrder,
     ): PagedResult {
-        val result = ds.search(query, page, language = language)
+        val result =
+            if (query.isBlank() && sort != DiscoverSortOrder.RELEVANCE) {
+                val featuredSort =
+                    if (sort == DiscoverSortOrder.NEWEST) CatalogFeaturedSort.NEWEST else CatalogFeaturedSort.POPULAR
+                ds.featured(featuredSort, page, language = language)
+            } else {
+                ds.search(query, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -456,7 +477,14 @@ open class ProjectGutenbergOpdsCatalogProvider(
         language: String?,
         sort: DiscoverSortOrder,
     ): PagedResult {
-        val result = ds.search(query, page, language = language)
+        val result =
+            if (query.isBlank() && sort != DiscoverSortOrder.RELEVANCE) {
+                val featuredSort =
+                    if (sort == DiscoverSortOrder.NEWEST) CatalogFeaturedSort.NEWEST else CatalogFeaturedSort.POPULAR
+                ds.featured(featuredSort, page, language = language)
+            } else {
+                ds.search(query, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -527,7 +555,14 @@ open class WikisourceCatalogProvider(
         language: String?,
         sort: DiscoverSortOrder,
     ): PagedResult {
-        val result = ds.search(query, page, language = language)
+        val result =
+            if (query.isBlank() && sort != DiscoverSortOrder.RELEVANCE) {
+                val featuredSort =
+                    if (sort == DiscoverSortOrder.NEWEST) CatalogFeaturedSort.NEWEST else CatalogFeaturedSort.POPULAR
+                ds.featured(featuredSort, page, language = language)
+            } else {
+                ds.search(query, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 
@@ -597,7 +632,14 @@ open class DoabOapenCatalogProvider(
         language: String?,
         sort: DiscoverSortOrder,
     ): PagedResult {
-        val result = ds.search(query, page, language = language)
+        val result =
+            if (query.isBlank() && sort != DiscoverSortOrder.RELEVANCE) {
+                val featuredSort =
+                    if (sort == DiscoverSortOrder.NEWEST) CatalogFeaturedSort.NEWEST else CatalogFeaturedSort.POPULAR
+                ds.featured(featuredSort, page, language = language)
+            } else {
+                ds.search(query, page, language = language)
+            }
         return toPagedResult(result.books, page, result.totalCount)
     }
 

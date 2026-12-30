@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.StarHalf
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
@@ -436,8 +437,11 @@ object NexoIcons {
     /** Filter funnel — three narrowing lines. Source: `Icons.Rounded.FilterList`. */
     val FilterList = Icons.Rounded.FilterList
 
-    /** Notification bell. Source: `Icons.Rounded.Notifications`. */
+    /** Notifications bell. Source: `Icons.Rounded.Notifications`. */
     val Notifications = Icons.Rounded.Notifications
+
+    /** Speaker with sound waves (interface sounds setting). RTL mirrors. Source: `Icons.AutoMirrored.Rounded.VolumeUp`. */
+    val VolumeUp = Icons.AutoMirrored.Rounded.VolumeUp
 
     /** Grid of four rounded squares (library view toggle). Source: `Icons.Rounded.GridView`. */
     val GridView = Icons.Rounded.GridView

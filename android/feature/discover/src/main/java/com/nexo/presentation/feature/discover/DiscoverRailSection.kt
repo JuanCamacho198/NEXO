@@ -185,6 +185,12 @@ private fun DiscoverRailCard(
                     .width(RAIL_CARD_WIDTH)
                     .height(RAIL_COVER_HEIGHT)
                     .then(if (coverless) Modifier.testTag(RAIL_TEXT_CARD_TAG) else Modifier),
+            overlay = {
+                AudiobookCoverBadge(
+                    book = book,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
+            },
         )
         // Two reserved lines keep every card's badges on the same baseline,
         // whether the title wraps or not.

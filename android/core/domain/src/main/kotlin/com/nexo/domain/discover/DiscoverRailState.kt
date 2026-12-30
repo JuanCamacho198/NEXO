@@ -44,5 +44,11 @@ sealed interface DiscoverRailState {
          * used.
          */
         val topicTerm: String? = null,
+        /** True when this shelf is an audiobook rail (LibriVox / IA Audio). */
+        val isAudiobookRail: Boolean = false,
+        /** Optional per-source query term (e.g. rotating audiobook genre) for "See all". */
+        val searchTerm: String? = null,
+        /** Optional fixed language override for "See all" (e.g. "Audiobooks in your language"). */
+        val railLanguage: String? = null,
     ) : DiscoverRailState
 }

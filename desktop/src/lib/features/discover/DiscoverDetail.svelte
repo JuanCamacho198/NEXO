@@ -5,6 +5,7 @@
   import Play from 'lucide-svelte/icons/play';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import {
     addonSourceIdOf,
@@ -36,6 +37,7 @@
   let {
     detail,
     detailStatus,
+    detailEnriching = false,
     t,
     onDismiss,
     downloadState = 'idle',
@@ -66,6 +68,8 @@
   }: {
     detail: CatalogBook | null;
     detailStatus: DiscoverDetailStatus;
+    /** True while background metadata/tracks enrichment is in flight for a seeded card. */
+    detailEnriching?: boolean;
     t: Translate;
     onDismiss: () => void;
     downloadState?: DiscoverDownloadState;
@@ -320,8 +324,11 @@
                         role="radio"
                         aria-checked={isSelected}
                         disabled={downloadInFlight}
-                        onclick={() => (selectedFormat = option.format)}
-                        class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-brand) disabled:cursor-not-allowed disabled:opacity-60 {isSelected
+                        onclick={() => {
+                          if (selectedOption?.format !== option.format) playUiSound('pill');
+                          selectedFormat = option.format;
+                        }}
+                        class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold tracking-wide transition-[background-color,color,border-color,transform] duration-[180ms] ease-(--ease-out) active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--color-brand) disabled:cursor-not-allowed disabled:opacity-60 {isSelected
                           ? 'border-(--color-brand) bg-(--color-brand-soft) text-(--color-brand-text)'
                           : 'border-(--color-edge) bg-transparent text-(--color-secondary) hover:border-(--color-brand)/50 hover:text-(--color-primary)'}"
                       >
@@ -449,11 +456,21 @@
                     </div>
                   {:else if isAudiobook}
                     <div class="flex flex-col gap-2">
+                      {#if detailEnriching && audioTracks.length === 0}
+                        <p
+                          role="status"
+                          data-testid="discover-audiobook-loading-chapters"
+                          class="m-0 text-sm text-(--color-text-muted)"
+                        >
+                          {t('discover.audiobook.loadingChapters')}
+                        </p>
+                      {/if}
                       <div class="flex flex-wrap items-center gap-2.5">
                         <Button
                           variant="accent"
                           size="lg"
-                          disabled={listenNowInFlight || audioTracks.length === 0}
+                          disabled={listenNowInFlight ||
+                            (detailEnriching && audioTracks.length === 0)}
                           onclick={onListenNow}
                           data-testid="discover-audiobook-listen-now"
                         >
@@ -472,7 +489,8 @@
                         <Button
                           variant="secondary"
                           size="lg"
-                          disabled={downloadInFlight || audioTracks.length === 0}
+                          disabled={downloadInFlight ||
+                            (detailEnriching && audioTracks.length === 0)}
                           onclick={() => onDownload(selectedOption ?? undefined)}
                           data-testid="discover-audiobook-download-offline"
                         >
@@ -481,6 +499,16 @@
                           {/snippet}
                           {t('discover.downloadOffline')}
                         </Button>
+                        {#if !detailEnriching && audioTracks.length === 0}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onclick={onRetryDetail}
+                            data-testid="discover-audiobook-retry-chapters"
+                          >
+                            {t('discover.audiobook.loadChaptersRetry')}
+                          </Button>
+                        {/if}
                       </div>
                       {#if listenNowError !== null}
                         <p role="alert" class="m-0 text-sm text-(--color-danger)">
@@ -531,11 +559,11 @@
                       aria-valuemin={0}
                       aria-valuemax={100}
                       aria-valuenow={progressPct}
-                      class="mt-2 h-1.5 w-56 rounded-full bg-(--color-edge)"
+                      class="mt-2 h-1.5 w-56 overflow-hidden rounded-full bg-(--color-edge)"
                     >
                       <div
-                        class="h-1.5 rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) transition-all"
-                        style="width: {progressPct}%"
+                        class="h-full w-full origin-left rounded-full bg-linear-to-r from-(--color-brand-start) to-(--color-brand) transition-transform duration-200 ease-(--ease-out)"
+                        style="transform: scaleX({progressPct / 100})"
                       ></div>
                     </div>
                   {/if}

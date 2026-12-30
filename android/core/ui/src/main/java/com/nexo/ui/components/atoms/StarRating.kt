@@ -1,6 +1,5 @@
 package com.nexo.ui.components.atoms
 
-import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -40,7 +38,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.rememberAnimationsEnabled
 import com.nexo.ui.theme.AccentYellow
 import com.nexo.ui.theme.NexoTheme
 import kotlinx.coroutines.delay
@@ -102,14 +103,6 @@ fun formatStars(
     locale: Locale = Locale.getDefault(),
 ): String = if (halfUnits % 2 == 0) (halfUnits / 2).toString() else String.format(locale, "%.1f", halfUnits / 2.0)
 
-@Composable
-private fun rememberAnimationsEnabled(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
-    }
-}
-
 /**
  * Five-star rating in half steps. [rating] is half-units 1..10 (10 = 5 stars) or null (unrated).
  * The left half of star N sets N - 0.5, the right half sets N; tapping the current value clears
@@ -128,6 +121,7 @@ fun StarRating(
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
     val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val currentRating by rememberUpdatedState(rating)
     val currentOnChange by rememberUpdatedState(onRatingChanged)
@@ -203,6 +197,11 @@ fun StarRating(
                         sequencePending = !dragged
                         if (dragged) displayCount = next ?: 0
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (next != null) {
+                            uiSoundPlayer.playStar(((next + 1) / 2).coerceIn(1, MAX_STARS))
+                        } else {
+                            uiSoundPlayer.play(UiSound.TOGGLE_OFF)
+                        }
                         currentOnChange?.invoke(next)
                     }
                 }

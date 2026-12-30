@@ -11,6 +11,7 @@
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import Wifi from 'lucide-svelte/icons/wifi';
   import SafeCover from '$lib/features/library/components/SafeCover.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { ReaderBook } from '$lib/shared/types';
   import { formatTrackDuration } from '$lib/shared/books/audiobookFormat';
@@ -74,6 +75,16 @@
   function onScrubInput(event: Event): void {
     const ms = Number((event.currentTarget as HTMLInputElement).value);
     player.seekTo(player.currentTrackIndex, ms);
+  }
+
+  function handleTogglePlayPause(): void {
+    if (player.isPlaying) {
+      void player.togglePlayPause();
+      playUiSound('pause');
+    } else {
+      playUiSound('play');
+      void player.togglePlayPause();
+    }
   }
 </script>
 
@@ -172,7 +183,7 @@
         onclick={() => player.previousChapter()}
         aria-label={t('audiobook.player.previousChapter')}
         data-testid="audiobook-player-prev-chapter"
-        class="inline-flex size-10 cursor-pointer items-center justify-center rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) text-(--color-primary) transition-all hover:scale-[1.04] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+        class="hover-scale-sm inline-flex size-10 cursor-pointer items-center justify-center rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--audiobook-tile-hover) active:scale-[0.97] focus-visible:outline-none"
       >
         <SkipBack size={17} strokeWidth={2} aria-hidden="true" />
       </button>
@@ -181,24 +192,31 @@
         onclick={() => player.skipBack()}
         aria-label={t('audiobook.player.skipBackSeconds', { seconds: player.skipBackSeconds })}
         data-testid="audiobook-player-skip-back"
-        class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-all hover:scale-[1.03] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+        class="hover-scale-xs inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--audiobook-tile-hover) active:scale-[0.97] focus-visible:outline-none"
       >
         <RotateCcw size={16} strokeWidth={2} aria-hidden="true" />
         <span class="tabular-nums">-{player.skipBackSeconds}s</span>
       </button>
       <button
         type="button"
-        onclick={() => void player.togglePlayPause()}
+        onclick={handleTogglePlayPause}
         aria-label={player.isPlaying ? t('audiobook.player.pause') : t('audiobook.player.play')}
         data-testid="audiobook-player-toggle"
-        class="inline-flex size-16 cursor-pointer items-center justify-center rounded-full bg-(--audiobook-accent) text-(--audiobook-accent-ink) transition-transform hover:scale-[1.04] active:scale-95 focus-visible:ring-2 focus-visible:ring-(--audiobook-accent) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background) focus-visible:outline-none sm:size-17"
+        class="hover-scale-sm relative inline-flex size-16 cursor-pointer items-center justify-center rounded-full bg-(--audiobook-accent) text-(--audiobook-accent-ink) transition-transform duration-150 ease-(--ease-out) active:scale-95 focus-visible:ring-2 focus-visible:ring-(--audiobook-accent) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-background) focus-visible:outline-none sm:size-17"
         style="box-shadow: 0 18px 40px -14px var(--audiobook-accent-glow);"
       >
-        {#if player.isPlaying}
-          <Pause size={25} strokeWidth={2.2} aria-hidden="true" />
-        {:else}
-          <Play size={25} strokeWidth={2.2} class="translate-x-0.5" aria-hidden="true" />
-        {/if}
+        <span class="relative inline-flex size-7 items-center justify-center" aria-hidden="true">
+          <span
+            class="play-pause-glyph {player.isPlaying ? 'play-pause-visible' : 'play-pause-hidden'}"
+          >
+            <Pause size={25} strokeWidth={2.2} aria-hidden="true" />
+          </span>
+          <span
+            class="play-pause-glyph {player.isPlaying ? 'play-pause-hidden' : 'play-pause-visible'}"
+          >
+            <Play size={25} strokeWidth={2.2} class="translate-x-0.5" aria-hidden="true" />
+          </span>
+        </span>
       </button>
       <button
         type="button"
@@ -207,7 +225,7 @@
           seconds: player.skipForwardSeconds,
         })}
         data-testid="audiobook-player-skip-forward"
-        class="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-all hover:scale-[1.03] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+        class="hover-scale-xs inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 text-xs font-medium text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--audiobook-tile-hover) active:scale-[0.97] focus-visible:outline-none"
       >
         <RotateCw size={16} strokeWidth={2} aria-hidden="true" />
         <span class="tabular-nums">+{player.skipForwardSeconds}s</span>
@@ -217,7 +235,7 @@
         onclick={() => player.nextChapter()}
         aria-label={t('audiobook.player.nextChapter')}
         data-testid="audiobook-player-next-chapter"
-        class="inline-flex size-10 cursor-pointer items-center justify-center rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) text-(--color-primary) transition-all hover:scale-[1.04] hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+        class="hover-scale-sm inline-flex size-10 cursor-pointer items-center justify-center rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--audiobook-tile-hover) active:scale-[0.97] focus-visible:outline-none"
       >
         <SkipForward size={17} strokeWidth={2} aria-hidden="true" />
       </button>
@@ -278,7 +296,7 @@
           type="button"
           onclick={onDownloadOffline}
           data-testid="audiobook-player-download-offline"
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--audiobook-accent) px-3 py-1 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.03] focus-visible:outline-none"
+          class="hover-scale-xs inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--audiobook-accent) px-3 py-1 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform duration-150 ease-(--ease-out) active:scale-[0.97] focus-visible:outline-none"
         >
           <Download size={13} strokeWidth={2.2} aria-hidden="true" />
           {t('audiobook.player.downloadOffline')}
@@ -304,3 +322,47 @@
     </div>
   {/if}
 </div>
+
+<style>
+  .play-pause-glyph {
+    position: absolute;
+    inset: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      opacity 160ms var(--ease-out),
+      transform 160ms var(--ease-out),
+      filter 160ms var(--ease-out);
+  }
+
+  .play-pause-visible {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+
+  .play-pause-hidden {
+    opacity: 0;
+    transform: scale(0.84);
+    filter: blur(2px);
+    pointer-events: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .hover-scale-sm:hover {
+      transform: scale(1.04);
+    }
+
+    .hover-scale-xs:hover {
+      transform: scale(1.03);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .play-pause-glyph {
+      transition: none;
+      filter: none;
+    }
+  }
+</style>

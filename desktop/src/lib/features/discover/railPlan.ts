@@ -1,17 +1,22 @@
 import {
   BUILTIN_DOAB_OAPEN,
   BUILTIN_GUTENBERG_OPDS,
+  BUILTIN_INTERNET_ARCHIVE,
   BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+  BUILTIN_LIBRIVOX,
   BUILTIN_STANDARD_EBOOKS,
   BUILTIN_WIKISOURCE,
   catalogError,
+  type CatalogBook,
   type CatalogFilterOptions,
+  type CatalogLanguageCode,
   type CatalogProvider,
   type CatalogSource,
   type PagedResult,
 } from '$lib/shared/services/catalog';
 import type { MessageKey } from '$lib/shared/i18n/messages.en';
-import { topicEntriesFor } from './railRotation';
+import type { DiscoverMediaFilter } from './discoverMediaFilter';
+import { audiobookTopicEntryFor, topicEntriesFor } from './railRotation';
 
 /**
  * One rail, as a discriminated union so each source is reached through the
@@ -20,6 +25,10 @@ import { topicEntriesFor } from './railRotation';
  * - `topic` — a Gutendex `?topic=` search of a curated, closed topic term.
  * - `popular` — the Gutendex all-time download ordering (`?sort=popular`).
  * - `opds` — the Standard Ebooks newest-releases OPDS/Atom shelf.
+ * - `source` — a dedicated DRM-free eBook catalog shelf.
+ * - `audiobook` — one of the four curated public-domain audiobook shelves
+ *   (app language, popular classics, Internet Archive audio collection, or the
+ *   daily rotating narrated genre).
  *
  * The union is the reason `loadRail` needs no capability probing at the call
  * site: the spec already names the source that can answer it.
@@ -37,6 +46,15 @@ export type DiscoverRailSpec =
       sourceId: CatalogSource;
       source: DiscoverRailSource;
       titleKey: MessageKey;
+    }
+  | {
+      kind: 'audiobook';
+      audiobookKind: 'language' | 'classics' | 'archive' | 'topic';
+      sourceId: CatalogSource;
+      source: DiscoverRailSource;
+      titleKey: MessageKey;
+      /** Closed-table narrated genre term, present when `audiobookKind === 'topic'`. */
+      term?: string;
     };
 
 /**
@@ -52,7 +70,9 @@ export type DiscoverRailSource =
   | 'internet-archive-ebooks'
   | 'gutenberg-opds'
   | 'wikisource'
-  | 'doab-oapen';
+  | 'doab-oapen'
+  | 'librivox'
+  | 'internet-archive';
 
 /** Source of a rail spec; the fixed-source shelves are one rail each. */
 export function railSourceOf(spec: DiscoverRailSpec): DiscoverRailSource {
@@ -65,7 +85,14 @@ export function railSourceOf(spec: DiscoverRailSpec): DiscoverRailSource {
       return 'standard-ebooks';
     case 'source':
       return spec.source;
+    case 'audiobook':
+      return spec.source;
   }
+}
+
+/** Media family owned by a rail spec (`book` for eBook shelves, `audiobook` for audio shelves). */
+export function railMediaTypeOf(spec: DiscoverRailSpec): 'book' | 'audiobook' {
+  return spec.kind === 'audiobook' ? 'audiobook' : 'book';
 }
 
 /**
@@ -88,18 +115,29 @@ export const RAIL_SOURCE_LABEL_KEYS: Record<DiscoverRailSource, MessageKey> = {
   'gutenberg-opds': 'discover.rail.group.gutenbergOpds',
   wikisource: 'discover.rail.group.wikisource',
   'doab-oapen': 'discover.rail.group.doabOapen',
+  librivox: 'discover.rail.group.librivox',
+  'internet-archive': 'discover.rail.group.internetArchive',
 };
 
 /** The two rotating topic shelves' share of the plan. */
 export const DISCOVER_TOPIC_RAIL_COUNT = 2;
+/** Full eBook source pool kept behind the 5-rail visible cap (for silent fallback promotion). */
+export const DISCOVER_BOOK_RAIL_COUNT = 8;
+/** Four dedicated public-domain audiobook shelves. */
+export const DISCOVER_AUDIOBOOK_RAIL_COUNT = 4;
 /**
- * Eight rails: two rotating Gutendex topics, one Gutendex popular, one Standard
- * Ebooks, plus four dedicated free eBook catalogs (Internet Archive eBooks,
- * Project Gutenberg OPDS, Wikisource, DOAB / OAPEN). Fixed count so the plan's
- * length never depends on which sources happen to answer — a failing source
- * hides its own section, it never renumbers the row.
+ * Twelve pooled rails: 8 eBook rails (2 rotating Gutendex topics, 1 Gutendex
+ * popular, Standard Ebooks, Internet Archive eBooks, Project Gutenberg OPDS,
+ * Wikisource, DOAB/OAPEN) plus 4 audiobook rails (LibriVox in app language,
+ * LibriVox classics, Internet Archive Audio, daily rotating narrated genre).
+ * Fixed pool length so index-stable positions never renumber on failure, while
+ * the visible eBook budget caps rendered eBook rails at `MAX_VISIBLE_BOOK_RAILS`.
  */
-export const DISCOVER_RAIL_COUNT = 8;
+export const DISCOVER_RAIL_COUNT = DISCOVER_BOOK_RAIL_COUNT + DISCOVER_AUDIOBOOK_RAIL_COUNT;
+/** Maximum eBook rails rendered at once (balanced 2 Gutendex + 3 others, or up to 5 others on fallback). */
+export const MAX_VISIBLE_BOOK_RAILS = 5;
+/** Preferred Gutendex share inside the 5 visible eBook rails when other sources are healthy. */
+export const PREFERRED_GUTENDEX_BOOK_RAILS = 2;
 /**
  * Fallback render count used only until the rail container's width is
  * measured. Once measured, the visible count comes from
@@ -143,11 +181,87 @@ export function deriveVisibleRailCount(containerWidth: number): number {
 }
 
 /**
+ * Audiobook rail cover filter: drops coverless audiobook entries so the visual
+ * audiobook shelves stay crisp and degrade silently when an upstream page has
+ * no artwork. eBook rails never pass through this helper (they keep text cards).
+ */
+export function filterAudiobookRailCovers(books: readonly CatalogBook[]): CatalogBook[] {
+  return books.filter((item) => typeof item.coverUrl === 'string' && item.coverUrl.trim() !== '');
+}
+
+/**
+ * Select at most `MAX_VISIBLE_BOOK_RAILS` (5) loaded eBook rails with balanced
+ * source mixing and automatic silent fallback:
+ * - When Gutendex and other sources are both healthy: 2 Gutendex + 3 others.
+ * - When Gutendex fails, times out, or is still loading: other sources
+ *   automatically promote to fill up to 5 slots.
+ * - When other sources are fewer than 3 (e.g. outage or source filter): extra
+ *   Gutendex rails fill the remaining slots up to 5.
+ * Preserves the plan's relative order among the chosen rails.
+ */
+export function selectVisibleBookRails<T extends { spec: DiscoverRailSpec }>(
+  loadedBookRails: readonly T[],
+): T[] {
+  const gutendex: T[] = [];
+  const others: T[] = [];
+  for (const rail of loadedBookRails) {
+    if (railSourceOf(rail.spec) === 'gutendex') gutendex.push(rail);
+    else others.push(rail);
+  }
+  const baseGutendexCount = Math.min(gutendex.length, PREFERRED_GUTENDEX_BOOK_RAILS);
+  const otherCount = Math.min(others.length, MAX_VISIBLE_BOOK_RAILS - baseGutendexCount);
+  const gutendexCount = Math.min(gutendex.length, MAX_VISIBLE_BOOK_RAILS - otherCount);
+
+  const selected = new Set<T>([
+    ...gutendex.slice(0, gutendexCount),
+    ...others.slice(0, otherCount),
+  ]);
+  return loadedBookRails.filter((rail) => selected.has(rail));
+}
+
+export interface VisibleDiscoverRailEntry<TState extends { kind: string }> {
+  /** Stable index in `specs`/`rails` so callbacks target the exact underlying rail. */
+  index: number;
+  spec: DiscoverRailSpec;
+  state: TState;
+  books: CatalogBook[];
+}
+
+/**
+ * Choose and order the rendered rails for the active `mediaFilter`:
+ * - `'book'`: only loaded eBook rails, capped at 5 via `selectVisibleBookRails`.
+ * - `'audiobook'`: only loaded audiobook rails (up to 4).
+ * - `'all'`: interleaves `book -> audiobook -> book -> audiobook ...` using the
+ *   capped eBook selection (max 5) and all loaded audiobook rails (up to 4).
+ */
+export function selectAndOrderVisibleRails<TState extends { kind: string }>(
+  entries: readonly VisibleDiscoverRailEntry<TState>[],
+  mediaFilter: DiscoverMediaFilter,
+): VisibleDiscoverRailEntry<TState>[] {
+  const loaded = entries.filter((entry) => entry.state.kind === 'Loaded' && entry.books.length > 0);
+  const bookRails = selectVisibleBookRails(
+    loaded.filter((entry) => railMediaTypeOf(entry.spec) === 'book'),
+  );
+  const audioRails = loaded.filter((entry) => railMediaTypeOf(entry.spec) === 'audiobook');
+
+  if (mediaFilter === 'book') return bookRails;
+  if (mediaFilter === 'audiobook') return audioRails;
+
+  const interleaved: VisibleDiscoverRailEntry<TState>[] = [];
+  const maxLen = Math.max(bookRails.length, audioRails.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    if (i < bookRails.length) interleaved.push(bookRails[i]!);
+    if (i < audioRails.length) interleaved.push(audioRails[i]!);
+  }
+  return interleaved;
+}
+
+/**
  * Index-stable rail plan: the day's two rotating topic shelves first, then the
- * two fixed-source shelves. Rebuilt per refresh, so crossing local midnight
- * rolls the topic window forward; the selection formula lives in
- * `railRotation.ts`. The fixed rails never move, so a refresh can only change
- * positions 0–1 and a settled rail is never renumbered by a neighbour's failure.
+ * fixed eBook shelves, then the four audiobook shelves. Rebuilt per refresh, so
+ * crossing local midnight rolls the topic and daily narrated genre windows
+ * forward; the selection formulas live in `railRotation.ts`. Fixed rails never
+ * move, so a settled rail is never renumbered by a neighbour's failure.
  */
 export function buildRailSpecs(
   now: Date = new Date(),
@@ -162,6 +276,7 @@ export function buildRailSpecs(
     term: entry.term,
     titleKey: entry.titleKey,
   }));
+  const audioTopic = audiobookTopicEntryFor(now);
   return [
     ...topicRails,
     { kind: 'popular', titleKey: 'discover.rail.gutendexPopular' },
@@ -190,6 +305,35 @@ export function buildRailSpecs(
       source: 'doab-oapen',
       titleKey: 'discover.rail.doabOapen',
     },
+    {
+      kind: 'audiobook',
+      audiobookKind: 'language',
+      sourceId: BUILTIN_LIBRIVOX,
+      source: 'librivox',
+      titleKey: 'discover.rail.audiobooksInLanguage',
+    },
+    {
+      kind: 'audiobook',
+      audiobookKind: 'classics',
+      sourceId: BUILTIN_LIBRIVOX,
+      source: 'librivox',
+      titleKey: 'discover.rail.narratedClassics',
+    },
+    {
+      kind: 'audiobook',
+      audiobookKind: 'archive',
+      sourceId: BUILTIN_INTERNET_ARCHIVE,
+      source: 'internet-archive',
+      titleKey: 'discover.rail.audioCollection',
+    },
+    {
+      kind: 'audiobook',
+      audiobookKind: 'topic',
+      sourceId: BUILTIN_LIBRIVOX,
+      source: 'librivox',
+      titleKey: audioTopic.titleKey,
+      term: audioTopic.term,
+    },
   ];
 }
 
@@ -202,11 +346,12 @@ export function buildRailSpecs(
  * A provider rejection propagates, so the caller settles that rail `Error`. An
  * empty successful page stays an empty page: the caller hides the shelf.
  */
-export function loadRail(
+export async function loadRail(
   provider: CatalogProvider,
   spec: DiscoverRailSpec,
   limit: number = DISCOVER_RAIL_FETCH_LIMIT,
   filters?: CatalogFilterOptions,
+  appLanguage: CatalogLanguageCode = 'en',
 ): Promise<PagedResult> {
   switch (spec.kind) {
     case 'topic':
@@ -239,7 +384,48 @@ export function loadRail(
       return filters !== undefined
         ? provider.searchSource(spec.sourceId, '', 1, filters)
         : provider.searchSource(spec.sourceId, '', 1);
+    case 'audiobook':
+      return loadAudiobookRail(provider, spec, filters, appLanguage);
   }
+}
+
+async function loadAudiobookRail(
+  provider: CatalogProvider,
+  spec: Extract<DiscoverRailSpec, { kind: 'audiobook' }>,
+  filters: CatalogFilterOptions | undefined,
+  appLanguage: CatalogLanguageCode,
+): Promise<PagedResult> {
+  if (spec.audiobookKind === 'language') {
+    const language = filters?.language ?? appLanguage;
+    return provider.searchSource(BUILTIN_LIBRIVOX, '', 1, { language, sort: 'newest' });
+  }
+  if (spec.audiobookKind === 'classics') {
+    const classicFilters: CatalogFilterOptions = { ...(filters ?? {}), sort: 'popular' };
+    return provider.searchSource(BUILTIN_LIBRIVOX, '', 1, classicFilters);
+  }
+  if (spec.audiobookKind === 'archive') {
+    const archiveFilters: CatalogFilterOptions = { ...(filters ?? {}), sort: 'popular' };
+    return provider.searchSource(BUILTIN_INTERNET_ARCHIVE, '', 1, archiveFilters);
+  }
+  // Daily narrated genre rail: try LibriVox first, falling back to Internet
+  // Archive Audio when LibriVox yields no covered results or fails.
+  const term = spec.term ?? '';
+  const topicFilters: CatalogFilterOptions = { ...(filters ?? {}), sort: 'popular' };
+  let primaryError: unknown = null;
+  try {
+    const primary = await provider.searchSource(BUILTIN_LIBRIVOX, term, 1, topicFilters);
+    if (filterAudiobookRailCovers(primary.results).length > 0) return primary;
+  } catch (err) {
+    primaryError = err;
+  }
+  try {
+    const fallback = await provider.searchSource(BUILTIN_INTERNET_ARCHIVE, term, 1, topicFilters);
+    if (filterAudiobookRailCovers(fallback.results).length > 0) return fallback;
+  } catch {
+    if (primaryError !== null) throw primaryError;
+  }
+  if (primaryError !== null) throw primaryError;
+  return { results: [], nexoPage: null, totalCount: 0 };
 }
 
 /** The Standard Ebooks feed has no query parameter; the term is ignored upstream. */

@@ -1,20 +1,32 @@
 <script lang="ts">
+  import BookOpen from 'lucide-svelte/icons/book-open';
+  import Headphones from 'lucide-svelte/icons/headphones';
   import Shuffle from 'lucide-svelte/icons/shuffle';
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import FilterChip from '$lib/shared/ui/forms/FilterChip.svelte';
-  import { coverGrid, railGrid } from '$lib/shared/ui/emberStyles';
+  import { coverGrid, focusRing, railGrid } from '$lib/shared/ui/emberStyles';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import { i18n } from '$lib/shared/i18n';
   import { discoverState, filterBooksByChip } from './DiscoverDomainState.svelte';
   import { discoverErrorKey } from './discoverErrorCopy';
-  import { DISCOVER_RAIL_LIMIT } from './railPlan';
+  import {
+    DISCOVER_RAIL_LIMIT,
+    railMediaTypeOf,
+    selectAndOrderVisibleRails,
+    type DiscoverRailSpec,
+  } from './railPlan';
+  import type { DiscoverMediaFilter } from './discoverMediaFilter';
   import { TOPIC_ROTATION, type TopicRailEntry } from './railRotation';
   import { collectOwnedCatalogIds, rankRailBooksForUser } from './discoverRailRanking';
   import type { DiscoverRailState } from './DiscoverRailsDomainState.svelte';
   import {
     BUILTIN_GUTENDEX,
+    BUILTIN_INTERNET_ARCHIVE,
+    BUILTIN_INTERNET_ARCHIVE_EBOOKS,
     addonSourceIdOf,
     type CatalogBook,
     type CatalogErrorCode,
+    type CatalogLanguageCode,
     type CatalogSourceInfo,
   } from '$lib/shared/services/catalog';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
@@ -108,6 +120,18 @@
     sourceCount = sources.length;
   }
 
+  const MEDIA_TABS: ReadonlyArray<{ value: DiscoverMediaFilter; labelKey: MessageKey }> = [
+    { value: 'all', labelKey: 'discover.filter.mediaAll' },
+    { value: 'book', labelKey: 'discover.filter.mediaBooks' },
+    { value: 'audiobook', labelKey: 'discover.filter.mediaAudiobooks' },
+  ];
+
+  // Keep the app-language audiobook rail synced to the UI locale (ES / EN).
+  $effect(() => {
+    const appLang: CatalogLanguageCode = $localeStore === 'es' ? 'es' : 'en';
+    discoverState.setAppLanguage(appLang);
+  });
+
   // Cold start: the read sheet's addon-name port reads `addonsState.installed`,
   // otherwise refreshed only when the Addons screen mounts. One startup read
   // here keeps the sheet header showing the real addon name. The effect reads
@@ -135,7 +159,7 @@
         void discoverState.loadRailScopeNextPage();
         return;
       }
-      if (discoverState.query.trim() === '' && discoverState.mediaFilter !== 'audiobook') return;
+      if (discoverState.query.trim() === '') return;
       void discoverState.loadNextPage();
     };
     scroller.addEventListener('scroll', onScroll);
@@ -146,9 +170,7 @@
   const searchActive = $derived(
     discoverState.query.trim() !== '' && discoverState.status !== 'idle',
   );
-  /** Audiobook filter browses LibriVox directly, even with an empty query. */
-  const audiobookBrowse = $derived(discoverState.mediaFilter === 'audiobook');
-  const resultsBranchActive = $derived(searchActive || audiobookBrowse);
+  const resultsBranchActive = $derived(searchActive);
 
   const showSearchGrid = $derived(
     resultsBranchActive &&
@@ -182,30 +204,32 @@
   const railTitles = $derived(discoverState.railsState.specs.map((spec) => t(spec.titleKey)));
 
   /**
-   * Per-rail render is never gated on an all-rails-settled condition: each index
-   * hands its own state to `DiscoverRailSection`, so a fast rail renders while a
-   * slow one is still `Loading` and rail order never changes. Chip + source
-   * filtering and user-aware ranking (app language priority + owned books pushed
-   * to the end) are pure `$derived` work over already-loaded books — zero
-   * catalog calls.
-   *
-   * Android-parity source narrowing: each rail is mapped through
-   * `filterBooksBySource`. A `Loaded` rail whose books all belong to other
-   * sources becomes `Hidden` (silent hide, no bare header), while `Hidden` /
-   * `Loading` / `Error` rails pass through untouched. Selecting "all" leaves
-   * every rail exactly as the rail plan published it.
+   * Per-rail render is never gated on an all-rails-settled condition: fast
+   * rails render while slow ones are still `Loading`, eBook rails cap at 5
+   * (2 Gutendex + 3 others, with automatic silent promotion when Gutendex fails
+   * or lags), and in `Todos` view eBook and audiobook rails interleave for
+   * variety.
    */
-  const visibleRails = $derived(
-    discoverState.rails.map((rail): { state: DiscoverRailState; books: CatalogBook[] } => {
-      if (rail.kind !== 'Loaded') return { state: rail, books: [] };
+  const evaluatedRails = $derived(
+    discoverState.rails.map((rail, index) => {
+      const spec = discoverState.railsState.specs[index]!;
+      if (rail.kind !== 'Loaded') return { index, spec, state: rail, books: [] as CatalogBook[] };
       const chipFiltered = filterBooksByChip(rail.books, selectedChip);
       const filtered = discoverState.applyClientFilters(chipFiltered);
-      if (filtered.length === 0) return { state: { kind: 'Hidden' }, books: [] };
+      if (filtered.length === 0) {
+        return { index, spec, state: { kind: 'Hidden' } as DiscoverRailState, books: [] };
+      }
       return {
+        index,
+        spec,
         state: rail,
         books: rankRailBooksForUser(filtered, preferredRailLanguage, ownedCatalogIds),
       };
     }),
+  );
+
+  const visibleRails = $derived(
+    selectAndOrderVisibleRails(evaluatedRails, discoverState.mediaFilter),
   );
 
   const filteredSearchBooks = $derived(discoverState.applyClientFilters(discoverState.books));
@@ -214,29 +238,65 @@
     discoverState.activeFilterCount + (selectedChip !== null ? 1 : 0),
   );
 
-  const allRailsHiddenByFilters = $derived(
-    totalActiveFilters > 0 &&
-      discoverState.rails.length > 0 &&
-      discoverState.rails.every((rail) => rail.kind !== 'Loading' && rail.kind !== 'Error') &&
-      visibleRails.every((rail) => rail.state.kind === 'Hidden'),
+  const activeMediaRails = $derived(
+    discoverState.rails.filter((_, idx) => {
+      const spec = discoverState.railsState.specs[idx];
+      if (!spec) return false;
+      return (
+        discoverState.mediaFilter === 'all' || railMediaTypeOf(spec) === discoverState.mediaFilter
+      );
+    }),
   );
 
-  /**
-   * "Ver todo" is only expressible for a shelf that carries a term the source
-   * can page. The two fixed-source shelves (`popular`, `opds`) have no query, so
-   * opening a scope for them could only ever reopen the same page.
-   */
+  const allRailsHiddenByFilters = $derived(
+    totalActiveFilters > 0 &&
+      activeMediaRails.length > 0 &&
+      activeMediaRails.every((rail) => rail.kind !== 'Loading' && rail.kind !== 'Error') &&
+      visibleRails.length === 0,
+  );
+
+  const isInitialRailsLoading = $derived(
+    discoverState.railsState.isInitialRailsLoadingFor(discoverState.mediaFilter),
+  );
+
+  const allRailsFailed = $derived(
+    discoverState.railsState.allRailsFailedFor(discoverState.mediaFilter),
+  );
+
   function openRailScope(index: number): void {
     const spec = discoverState.railsState.specs[index];
-    if (!spec || spec.kind !== 'topic') return;
-    void discoverState.openRailScope({
-      kind: 'term',
-      term: spec.term,
-      titleKey: spec.titleKey,
-      sourceId: BUILTIN_GUTENDEX,
-      // The shelf was built from `?topic=`; "Ver todo" must keep asking that.
-      topic: true,
-    });
+    if (!spec) return;
+    if (spec.kind === 'topic') {
+      void discoverState.openRailScope({
+        kind: 'term',
+        term: spec.term,
+        titleKey: spec.titleKey,
+        sourceId: BUILTIN_GUTENDEX,
+        // The shelf was built from `?topic=`; "Ver todo" must keep asking that.
+        topic: true,
+      });
+      return;
+    }
+    if (spec.kind === 'source' && spec.sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS) {
+      void discoverState.openRailScope({
+        kind: 'term',
+        term: '',
+        titleKey: spec.titleKey,
+        sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      });
+      return;
+    }
+    if (spec.kind === 'audiobook') {
+      const appLang: CatalogLanguageCode = $localeStore === 'es' ? 'es' : 'en';
+      void discoverState.openRailScope({
+        kind: 'term',
+        term: spec.term ?? '',
+        titleKey: spec.titleKey,
+        sourceId: spec.sourceId,
+        ...(spec.audiobookKind === 'topic' ? { fallbackSourceId: BUILTIN_INTERNET_ARCHIVE } : {}),
+        ...(spec.audiobookKind === 'language' ? { languageOverride: appLang } : {}),
+      });
+    }
   }
 
   function openTopicGenre(entry: TopicRailEntry): void {
@@ -249,9 +309,10 @@
     });
   }
 
-  /** Only a `topic` rail has a term to page through; the fixed shelves do not. */
-  function railHasScope(index: number): boolean {
-    return discoverState.railsState.specs[index]?.kind === 'topic';
+  function railHasScope(spec: DiscoverRailSpec): boolean {
+    if (spec.kind === 'topic') return true;
+    if (spec.kind === 'source' && spec.sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS) return true;
+    return spec.kind === 'audiobook';
   }
 
   const scopeView = $derived.by<ScopeView | null>(() => {
@@ -301,10 +362,45 @@
     onSearchSubmit={submitSearch}
   />
 
+  <!-- Direct format pills: All · Books · Audiobooks -->
+  <div
+    role="tablist"
+    aria-label={t('discover.filter.mediaLabel')}
+    data-testid="discover-media-tabs"
+    class="inline-flex w-fit flex-wrap items-center gap-1 rounded-full border border-(--color-edge) bg-(--color-surface-subtle) p-1"
+  >
+    {#each MEDIA_TABS as tab (tab.value)}
+      {@const active = discoverState.mediaFilter === tab.value}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        data-testid={`discover-media-tab-${tab.value}`}
+        onclick={() => {
+          if (discoverState.mediaFilter !== tab.value) {
+            playUiSound('pill');
+          }
+          discoverState.setMediaFilter(tab.value);
+        }}
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-[background-color,color,box-shadow,transform] duration-[180ms] ease-(--ease-out) active:scale-[0.97] {focusRing} {active
+          ? 'bg-(--color-brand) text-white shadow-sm'
+          : 'text-(--color-text-muted) hover:text-(--color-primary)'}"
+      >
+        {#if tab.value === 'book'}
+          <BookOpen class="size-3.5 shrink-0" aria-hidden="true" />
+        {:else if tab.value === 'audiobook'}
+          <Headphones class="size-3.5 shrink-0" aria-hidden="true" />
+        {/if}
+        {t(tab.labelKey)}
+      </button>
+    {/each}
+  </div>
+
   <DiscoverFilterBar
     {t}
     {sources}
     mediaFilter={discoverState.mediaFilter}
+    showMediaFilter={false}
     language={discoverState.languageFilter}
     selectedSource={discoverState.selectedSource}
     downloadableOnly={discoverState.downloadableOnly}
@@ -325,6 +421,7 @@
     <DiscoverDetail
       detail={discoverState.detail}
       detailStatus={discoverState.detailStatus}
+      detailEnriching={discoverState.detailEnriching}
       downloadState={discoverState.downloadState}
       downloadError={discoverState.downloadError}
       progressBytes={discoverState.progressBytes}
@@ -463,13 +560,13 @@
     </div>
   {:else if showOffline}
     <DiscoverOfflineState {t} onRetry={retryRails} {onGoToLibrary} />
-  {:else if discoverState.railsState.isInitialRailsLoading}
+  {:else if isInitialRailsLoading}
     <div aria-busy="true" class={railGrid}>
       {#each Array.from({ length: DISCOVER_RAIL_LIMIT }, (_, i) => i) as slot (slot)}
         <DiscoverSkeletonCard />
       {/each}
     </div>
-  {:else if discoverState.railsState.allRailsFailed}
+  {:else if allRailsFailed}
     <div
       role="status"
       aria-live="polite"
@@ -483,37 +580,39 @@
       </Button>
     </div>
   {:else}
-    <div
-      role="region"
-      aria-label={t('discover.genreBar.aria')}
-      data-testid="discover-genre-bar"
-      class="flex flex-wrap items-center justify-between gap-2"
-    >
-      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-        {#each TOPIC_ROTATION as entry (entry.slug)}
-          <FilterChip
-            selected={activeTopicTerms.has(entry.term)}
-            onclick={() => openTopicGenre(entry)}
-            data-testid={`discover-genre-chip-${entry.slug}`}
-            class="px-3! text-xs!"
-          >
-            {t(entry.titleKey)}
-          </FilterChip>
-        {/each}
-      </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        onclick={() => void discoverState.rotateTopics()}
-        data-testid="discover-genre-shuffle"
-        class="h-8 shrink-0 px-2.5! text-xs! text-(--color-text-muted) hover:text-(--color-primary)"
+    {#if discoverState.mediaFilter !== 'audiobook'}
+      <div
+        role="region"
+        aria-label={t('discover.genreBar.aria')}
+        data-testid="discover-genre-bar"
+        class="flex flex-wrap items-center justify-between gap-2"
       >
-        {#snippet leadingIcon()}
-          <Shuffle class="size-3.5 shrink-0" aria-hidden="true" />
-        {/snippet}
-        {t('discover.genreBar.shuffle')}
-      </Button>
-    </div>
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {#each TOPIC_ROTATION as entry (entry.slug)}
+            <FilterChip
+              selected={activeTopicTerms.has(entry.term)}
+              onclick={() => openTopicGenre(entry)}
+              data-testid={`discover-genre-chip-${entry.slug}`}
+              class="px-3! text-xs!"
+            >
+              {t(entry.titleKey)}
+            </FilterChip>
+          {/each}
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onclick={() => void discoverState.rotateTopics()}
+          data-testid="discover-genre-shuffle"
+          class="h-8 shrink-0 px-2.5! text-xs! text-(--color-text-muted) hover:text-(--color-primary)"
+        >
+          {#snippet leadingIcon()}
+            <Shuffle class="size-3.5 shrink-0" aria-hidden="true" />
+          {/snippet}
+          {t('discover.genreBar.shuffle')}
+        </Button>
+      </div>
+    {/if}
     {#if allRailsHiddenByFilters}
       <div class="flex max-w-2xl flex-col items-start gap-3">
         <p class="m-0 text-sm text-(--color-text-muted)">
@@ -524,16 +623,16 @@
         </Button>
       </div>
     {/if}
-    {#each visibleRails as rail, index (index)}
+    {#each visibleRails as rail (rail.index)}
       <DiscoverRailSection
-        title={railTitles[index] ?? ''}
+        title={railTitles[rail.index] ?? ''}
         state={rail.state}
         books={rail.books}
-        canViewAll={railHasScope(index)}
+        canViewAll={railHasScope(rail.spec)}
         {t}
         onOpen={(book) => void discoverState.openDetail(book)}
         onPrefetch={(book) => discoverState.prefetchDetail(book)}
-        onViewAll={() => openRailScope(index)}
+        onViewAll={() => openRailScope(rail.index)}
       />
     {/each}
   {/if}

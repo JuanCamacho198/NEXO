@@ -1,6 +1,7 @@
 <script lang="ts">
   import Star from 'lucide-svelte/icons/star';
   import { i18n } from '$lib/shared/i18n';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import {
     RATING_MAX,
     formatRating,
@@ -61,6 +62,11 @@
     draft = null;
     popUpTo = next ?? 0;
     if (next && !reducedMotion()) popKey += 1;
+    if (next !== null && next > 0) {
+      playUiSound('star', next);
+    } else {
+      playUiSound('toggleOff');
+    }
     onChange(next);
   }
 

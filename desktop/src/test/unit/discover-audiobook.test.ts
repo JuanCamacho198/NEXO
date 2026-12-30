@@ -6,6 +6,7 @@ import { authState } from '$lib/shared/stores/AuthState.svelte';
 import {
   BUILTIN_GUTENDEX,
   BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_LIBRIVOX,
   type CatalogBook,
   type CatalogProvider,
@@ -463,15 +464,20 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
     return { provider, searchSourceCalls, searchCalls };
   }
 
-  it('routes audiobook media filter to LibriVox and forwards the language filter', async () => {
+  it('routes audiobook media filter search to LibriVox + Internet Archive and forwards the language filter', async () => {
     const book = fakeAudiobook();
     const { provider, searchSourceCalls, searchCalls } = recordingProvider(book);
     const state = new DiscoverDomainState(provider);
 
     state.setMediaFilter('audiobook');
-    await vi.waitFor(() => expect(state.status).toBe('loaded'));
-    expect(state.books.map((b) => b.id)).toEqual(['librivox:123']);
+    // Idle audiobook browsing stays on the 4 dedicated audiobook rails (no flat search).
+    expect(state.status).toBe('idle');
     expect(state.activeFilterCount).toBe(1);
+
+    state.setQuery('pride');
+    await state.searchFirstPage();
+    expect(state.status).toBe('loaded');
+    expect(state.books.map((b) => b.id)).toEqual(['librivox:123']);
 
     state.setLanguageFilter('es');
     await vi.waitFor(() =>
@@ -479,6 +485,7 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
         searchSourceCalls.some(
           (call) =>
             call.sourceId === BUILTIN_LIBRIVOX &&
+            call.query === 'pride' &&
             (call.filters as { language?: string } | undefined)?.language === 'es',
         ),
       ).toBe(true),
@@ -491,38 +498,53 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
     state.dispose();
   });
 
-  it('returns featured popular audiobooks for idle Discover under the audiobook filter', async () => {
+  it('unified Internet Archive source queries eBooks, audiobooks, or both according to mediaFilter', async () => {
     const libriBook = fakeAudiobook();
-    const archiveBook = fakeAudiobook({
+    const archiveAudio = fakeAudiobook({
       id: 'archive:featured-1',
       provider: BUILTIN_INTERNET_ARCHIVE,
       title: 'Featured Archive Audiobook',
     });
-    const { provider, searchSourceCalls } = recordingProvider(libriBook, [archiveBook]);
+    const archiveEbook: CatalogBook = {
+      id: 'archive-ebook:quijote',
+      provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      mediaType: 'book',
+      title: 'Don Quijote IA',
+      authors: ['Cervantes'],
+      coverUrl: 'https://archive.org/services/img/quijote',
+      languages: ['es'],
+      subjects: [],
+      downloadUrl: 'https://archive.org/download/quijote/quijote.epub',
+      isPublicDomain: true,
+    };
+    const base = recordingProvider(libriBook, [archiveAudio]);
+    const provider: CatalogProvider = {
+      ...base.provider,
+      async searchSource(sourceId, query, page, filters) {
+        if (sourceId === BUILTIN_INTERNET_ARCHIVE_EBOOKS) {
+          base.searchSourceCalls.push({ sourceId, query, page, filters });
+          return { results: [archiveEbook], nexoPage: null, totalCount: 1 };
+        }
+        return base.provider.searchSource(sourceId, query, page, filters);
+      },
+    };
     const state = new DiscoverDomainState(provider);
+    state.selectSource(BUILTIN_INTERNET_ARCHIVE_EBOOKS);
+    expect(state.selectedSource).toBe(BUILTIN_INTERNET_ARCHIVE);
 
-    expect(state.query).toBe('');
-    expect(state.status).toBe('idle');
-    state.setLanguageFilter('es');
+    state.setQuery('quijote');
+    await state.searchFirstPage();
+    expect(state.books.map((b) => b.id)).toEqual(['archive-ebook:quijote', 'archive:featured-1']);
+
+    state.setMediaFilter('book');
+    await vi.waitFor(() => expect(state.books.map((b) => b.id)).toEqual(['archive-ebook:quijote']));
+
     state.setMediaFilter('audiobook');
-    await vi.waitFor(() => expect(state.status).toBe('loaded'));
-
-    expect(state.books.map((book) => book.id)).toEqual(['librivox:123', 'archive:featured-1']);
-    expect(state.mediaFilter).toBe('audiobook');
-    const featuredCalls = searchSourceCalls.filter(
-      (call) =>
-        call.query === '' && (call.filters as { sort?: string } | undefined)?.sort === 'popular',
-    );
-    expect(featuredCalls.map((call) => call.sourceId).sort()).toEqual(
-      [BUILTIN_LIBRIVOX, BUILTIN_INTERNET_ARCHIVE].sort(),
-    );
-    for (const call of featuredCalls) {
-      expect((call.filters as { language?: string } | undefined)?.language).toBe('es');
-    }
+    await vi.waitFor(() => expect(state.books.map((b) => b.id)).toEqual(['archive:featured-1']));
     state.dispose();
   });
 
-  it('merges Internet Archive audiobook results and forwards the language filter', async () => {
+  it('merges Internet Archive audiobook results and forwards the language filter during search', async () => {
     const libriBook = fakeAudiobook();
     const archiveBook = fakeAudiobook({
       id: 'archive:item-1',
@@ -535,7 +557,8 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
     const state = new DiscoverDomainState(provider);
 
     state.setMediaFilter('audiobook');
-    await vi.waitFor(() => expect(state.status).toBe('loaded'));
+    state.setQuery('archive');
+    await state.searchFirstPage();
     expect(state.books.map((book) => book.id)).toEqual(['librivox:123', 'archive:item-1']);
 
     state.setLanguageFilter('it');
@@ -547,6 +570,103 @@ describe('DiscoverDomainState audiobook browsing and download', () => {
             (call.filters as { language?: string } | undefined)?.language === 'it',
         ),
       ).toBe(true),
+    );
+    state.dispose();
+  });
+
+  it('waits for seeded enrichment so Internet Archive audiobooks and eBooks download cleanly in-app', async () => {
+    let releaseArchiveAudio!: (book: CatalogBook) => void;
+    let releaseArchiveEbook!: (book: CatalogBook) => void;
+    const seededAudio = fakeAudiobook({
+      id: 'archive:audio-42',
+      provider: BUILTIN_INTERNET_ARCHIVE,
+      tracks: [],
+    });
+    const enrichedAudio = fakeAudiobook({
+      id: 'archive:audio-42',
+      provider: BUILTIN_INTERNET_ARCHIVE,
+    });
+    const seededEbook: CatalogBook = {
+      id: 'archive-ebook:ebook-99',
+      provider: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+      mediaType: 'book',
+      title: 'Archive Classic',
+      authors: ['Author'],
+      coverUrl: 'https://archive.org/services/img/ebook-99',
+      languages: ['en'],
+      subjects: [],
+      downloadUrl: 'https://archive.org/download/ebook-99/ebook-99.epub',
+      formats: {
+        'application/epub+zip': 'https://archive.org/download/ebook-99/ebook-99.epub',
+      },
+      isPublicDomain: true,
+    };
+    const enrichedEbook: CatalogBook = {
+      ...seededEbook,
+      downloadUrl: 'https://archive.org/download/ebook-99/real_verified_file.epub',
+      formats: {
+        'application/epub+zip': 'https://archive.org/download/ebook-99/real_verified_file.epub',
+      },
+    };
+    const provider: CatalogProvider = {
+      ...recordingProvider(enrichedAudio).provider,
+      getDetails(id) {
+        if (id === 'archive:audio-42') {
+          return new Promise<CatalogBook>((resolve) => {
+            releaseArchiveAudio = resolve;
+          });
+        }
+        return new Promise<CatalogBook>((resolve) => {
+          releaseArchiveEbook = resolve;
+        });
+      },
+    };
+    const audioTransfer: AudiobookDownloadPort = {
+      download: vi.fn(async () => fakeOutcome()),
+      cancel: vi.fn(async () => undefined),
+    };
+    const bookTransfer = {
+      download: vi.fn(async () => ({ filePath: '/tmp/real_verified_file.epub', bytes: 10 })),
+      cancel: vi.fn(async () => undefined),
+    };
+    const importFn = vi.fn(async () => ({ bookId: 'local-1', outcome: 'imported' as const }));
+    const state = new DiscoverDomainState(provider, {
+      audiobookTransfer: audioTransfer,
+      audiobookImport: {
+        saveTracks: vi.fn(async () => undefined),
+        syncBook: vi.fn(async () => undefined),
+        readFile: vi.fn(async () => new Uint8Array([1])),
+      },
+      transfer: bookTransfer,
+      importFn: importFn as never,
+    });
+
+    // 1. Internet Archive Audiobook clicked from a rail (seeded with empty tracks)
+    const openAudio = state.openDetail(seededAudio);
+    const startAudio = state.startDownload();
+    releaseArchiveAudio(enrichedAudio);
+    await Promise.all([openAudio, startAudio]);
+    expect(state.downloadState).toBe('imported');
+    expect(audioTransfer.download).toHaveBeenCalledTimes(1);
+
+    // 2. Internet Archive eBook clicked from a rail (enrichment resolves real filename)
+    const openEbook = state.openDetail(seededEbook);
+    const startEbook = state.startDownload({
+      format: 'epub',
+      label: 'EPUB',
+      url: seededEbook.downloadUrl!,
+      mimeType: 'application/epub+zip',
+      recommended: true,
+    });
+    releaseArchiveEbook(enrichedEbook);
+    await Promise.all([openEbook, startEbook]);
+    expect(state.downloadState).toBe('imported');
+    expect(bookTransfer.download).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: 'https://archive.org/download/ebook-99/real_verified_file.epub',
+        format: 'epub',
+      }),
+      expect.any(Function),
     );
     state.dispose();
   });

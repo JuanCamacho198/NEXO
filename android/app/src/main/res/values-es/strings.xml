@@ -41,6 +41,12 @@
     <!-- Download from other devices -->
     <string name="book_available_from_other_device">Disponibles desde otros dispositivos</string>
     <string name="downloadable_see_all">Ver todos (%1$d)</string>
+    <string name="cloud_book_available_chip">Disponible en otro dispositivo</string>
+    <string name="cloud_book_download_to_device">Descargar a este dispositivo</string>
+    <string name="cloud_book_downloaded">Descargado en este dispositivo</string>
+    <string name="cloud_book_synced_progress">Progreso sincronizado</string>
+    <string name="cloud_book_progress_percent">%1$d%%</string>
+    <string name="cloud_book_pages">%1$d páginas</string>
     <string name="book_card_edit_metadata">Editar metadatos</string>
     <!-- Book card -->
     <string name="book_card_options">Opciones</string>

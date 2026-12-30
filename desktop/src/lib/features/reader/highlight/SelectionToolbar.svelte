@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import type { MessageKey } from '$lib/shared/i18n';
   import { HIGHLIGHT_COLORS } from '$lib/features/reader/highlight/highlightColors';
   import {
@@ -177,6 +179,21 @@
   });
 
   let selectedColor = $state(HIGHLIGHT_COLORS[0].hex);
+  let poppedSwatch = $state<string | null>(null);
+  let swatchPopTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onDestroy(() => clearTimeout(swatchPopTimer));
+
+  function triggerSwatchPop(hex: string): void {
+    clearTimeout(swatchPopTimer);
+    poppedSwatch = null;
+    queueMicrotask(() => {
+      poppedSwatch = hex;
+      swatchPopTimer = setTimeout(() => {
+        poppedSwatch = null;
+      }, 220);
+    });
+  }
   /**
    * Translate and Define as one lookup with two tabs (see `useLookup`): the
    * reader moves between them in the panel instead of stacking two panels.
@@ -736,6 +753,8 @@
 
   function selectColor(hex: string): void {
     selectedColor = hex;
+    triggerSwatchPop(hex);
+    playUiSound('bookmark');
     // Forward the selection data captured at mount time so the parent's
     // handler can persist the highlight even if the browser's
     // selectionchange has already cleared its global selection state.
@@ -823,6 +842,7 @@
           >
             <span
               class="{MENU_SWATCH_DOT} {selectedColor === color.hex ? MENU_SWATCH_DOT_ACTIVE : ''}"
+              class:swatch-pop={poppedSwatch === color.hex}
               style="background-color: {color.hex};"
             ></span>
           </button>
@@ -870,6 +890,7 @@
                   class="{MENU_SWATCH_DOT} {selectedColor === color.hex
                     ? MENU_SWATCH_DOT_ACTIVE
                     : ''}"
+                  class:swatch-pop={poppedSwatch === color.hex}
                   style="background-color: {color.hex};"
                 ></span>
               </button>
@@ -1021,3 +1042,27 @@
     <LookupPanel {lookup} {t} width={resultPanelWidth} maxHeight={resultPanelMaxHeight} />
   {/if}
 </div>
+
+<style>
+  .swatch-pop {
+    animation: highlight-swatch-pop 200ms var(--ease-bounce);
+  }
+
+  @keyframes highlight-swatch-pop {
+    0% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.26);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .swatch-pop {
+      animation: none;
+    }
+  }
+</style>

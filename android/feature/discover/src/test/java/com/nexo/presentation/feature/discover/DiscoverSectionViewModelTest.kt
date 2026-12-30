@@ -1,6 +1,10 @@
 package com.nexo.presentation.feature.discover
 
+import com.nexo.data.audiobook.AudiobookDownloadProgress
+import com.nexo.data.audiobook.AudiobookDownloadState
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
+import com.nexo.data.remote.catalog.BUILTIN_LIBRIVOX
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.CatalogSourceInfo
@@ -10,10 +14,14 @@ import com.nexo.domain.discover.DiscoverFormatFilter
 import com.nexo.domain.discover.DiscoverLanguageFilter
 import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverStatus
+import com.nexo.domain.model.Book
+import com.nexo.domain.model.BookFormat
+import com.nexo.domain.model.CatalogAudioTrack
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
+import com.nexo.domain.model.CatalogMediaType
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.DownloadImportState
@@ -468,5 +476,69 @@ class DiscoverSectionViewModelTest {
                 vm.uiState.value.books
                     .map { it.id },
             )
+        }
+
+    @Test
+    fun sectionViewModel_supportsInAppAudiobookDownloadAndListenNow() =
+        runTest {
+            val track =
+                CatalogAudioTrack(
+                    index = 0,
+                    title = "Chapter 1",
+                    remoteUrl = "https://archive.org/download/lv1/ch1.mp3",
+                    durationMs = 120_000L,
+                    byteSize = 1_024L,
+                )
+            val audiobook =
+                CatalogBook(
+                    id = "librivox:10",
+                    provider = BUILTIN_LIBRIVOX,
+                    title = "Don Quijote Audio",
+                    authors = listOf("Cervantes"),
+                    coverUrl = "https://archive.org/services/img/lv1",
+                    languages = listOf("es"),
+                    subjects = emptyList(),
+                    downloadUrl = null,
+                    mediaType = CatalogMediaType.AUDIOBOOK,
+                    durationSeconds = 120,
+                    tracks = listOf(track),
+                )
+            val localBook =
+                Book(
+                    id = "local-audio-1",
+                    title = audiobook.title,
+                    author = "Cervantes",
+                    coverPath = null,
+                    filePath = "/tmp/lv1",
+                    format = BookFormat.AUDIOBOOK.id,
+                    updatedAtEpochMillis = 0L,
+                )
+            val downloader = mockk<AudiobookDownloader>()
+            coEvery { downloader.saveForStreaming("account-1", audiobook) } returns localBook
+            coEvery { downloader.download("account-1", audiobook) } returns
+                flowOf(
+                    AudiobookDownloadState.Downloading(
+                        AudiobookDownloadProgress(1, 1, 1_024L, 1_024L, 1f),
+                    ),
+                    AudiobookDownloadState.Success(localBook),
+                )
+            val vm =
+                DiscoverSectionViewModelFactory(
+                    catalogProvider = FakeSectionProvider(firstPage = PagedResult(listOf(audiobook), null, 1)),
+                    sectionTitle = "Clásicos narrados",
+                    sort = null,
+                    sourceId = BUILTIN_LIBRIVOX,
+                    activeUser = ActiveUserProvider().apply { set("account-1") },
+                    audiobookDownloader = downloader,
+                ).create(DiscoverSectionViewModel::class.java)
+
+            vm.openDetail(audiobook.id)
+            var openedId: String? = null
+            vm.listenNow { openedId = it }
+            assertEquals("local-audio-1", openedId)
+
+            vm.startAudiobookDownload()
+            assertTrue(vm.uiState.value.audiobookDownload is AudiobookDownloadState.Success)
+            assertEquals(localBook, vm.uiState.value.ownedAudiobook)
         }
 }

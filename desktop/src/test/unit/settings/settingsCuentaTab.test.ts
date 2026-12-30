@@ -26,6 +26,9 @@ const dictionary: Record<string, string> = {
   'settings.theme': 'Theme',
   'settings.theme.light': 'Light',
   'settings.theme.dark': 'Dark',
+  'settings.uiSounds': 'Interface sounds',
+  'settings.uiSoundsDescription':
+    'Subtle acoustic feedback on taps and actions. Mutes automatically during audiobooks and read aloud.',
   'settings.daily_goal_title': 'Daily goal',
   'settings.daily_goal_description': 'Set how much you want to read',
   'settings.daily_goal_set': 'Set goal',
@@ -92,6 +95,23 @@ describe('SettingsCuentaTab language and app theme', () => {
     expect(get(theme)).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(localStorage.getItem('nexo-theme')).toBe('dark');
+  });
+
+  it('renders and persists the interface sounds switch', async () => {
+    const user = userEvent.setup();
+    renderCuenta();
+
+    const toggle = screen.getByTestId('ui-sounds-switch');
+    expect(toggle).toHaveAttribute('role', 'switch');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(localStorage.getItem('nexo:ui-sounds-enabled')).toBe('false');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(localStorage.getItem('nexo:ui-sounds-enabled')).toBe('true');
   });
 });
 

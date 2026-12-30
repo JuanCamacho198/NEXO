@@ -10,7 +10,9 @@ import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.catalog.BUILTIN_DOAB_OAPEN
 import com.nexo.data.remote.catalog.BUILTIN_GUTENBERG_OPDS
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
+import com.nexo.data.remote.catalog.BUILTIN_INTERNET_ARCHIVE
 import com.nexo.data.remote.catalog.BUILTIN_INTERNET_ARCHIVE_EBOOKS
+import com.nexo.data.remote.catalog.BUILTIN_LIBRIVOX
 import com.nexo.data.remote.catalog.BUILTIN_STANDARD_EBOOKS
 import com.nexo.data.remote.catalog.BUILTIN_WIKISOURCE
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
@@ -19,6 +21,7 @@ import com.nexo.data.remote.catalog.CatalogRailLog
 import com.nexo.data.remote.catalog.CatalogSourceInfo
 import com.nexo.data.remote.catalog.CatalogSourceKind
 import com.nexo.data.remote.catalog.CatalogSources
+import com.nexo.data.remote.catalog.PROVIDER_LABEL_INTERNET_ARCHIVE
 import com.nexo.data.remote.catalog.PagedResult
 import com.nexo.data.remote.catalog.addonSource
 import com.nexo.debug.DebugLog
@@ -40,6 +43,8 @@ import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.TOPIC_ROTATION
 import com.nexo.domain.discover.TopicEntry
 import com.nexo.domain.discover.applyClientFilters
+import com.nexo.domain.discover.audiobookGenreFor
+import com.nexo.domain.discover.composeVisibleRails
 import com.nexo.domain.discover.deduplicateCatalogBooksByTitle
 import com.nexo.domain.discover.entriesFor
 import com.nexo.domain.discover.rankRailBooksForUser
@@ -171,27 +176,37 @@ data class DiscoverUiState(
             val bySource =
                 when (val filter = sourceFilter) {
                     DiscoverSourceFilter.AllSources -> books
-                    is DiscoverSourceFilter.Source -> books.filter { it.provider == filter.sourceId }
+                    is DiscoverSourceFilter.Source ->
+                        books.filter { matchesDiscoverSourceFilter(it.provider, filter.sourceId) }
                 }
             return bySource.applyClientFilters(filters)
         }
 
     /**
-     * IDLE rails narrowed in memory by [sourceFilter] and client-side [filters].
-     * A rail whose books are all filtered out collapses to [DiscoverRailState.Hidden]
-     * so a shelf never renders a bare header — the same silent-hide the rails
-     * already apply to an empty page.
+     * IDLE rails narrowed in memory by [sourceFilter] and client-side [filters],
+     * then capped to at most 5 balanced book rails and interleaved with up to 4
+     * audiobook rails according to [DiscoverFilters.mediaType].
      */
     val visibleRails: List<DiscoverRailState>
         get() {
-            val hasClientFilters =
-                filters.downloadableOnly ||
-                    filters.format != DiscoverFormatFilter.ALL ||
-                    filters.mediaType != DiscoverMediaTypeFilter.ALL
             val sourceId = (sourceFilter as? DiscoverSourceFilter.Source)?.sourceId
-            if (sourceId == null && !hasClientFilters) return rails
-            return rails.map { rail -> rail.narrowTo(sourceId, filters) }
+            val narrowed = narrowedRails(sourceId)
+            return composeVisibleRails(
+                rails = narrowed,
+                mediaType = filters.mediaType,
+                gutendexSourceId = BUILTIN_GUTENDEX,
+                applyBookCap = sourceId == null,
+            )
         }
+
+    private fun narrowedRails(sourceId: String?): List<DiscoverRailState> {
+        val hasClientFilters =
+            filters.downloadableOnly ||
+                filters.format != DiscoverFormatFilter.ALL ||
+                filters.mediaType != DiscoverMediaTypeFilter.ALL
+        if (sourceId == null && !hasClientFilters) return rails
+        return rails.map { rail -> rail.narrowTo(sourceId, filters) }
+    }
 
     /**
      * True only while NO rail has loaded yet and at least one rail is still
@@ -221,15 +236,55 @@ data class DiscoverUiState(
             // `failedRailGroups` is already an empty result; an empty dismissal
             // set must NOT short-circuit, or no notice could ever appear.
             if (failedRailGroups.isEmpty()) return emptyList()
-            val visible = visibleRails
             val filter = sourceFilter
+            val narrowed = narrowedRails((filter as? DiscoverSourceFilter.Source)?.sourceId)
             return failedRailGroups.filter { group ->
                 if (group in dismissedRailGroups) return@filter false
                 if (filter !is DiscoverSourceFilter.Source) return@filter true
-                groupMatches(visible, filter.sourceId)
+                groupMatches(narrowed, filter.sourceId)
             }
         }
 }
+
+/**
+ * Unifies the separate Internet Archive audio and ebook sources into one
+ * user-facing `"Internet Archive"` entry in the Discover source filter.
+ */
+internal fun unifyDiscoverSources(sources: List<CatalogSourceInfo>): List<CatalogSourceInfo> {
+    var addedInternetArchive = false
+    val result = ArrayList<CatalogSourceInfo>(sources.size)
+    for (source in sources) {
+        if (source.sourceId == BUILTIN_INTERNET_ARCHIVE || source.sourceId == BUILTIN_INTERNET_ARCHIVE_EBOOKS) {
+            if (!addedInternetArchive) {
+                addedInternetArchive = true
+                result.add(
+                    CatalogSourceInfo(
+                        sourceId = BUILTIN_INTERNET_ARCHIVE,
+                        name = PROVIDER_LABEL_INTERNET_ARCHIVE,
+                        kind = CatalogSourceKind.BUILTIN,
+                    ),
+                )
+            }
+        } else {
+            result.add(source)
+        }
+    }
+    return result
+}
+
+/**
+ * Matches a book/rail [providerId] against a Discover [filterSourceId], treating
+ * the unified `"Internet Archive"` filter as matching both IA audio and IA eBooks.
+ */
+internal fun matchesDiscoverSourceFilter(
+    providerId: String,
+    filterSourceId: String,
+): Boolean =
+    if (filterSourceId == BUILTIN_INTERNET_ARCHIVE || filterSourceId == BUILTIN_INTERNET_ARCHIVE_EBOOKS) {
+        providerId == BUILTIN_INTERNET_ARCHIVE || providerId == BUILTIN_INTERNET_ARCHIVE_EBOOKS
+    } else {
+        providerId == filterSourceId
+    }
 
 /** Rails carry no source/client filter of their own, so narrowing is a presentation concern. */
 private fun DiscoverRailState.narrowTo(
@@ -239,7 +294,7 @@ private fun DiscoverRailState.narrowTo(
     if (this !is DiscoverRailState.Loaded) {
         this
     } else {
-        val bySource = if (sourceId != null) books.filter { it.provider == sourceId } else books
+        val bySource = if (sourceId != null) books.filter { matchesDiscoverSourceFilter(it.provider, sourceId) } else books
         val matching = bySource.applyClientFilters(filters)
         if (matching.isEmpty()) DiscoverRailState.Hidden else copy(books = matching)
     }
@@ -255,8 +310,10 @@ private fun groupMatches(
 ): Boolean =
     filtered.any { rail ->
         when (rail) {
-            is DiscoverRailState.Loaded -> rail.books.isNotEmpty() && rail.sourceId == sourceId
-            is DiscoverRailState.Error -> rail.sourceId == sourceId
+            is DiscoverRailState.Loaded ->
+                rail.books.isNotEmpty() &&
+                    rail.sourceId?.let { matchesDiscoverSourceFilter(it, sourceId) } == true
+            is DiscoverRailState.Error -> matchesDiscoverSourceFilter(rail.sourceId, sourceId)
             DiscoverRailState.Hidden, DiscoverRailState.Loading -> false
         }
     }
@@ -1342,19 +1399,24 @@ class DiscoverViewModel(
      * [DiscoverSourceFilter.AllSources] so filtering degrades instead of crashing.
      */
     private fun applySources(sources: List<CatalogSourceInfo>) {
+        val unified = unifyDiscoverSources(sources)
         _uiState.update { state ->
-            val knownIds = sources.map { it.sourceId }.toSet()
+            val knownIds = unified.map { it.sourceId }.toSet()
             val filter = state.sourceFilter
             val nextFilter =
-                if (filter is DiscoverSourceFilter.Source && filter.sourceId !in knownIds) {
-                    DiscoverSourceFilter.AllSources
-                } else {
-                    filter
+                when {
+                    filter is DiscoverSourceFilter.Source &&
+                        filter.sourceId == BUILTIN_INTERNET_ARCHIVE_EBOOKS &&
+                        BUILTIN_INTERNET_ARCHIVE in knownIds ->
+                        DiscoverSourceFilter.Source(BUILTIN_INTERNET_ARCHIVE)
+                    filter is DiscoverSourceFilter.Source && filter.sourceId !in knownIds ->
+                        DiscoverSourceFilter.AllSources
+                    else -> filter
                 }
             state.copy(
-                sources = sources,
+                sources = unified,
                 sourceFilter = nextFilter,
-                attributionNames = resolveAttributionNames(sources),
+                attributionNames = resolveAttributionNames(unified),
             )
         }
     }
@@ -1397,10 +1459,22 @@ class DiscoverViewModel(
         _uiState.update { it.copy(rails = specs.map { DiscoverRailState.Loading }) }
         railsJob =
             viewModelScope.launch(mainDispatcher) {
-                val loaded =
-                    coroutineScope {
-                        specs.map { spec -> async { loadRail(spec) } }.awaitAll()
+                val settled = Array<DiscoverRailState>(specs.size) { DiscoverRailState.Loading }
+                coroutineScope {
+                    specs.forEachIndexed { index, spec ->
+                        launch {
+                            val rail = loadRail(spec)
+                            settled[index] = rail
+                            _uiState.update { current ->
+                                val updated = current.rails.toMutableList()
+                                if (index < updated.size) {
+                                    updated[index] = rail
+                                }
+                                current.copy(rails = updated)
+                            }
+                        }
                     }
+                }
                 // The composite is only inspectable after the first rail call
                 // (LiveCatalogProvider.listSources() reads the already-built
                 // composite), so the source set is re-read here and per-addon rails
@@ -1414,6 +1488,7 @@ class DiscoverViewModel(
                             .awaitAll()
                     }
                 applySources(sources)
+                val loaded = settled.toList()
                 val groupNotices = failedGroupsOf(specs, loaded)
                 _uiState.update {
                     it.copy(
@@ -1525,7 +1600,11 @@ class DiscoverViewModel(
         when (spec) {
             is RailSpec.Topic -> DiscoverRailGroup.Gutendex
             is RailSpec.Popular -> DiscoverRailGroup.Gutendex
-            is RailSpec.AudiobookPopular -> DiscoverRailGroup.Audiobooks
+            is RailSpec.AudiobookInLanguage,
+            is RailSpec.AudiobookClassics,
+            is RailSpec.AudiobookArchive,
+            is RailSpec.AudiobookGenre,
+            -> DiscoverRailGroup.Audiobooks
             is RailSpec.StandardEbooks -> DiscoverRailGroup.StandardEbooks
             is RailSpec.Source -> spec.group
         }
@@ -1555,9 +1634,20 @@ class DiscoverViewModel(
      * closed, probed table and only a member of it can become a topic rail.
      */
     private fun railSpecs(date: LocalDate = LocalDate.now()): List<RailSpec> {
-        if (_uiState.value.filters.mediaType == DiscoverMediaTypeFilter.AUDIOBOOKS) {
-            return listOf(RailSpec.AudiobookPopular(R.string.discover_rail_audiobook_popular))
+        val mediaType = _uiState.value.filters.mediaType
+        val audiobookSpecs = audiobookRailSpecs(date)
+        if (mediaType == DiscoverMediaTypeFilter.AUDIOBOOKS) {
+            return audiobookSpecs
         }
+        val bookSpecs = bookRailSpecs(date)
+        return when (mediaType) {
+            DiscoverMediaTypeFilter.BOOKS -> bookSpecs
+            DiscoverMediaTypeFilter.ALL -> bookSpecs + audiobookSpecs
+            DiscoverMediaTypeFilter.AUDIOBOOKS -> audiobookSpecs
+        }
+    }
+
+    private fun bookRailSpecs(date: LocalDate): List<RailSpec> {
         val topics =
             entriesFor(date, rotationOffset = _uiState.value.topicRotationOffset).mapNotNull { entry ->
                 val term = entry.term.takeIf { it in TOPIC_ROTATION_TERMS } ?: return@mapNotNull null
@@ -1593,6 +1683,43 @@ class DiscoverViewModel(
             )
     }
 
+    private fun audiobookRailSpecs(date: LocalDate): List<RailSpec> {
+        val targetLang = audiobookPreferredLanguage()
+        val dailyGenre = audiobookGenreFor(date, rotationOffset = _uiState.value.topicRotationOffset)
+        val genreTitleRes =
+            AUDIOBOOK_GENRE_TITLE_RES[dailyGenre.titleKey]
+                ?: R.string.discover_rail_audiobook_genre_science_fiction
+        return listOf(
+            RailSpec.AudiobookInLanguage(
+                sectionTitleRes = R.string.discover_rail_audiobook_in_your_language,
+                targetLanguage = targetLang,
+            ),
+            RailSpec.AudiobookClassics(
+                sectionTitleRes = R.string.discover_rail_audiobook_classics,
+            ),
+            RailSpec.AudiobookArchive(
+                sectionTitleRes = R.string.discover_rail_audiobook_archive,
+            ),
+            RailSpec.AudiobookGenre(
+                sectionTitleRes = genreTitleRes,
+                genreTerm = dailyGenre.term,
+            ),
+        )
+    }
+
+    private fun audiobookPreferredLanguage(): String {
+        val explicit = _uiState.value.filters.language.iso639_1
+        if (explicit != null) return explicit
+        val localeLang =
+            Locale
+                .getDefault()
+                .language
+                .trim()
+                .lowercase()
+                .substringBefore('-')
+        return if (localeLang in AUDIOBOOK_SUPPORTED_LANGUAGES) localeLang else "en"
+    }
+
     /**
      * Fail-closed rail resolution: an empty page yields
      * [DiscoverRailState.Hidden] — the section is skipped entirely instead of
@@ -1615,35 +1742,17 @@ class DiscoverViewModel(
     private suspend fun loadRail(spec: RailSpec): DiscoverRailState =
         try {
             val language = _uiState.value.filters.language.iso639_1
+            val rawResult = fetchRailResult(spec, language)
             val result =
-                when (spec) {
-                    // The `?topic=` selector, never a free-text search: the same words
-                    // passed to `search` answer 6 books against 3 530 from `topic`.
-                    is RailSpec.Topic -> catalogProvider.topic(spec.topicTerm, page = 1, language = language)
-                    is RailSpec.Popular -> catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1, language = language)
-                    is RailSpec.AudiobookPopular -> {
-                        val featured = catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1, language = language)
-                        val audiobooks = featured.results.filter { it.isAudiobook() }
-                        PagedResult(
-                            results = audiobooks,
-                            nexoPage = featured.nexoPage,
-                            totalCount = featured.totalCount.coerceAtLeast(audiobooks.size),
-                        )
-                    }
-                    is RailSpec.StandardEbooks ->
-                        catalogProvider.searchSource(
-                            sourceId = BUILTIN_STANDARD_EBOOKS,
-                            query = STANDARD_EBOOKS_RAIL_TERM,
-                            page = 1,
-                            language = language,
-                        )
-                    is RailSpec.Source ->
-                        catalogProvider.searchSource(
-                            sourceId = spec.sourceId,
-                            query = "",
-                            page = 1,
-                            language = language,
-                        )
+                if (spec.isAudiobookRail) {
+                    val audiobooks = rawResult.results.filter { it.isAudiobook() }
+                    PagedResult(
+                        results = audiobooks,
+                        nexoPage = rawResult.nexoPage,
+                        totalCount = rawResult.totalCount.coerceAtLeast(audiobooks.size),
+                    )
+                } else {
+                    rawResult
                 }
             val books = withLoadedCovers(result.results)
             if (result.results.isEmpty()) {
@@ -1675,6 +1784,9 @@ class DiscoverViewModel(
                     books = rankedBooks,
                     totalCount = result.totalCount,
                     topicTerm = spec.topicTerm,
+                    isAudiobookRail = spec.isAudiobookRail,
+                    searchTerm = spec.searchTerm,
+                    railLanguage = spec.railLanguage,
                 )
             }
         } catch (err: CancellationException) {
@@ -1687,6 +1799,82 @@ class DiscoverViewModel(
                 "exception ${err.javaClass.simpleName}: ${err.message}",
             )
             DiscoverRailState.Error(codeOf(err), spec.sourceId ?: BUILTIN_GUTENDEX)
+        }
+
+    private suspend fun fetchRailResult(
+        spec: RailSpec,
+        language: String?,
+    ): PagedResult =
+        when (spec) {
+            // The `?topic=` selector, never a free-text search: the same words
+            // passed to `search` answer 6 books against 3 530 from `topic`.
+            is RailSpec.Topic -> catalogProvider.topic(spec.topicTerm, page = 1, language = language)
+            is RailSpec.Popular -> catalogProvider.featured(CatalogFeaturedSort.POPULAR, page = 1, language = language)
+            is RailSpec.AudiobookInLanguage ->
+                catalogProvider.searchSource(
+                    sourceId = BUILTIN_LIBRIVOX,
+                    query = "",
+                    page = 1,
+                    language = spec.targetLanguage,
+                    sort = DiscoverSortOrder.RELEVANCE,
+                )
+            is RailSpec.AudiobookClassics ->
+                catalogProvider.searchSource(
+                    sourceId = BUILTIN_LIBRIVOX,
+                    query = "",
+                    page = 1,
+                    language = language,
+                    sort = DiscoverSortOrder.POPULAR,
+                )
+            is RailSpec.AudiobookArchive ->
+                catalogProvider.searchSource(
+                    sourceId = BUILTIN_INTERNET_ARCHIVE,
+                    query = "",
+                    page = 1,
+                    language = language,
+                    sort = DiscoverSortOrder.POPULAR,
+                )
+            is RailSpec.AudiobookGenre -> {
+                val archive =
+                    try {
+                        catalogProvider.searchSource(
+                            sourceId = BUILTIN_INTERNET_ARCHIVE,
+                            query = spec.genreTerm,
+                            page = 1,
+                            language = language,
+                            sort = DiscoverSortOrder.RELEVANCE,
+                        )
+                    } catch (err: CancellationException) {
+                        throw err
+                    } catch (_: Throwable) {
+                        PagedResult(emptyList(), null, 0)
+                    }
+                if (archive.results.any { it.isAudiobook() }) {
+                    archive
+                } else {
+                    catalogProvider.searchSource(
+                        sourceId = BUILTIN_LIBRIVOX,
+                        query = spec.genreTerm,
+                        page = 1,
+                        language = language,
+                        sort = DiscoverSortOrder.RELEVANCE,
+                    )
+                }
+            }
+            is RailSpec.StandardEbooks ->
+                catalogProvider.searchSource(
+                    sourceId = BUILTIN_STANDARD_EBOOKS,
+                    query = STANDARD_EBOOKS_RAIL_TERM,
+                    page = 1,
+                    language = language,
+                )
+            is RailSpec.Source ->
+                catalogProvider.searchSource(
+                    sourceId = spec.sourceId,
+                    query = "",
+                    page = 1,
+                    language = language,
+                )
         }
 
     /**
@@ -1781,6 +1969,15 @@ class DiscoverViewModel(
         /** Topic term carried so "See all" can page the same query. */
         val topicTerm: String? get() = null
 
+        /** True for the dedicated audiobook shelves. */
+        val isAudiobookRail: Boolean get() = false
+
+        /** Optional per-source query term carried to "See all". */
+        val searchTerm: String? get() = null
+
+        /** Optional fixed language override carried to "See all". */
+        val railLanguage: String? get() = null
+
         /** Stable rail name for [CatalogRailLog] — never a resource id. */
         val railLogId: String
 
@@ -1817,16 +2014,66 @@ class DiscoverViewModel(
             override val railLogTerm: String get() = "sort=popular"
         }
 
-        data class AudiobookPopular(
+        data class AudiobookInLanguage(
+            override val sectionTitleRes: Int,
+            val targetLanguage: String,
+        ) : RailSpec {
+            override val sourceId: String get() = BUILTIN_LIBRIVOX
+
+            override val isAudiobookRail: Boolean get() = true
+
+            override val railLanguage: String get() = targetLanguage
+
+            override val railLogId: String get() = "audiobook-in-language"
+
+            override val railLogSource: String get() = BUILTIN_LIBRIVOX
+
+            override val railLogTerm: String get() = "lang=$targetLanguage"
+        }
+
+        data class AudiobookClassics(
             override val sectionTitleRes: Int,
         ) : RailSpec {
-            override val sort: CatalogFeaturedSort get() = CatalogFeaturedSort.POPULAR
+            override val sourceId: String get() = BUILTIN_LIBRIVOX
 
-            override val railLogId: String get() = "audiobook-popular"
+            override val isAudiobookRail: Boolean get() = true
 
-            override val railLogSource: String get() = "builtin:librivox"
+            override val railLogId: String get() = "audiobook-classics"
 
-            override val railLogTerm: String get() = "sort=popular&mediaType=audiobook"
+            override val railLogSource: String get() = BUILTIN_LIBRIVOX
+
+            override val railLogTerm: String get() = "sort=popular"
+        }
+
+        data class AudiobookArchive(
+            override val sectionTitleRes: Int,
+        ) : RailSpec {
+            override val sourceId: String get() = BUILTIN_INTERNET_ARCHIVE
+
+            override val isAudiobookRail: Boolean get() = true
+
+            override val railLogId: String get() = "audiobook-archive"
+
+            override val railLogSource: String get() = BUILTIN_INTERNET_ARCHIVE
+
+            override val railLogTerm: String get() = "collection=audio_bookspoetry"
+        }
+
+        data class AudiobookGenre(
+            override val sectionTitleRes: Int,
+            val genreTerm: String,
+        ) : RailSpec {
+            override val sourceId: String get() = BUILTIN_INTERNET_ARCHIVE
+
+            override val isAudiobookRail: Boolean get() = true
+
+            override val searchTerm: String get() = genreTerm
+
+            override val railLogId: String get() = "audiobook-genre"
+
+            override val railLogSource: String get() = BUILTIN_INTERNET_ARCHIVE
+
+            override val railLogTerm: String get() = genreTerm
         }
 
         data class StandardEbooks(
@@ -1929,6 +2176,17 @@ class DiscoverViewModel(
                 "discover_rail_topic_mystery" to R.string.discover_rail_topic_mystery,
                 "discover_rail_topic_horror" to R.string.discover_rail_topic_horror,
             )
+
+        private val AUDIOBOOK_GENRE_TITLE_RES: Map<String, Int> =
+            mapOf(
+                "discover_rail_audiobook_genre_science_fiction" to R.string.discover_rail_audiobook_genre_science_fiction,
+                "discover_rail_audiobook_genre_mystery" to R.string.discover_rail_audiobook_genre_mystery,
+                "discover_rail_audiobook_genre_adventure" to R.string.discover_rail_audiobook_genre_adventure,
+                "discover_rail_audiobook_genre_short_stories" to R.string.discover_rail_audiobook_genre_short_stories,
+                "discover_rail_audiobook_genre_philosophy" to R.string.discover_rail_audiobook_genre_philosophy,
+            )
+
+        private val AUDIOBOOK_SUPPORTED_LANGUAGES: Set<String> = setOf("es", "en", "fr", "de", "pt", "it")
 
         /** Curated quick-access genre chips derived from [TOPIC_ROTATION]. */
         val QUICK_TOPIC_GENRES: List<DiscoverGenreChip> =

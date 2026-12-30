@@ -2,11 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { filterBooksByChip } from '$lib/features/discover/discoverChips';
 import {
   ALL_SOURCES,
+  canonicalSourceFilterId,
   filterBooksBySource,
+  isInternetArchiveSource,
   matchesSource,
   reconcileSourceFilter,
+  unifyCatalogSources,
 } from '$lib/features/discover/discoverSourceFilter';
-import type { CatalogBook, CatalogSourceInfo } from '$lib/shared/services/catalog';
+import {
+  BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+  type CatalogBook,
+  type CatalogSourceInfo,
+} from '$lib/shared/services/catalog';
 
 function book(id: string, provider: string, subjects: string[] = ['Fiction']): CatalogBook {
   return {
@@ -124,5 +132,63 @@ describe('discover source filter — degrade honestly', () => {
   it('falls back to "all" when the selected source disappeared from the build', () => {
     expect(reconcileSourceFilter('builtin:googlebooks', [GUTENDEX, OPENLIBRARY])).toBe(ALL_SOURCES);
     expect(reconcileSourceFilter('addon:0123456789abcdef', [GUTENDEX])).toBe(ALL_SOURCES);
+  });
+});
+
+describe('discover source filter — unified Internet Archive', () => {
+  const IA_AUDIO: CatalogSourceInfo = {
+    sourceId: BUILTIN_INTERNET_ARCHIVE,
+    name: 'Internet Archive',
+    kind: 'builtin',
+  };
+  const IA_EBOOKS: CatalogSourceInfo = {
+    sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+    name: 'Internet Archive eBooks',
+    kind: 'builtin',
+  };
+
+  it('collapses both Internet Archive providers into a single option', () => {
+    const unified = unifyCatalogSources([GUTENDEX, IA_AUDIO, IA_EBOOKS, OPENLIBRARY]);
+    expect(unified.map((s) => s.sourceId)).toEqual([
+      'builtin:gutendex',
+      BUILTIN_INTERNET_ARCHIVE,
+      'builtin:openlibrary',
+    ]);
+    expect(unified[1]?.name).toBe('Internet Archive');
+
+    // Also normalizes when only the eBooks provider is registered.
+    const ebooksOnly = unifyCatalogSources([IA_EBOOKS]);
+    expect(ebooksOnly).toEqual([
+      { sourceId: BUILTIN_INTERNET_ARCHIVE, name: 'Internet Archive', kind: 'builtin' },
+    ]);
+  });
+
+  it('matches both Internet Archive audio and eBook entries under the unified filter', () => {
+    const audio = book('archive:a1', BUILTIN_INTERNET_ARCHIVE);
+    const ebook = book('archive-ebook:e1', BUILTIN_INTERNET_ARCHIVE_EBOOKS);
+    const other = book('gutendex:1', 'builtin:gutendex');
+
+    expect(isInternetArchiveSource(BUILTIN_INTERNET_ARCHIVE)).toBe(true);
+    expect(isInternetArchiveSource(BUILTIN_INTERNET_ARCHIVE_EBOOKS)).toBe(true);
+    expect(canonicalSourceFilterId(BUILTIN_INTERNET_ARCHIVE_EBOOKS)).toBe(BUILTIN_INTERNET_ARCHIVE);
+
+    expect(matchesSource(audio, BUILTIN_INTERNET_ARCHIVE)).toBe(true);
+    expect(matchesSource(ebook, BUILTIN_INTERNET_ARCHIVE)).toBe(true);
+    expect(matchesSource(other, BUILTIN_INTERNET_ARCHIVE)).toBe(false);
+
+    expect(filterBooksBySource([audio, ebook, other], BUILTIN_INTERNET_ARCHIVE)).toEqual([
+      audio,
+      ebook,
+    ]);
+  });
+
+  it('reconciles either Internet Archive filter id to canonical builtin:internet-archive', () => {
+    expect(reconcileSourceFilter(BUILTIN_INTERNET_ARCHIVE_EBOOKS, [IA_AUDIO, IA_EBOOKS])).toBe(
+      BUILTIN_INTERNET_ARCHIVE,
+    );
+    expect(reconcileSourceFilter(BUILTIN_INTERNET_ARCHIVE, [IA_EBOOKS])).toBe(
+      BUILTIN_INTERNET_ARCHIVE,
+    );
+    expect(reconcileSourceFilter(BUILTIN_INTERNET_ARCHIVE, [GUTENDEX])).toBe(ALL_SOURCES);
   });
 });

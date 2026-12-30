@@ -670,6 +670,7 @@ class CompositeCatalogProvider(
          */
         fun bookIdPrefixForSource(sourceId: String): String? =
             when {
+                sourceId == BUILTIN_INTERNET_ARCHIVE -> INTERNET_ARCHIVE_ID_PREFIX
                 sourceId.startsWith("builtin:") -> "${sourceId.removePrefix("builtin:")}:"
                 sourceId.startsWith("addon:") -> "$sourceId:"
                 else -> null

@@ -111,6 +111,11 @@ fun DiscoverScreen(
                 onSearch = viewModel::searchFirstPage,
             )
 
+            DiscoverMediaTypePills(
+                selected = uiState.filters.mediaType,
+                onSelect = viewModel::setMediaTypeFilter,
+            )
+
             DiscoverFilterBar(
                 filters = uiState.filters,
                 onLanguageChange = viewModel::setLanguageFilter,
@@ -123,7 +128,7 @@ fun DiscoverScreen(
                 showSort = uiState.status != DiscoverStatus.IDLE,
                 onSortChange = viewModel::setSortOrder,
                 activeFilterCount = uiState.activeFilterCount,
-                onMediaTypeChange = viewModel::setMediaTypeFilter,
+                onMediaTypeChange = null,
             )
 
             if (uiState.status == DiscoverStatus.IDLE) {

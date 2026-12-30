@@ -6,6 +6,7 @@
  * so the ribbon dropping onto (or lifting off) the page is what confirms it.
  */
 import { untrack } from 'svelte';
+import { playUiSound } from '$lib/shared/audio/uiSounds';
 import type { BookmarksPanel } from './useBookmarksPanel.svelte';
 import type { BookmarkItem } from './bookmarksState.svelte';
 import {
@@ -144,6 +145,7 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
     const percent = deps.getBookPercent();
     const { position, locatorJson } = captureHere[format](percent);
     const { pageNumber, cfiLocation } = encodeBookmarkPlace(position);
+    playUiSound('bookmark');
     void deps.panel.bookmarksState.addBookmark(bookId, pageNumber, {
       cfiLocation,
       locatorJson,
@@ -158,8 +160,12 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
     if (!bookId || !format) return;
     const existing = pageBookmark;
     afterDrawerCloses(() => {
-      if (existing) void deps.panel.bookmarksState.removeBookmark(existing.id, bookId);
-      else addHere(bookId, format);
+      if (existing) {
+        playUiSound('toggleOff');
+        void deps.panel.bookmarksState.removeBookmark(existing.id, bookId);
+      } else {
+        addHere(bookId, format);
+      }
     });
   }
 
@@ -192,7 +198,10 @@ export function createBookmarkHere(deps: BookmarkHereDeps): {
 
   function remove(bookmark: BookmarkItem): void {
     const bookId = deps.getBookId();
-    if (bookId) void deps.panel.bookmarksState.removeBookmark(bookmark.id, bookId);
+    if (bookId) {
+      playUiSound('toggleOff');
+      void deps.panel.bookmarksState.removeBookmark(bookmark.id, bookId);
+    }
   }
 
   return {

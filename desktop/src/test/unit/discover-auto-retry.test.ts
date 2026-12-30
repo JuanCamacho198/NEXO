@@ -143,19 +143,21 @@ describe('discover rails — bounded automatic retry (G1)', () => {
     });
     const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
     await state.refreshRails();
-    // Three rails resolve via topic/searchSource; the popular rail via featured.
-    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT - 1);
+    // Every rail except popular resolves via topic/searchSource, and the daily
+    // audiobook genre tries LibriVox then falls back to Internet Archive on error.
+    const failedCallsPerSweep = DISCOVER_RAIL_COUNT;
+    expect(requests).toHaveLength(failedCallsPerSweep);
     expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Error'));
 
     for (let i = 0; i < AUTO_RETRY_DELAYS_MS.length; i++) {
       await vi.advanceTimersByTimeAsync(AUTO_RETRY_DELAYS_MS[i]!);
-      expect(requests).toHaveLength((DISCOVER_RAIL_COUNT - 1) * (i + 2));
+      expect(requests).toHaveLength(failedCallsPerSweep * (i + 2));
     }
 
     // Budget spent: no further automatic attempt, ever.
     expect(state.autoRetryCount(0)).toBe(3);
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(requests).toHaveLength((DISCOVER_RAIL_COUNT - 1) * 4);
+    expect(requests).toHaveLength(failedCallsPerSweep * 4);
     state.dispose();
   });
 
@@ -171,7 +173,7 @@ describe('discover rails — bounded automatic retry (G1)', () => {
     await state.refreshRails();
 
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT - 1);
+    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT);
     expect(state.autoRetryCount(0)).toBe(0);
     state.dispose();
   });
@@ -188,7 +190,7 @@ describe('discover rails — bounded automatic retry (G1)', () => {
     await state.refreshRails();
 
     await vi.advanceTimersByTimeAsync(AUTO_RETRY_DELAYS_MS[0]!);
-    expect(requests).toHaveLength((DISCOVER_RAIL_COUNT - 1) * 2);
+    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT * 2);
     state.dispose();
   });
 
@@ -251,14 +253,14 @@ describe('discover rails — bounded automatic retry (G1)', () => {
     });
     const state = new DiscoverRailsDomainState({ provider, now: pinnedNow });
     await state.refreshRails();
-    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT - 1);
+    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT);
 
     state.dispose();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT - 1);
+    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT);
 
     window.dispatchEvent(new Event('online'));
-    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT - 1);
+    expect(requests).toHaveLength(DISCOVER_RAIL_COUNT);
     expect(state.isOnline).toBe(false);
   });
 });

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import DiscoverFilterBar from '$lib/features/discover/DiscoverFilterBar.svelte';
 import {
   BUILTIN_GUTENDEX,
+  BUILTIN_INTERNET_ARCHIVE,
+  BUILTIN_INTERNET_ARCHIVE_EBOOKS,
   BUILTIN_OPENLIBRARY,
   type CatalogSourceInfo,
 } from '$lib/shared/services/catalog';
@@ -178,5 +180,34 @@ describe('DiscoverFilterBar', () => {
 
     await fireEvent.click(screen.getByTestId('discover-filter-clear'));
     expect(active.onClearFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it('unifies Internet Archive audio + eBooks under one option and coordinates with mediaFilter', async () => {
+    const { onSourceChange, unmount } = renderFilterBar({
+      showMediaFilter: false,
+      mediaFilter: 'audiobook',
+      sources: [
+        ...SOURCES,
+        { sourceId: BUILTIN_INTERNET_ARCHIVE, name: 'Internet Archive', kind: 'builtin' },
+        {
+          sourceId: BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+          name: 'Internet Archive eBooks',
+          kind: 'builtin',
+        },
+      ],
+    });
+
+    // Top pills own media switching when showMediaFilter is false, and text format hides for audiobooks.
+    expect(screen.queryByTestId('discover-filter-media')).toBeNull();
+    expect(screen.queryByTestId('discover-filter-format')).toBeNull();
+
+    await openDropdown(screen.getByTestId('discover-filter-source'));
+    const iaOptions = screen
+      .getAllByRole('option')
+      .filter((node) => node.textContent?.trim() === 'Internet Archive');
+    expect(iaOptions).toHaveLength(1);
+    await pickOption('Internet Archive');
+    expect(onSourceChange).toHaveBeenCalledWith(BUILTIN_INTERNET_ARCHIVE);
+    unmount();
   });
 });

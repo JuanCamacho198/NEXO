@@ -39,7 +39,7 @@
   const isCompleted = $derived(book.readingStatus === 'completed');
 
   const focusRing =
-    'transition-colors duration-(--duration-fast) ease-(--ease-smooth) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)';
+    'transition-[transform,color,border-color] duration-(--duration-fast) ease-(--ease-out) active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand)';
 
   const triggerClass = $derived(
     variant === 'list'
@@ -50,7 +50,7 @@
   // One recipe for every row: an icon column, then the label. The icon is
   // muted and lights up with the row, so the list reads by words first.
   const ITEM =
-    'group/item mx-1.5 flex w-[calc(100%-0.75rem)] cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-(--color-primary) transition-colors hover:bg-(--color-surface-hover) focus-visible:bg-(--color-surface-hover) focus-visible:outline-none';
+    'group/item mx-1.5 flex w-[calc(100%-0.75rem)] cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-(--color-primary) transition-[transform,background-color] duration-150 ease-(--ease-out) hover:bg-(--color-surface-hover) active:scale-[0.97] focus-visible:bg-(--color-surface-hover) focus-visible:outline-none';
   const ICON = 'shrink-0 text-(--color-text-muted) group-hover/item:text-(--color-primary)';
 </script>
 

@@ -8,16 +8,20 @@ import {
   type CatalogBook,
   type CatalogErrorCode,
   type CatalogFilterOptions,
+  type CatalogLanguageCode,
   type CatalogProvider,
   type CatalogSortOrder,
   type CatalogSource,
 } from '$lib/shared/services/catalog';
 import type { MessageKey } from '$lib/shared/i18n/messages.en';
+import type { DiscoverMediaFilter } from './discoverMediaFilter';
 import {
   boundRailPage,
   buildRailSpecs,
   DISCOVER_RAIL_FETCH_LIMIT,
+  filterAudiobookRailCovers,
   loadRail,
+  railMediaTypeOf,
   railSourceOf,
   withDeadline,
   type DiscoverRailSource,
@@ -37,6 +41,8 @@ function railLogContext(spec: DiscoverRailSpec): RailLogContext {
       return { rail: 'standard-ebooks', source: 'standard-ebooks', term: null };
     case 'source':
       return { rail: spec.source, source: spec.source, term: null };
+    case 'audiobook':
+      return { rail: spec.audiobookKind, source: spec.source, term: spec.term ?? null };
   }
 }
 
@@ -68,6 +74,10 @@ export interface DiscoverBrowseScope {
    * where `?topic=` answers 3 530.
    */
   topic?: boolean;
+  /** Optional fallback source when primary `searchSource` returns 0 results on page 1. */
+  fallbackSourceId?: CatalogSource;
+  /** Optional per-scope language override (e.g. "Audiobooks in your language"). */
+  languageOverride?: CatalogLanguageCode;
 }
 
 /**
@@ -87,6 +97,8 @@ export interface DiscoverRailsDeps {
    * `REQUEST_DEADLINE_MS`; tests pin a smaller value with fake timers.
    */
   timeoutMs?: number;
+  /** App UI language used for the "Audiobooks in your language" rail when no explicit filter is active. */
+  appLanguage?: CatalogLanguageCode;
 }
 
 /**
@@ -206,6 +218,8 @@ export class DiscoverRailsDomainState {
   private inFlight: Promise<void> | null = null;
   /** Optional language filter forwarded to rail fetches (topic, popular, opds). */
   private railFilters: CatalogFilterOptions | undefined = undefined;
+  /** App UI language used for the app-language audiobook rail (`'es'` / `'en'`). */
+  private appLanguage: CatalogLanguageCode = 'en';
   /** Sort order applied when paging an open rail scope. */
   private scopeSort: CatalogSortOrder = 'relevance';
 
@@ -213,6 +227,7 @@ export class DiscoverRailsDomainState {
     this.provider = deps.provider ?? liveCatalogProvider;
     this.now = deps.now ?? (() => new Date());
     this.timeoutMs = deps.timeoutMs ?? REQUEST_DEADLINE_MS;
+    this.appLanguage = deps.appLanguage ?? 'en';
     this.specs = [...buildRailSpecs(this.now(), this.topicRotationOffset)];
     this.rails = this.specs.map(() => ({ kind: 'Hidden' }) as DiscoverRailState);
     this.retryAttempts = this.specs.map(() => 0);
@@ -246,9 +261,15 @@ export class DiscoverRailsDomainState {
    * so slow or failing shelves never flash a skeleton and disappear.
    */
   get isInitialRailsLoading(): boolean {
+    return this.isInitialRailsLoadingFor('all');
+  }
+
+  /** Media-scoped initial loading check (`all` | `book` | `audiobook`). */
+  isInitialRailsLoadingFor(mediaFilter: DiscoverMediaFilter): boolean {
+    const matching = this.railsForMedia(mediaFilter);
     return (
-      !this.rails.some((rail) => rail.kind === 'Loaded') &&
-      this.rails.some((rail) => rail.kind === 'Loading')
+      !matching.some((rail) => rail.kind === 'Loaded') &&
+      matching.some((rail) => rail.kind === 'Loading')
     );
   }
 
@@ -259,7 +280,23 @@ export class DiscoverRailsDomainState {
    * background auto-retry continues.
    */
   get allRailsFailed(): boolean {
-    return this.rails.length > 0 && this.rails.every((rail) => rail.kind === 'Error');
+    return this.allRailsFailedFor('all');
+  }
+
+  /** Media-scoped all-failed check (`all` | `book` | `audiobook`). */
+  allRailsFailedFor(mediaFilter: DiscoverMediaFilter): boolean {
+    const matching = this.railsForMedia(mediaFilter);
+    return matching.length > 0 && matching.every((rail) => rail.kind === 'Error');
+  }
+
+  private railsForMedia(mediaFilter: DiscoverMediaFilter): DiscoverRailState[] {
+    if (mediaFilter === 'all') return this.rails;
+    const out: DiscoverRailState[] = [];
+    for (let i = 0; i < this.rails.length; i += 1) {
+      const spec = this.specs[i];
+      if (spec && railMediaTypeOf(spec) === mediaFilter) out.push(this.rails[i]!);
+    }
+    return out;
   }
 
   /** Hide one grouped notice for the rest of the session; no I/O, no refetch. */
@@ -308,6 +345,26 @@ export class DiscoverRailsDomainState {
   /** Update the language filter applied to home rails and scoped sections. */
   setFilters(filters: CatalogFilterOptions | undefined): void {
     this.railFilters = filters;
+  }
+
+  /**
+   * Update the app UI language used for the "Audiobooks in your language" rail.
+   * When rails are already settled and no explicit language filter overrides it,
+   * reloads ONLY that rail in place without disturbing other shelves.
+   */
+  setAppLanguage(language: CatalogLanguageCode): void {
+    if (this.appLanguage === language) return;
+    this.appLanguage = language;
+    if (!this.settled || this.railFilters?.language) return;
+    const generation = this.generation;
+    this.specs.forEach((spec, index) => {
+      if (spec.kind === 'audiobook' && spec.audiobookKind === 'language') {
+        this.clearAutoRetry(index);
+        this.retryAttempts[index] = 0;
+        this.rails[index] = { kind: 'Loading' };
+        void this.loadInto(index, spec, generation);
+      }
+    });
   }
 
   /** Update the sort order applied to scoped section pagination. */
@@ -488,7 +545,7 @@ export class DiscoverRailsDomainState {
     this.scopeLoading = true;
     this.scopeError = null;
     try {
-      const scopeFilters = this.activeScopeFilters();
+      const scopeFilters = this.activeScopeFilters(scope);
       // A topic scope keeps asking the `?topic=` selector the rail used; every
       // other scope pages its own source's free-text search.
       const request = scope.topic
@@ -498,7 +555,27 @@ export class DiscoverRailsDomainState {
         : scopeFilters !== undefined
           ? this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1, scopeFilters)
           : this.provider.searchSource(scope.sourceId, scope.term, this.scopePage + 1);
-      const page = await withDeadline(request, this.timeoutMs);
+      let page = await withDeadline(request, this.timeoutMs);
+      if (
+        !scope.topic &&
+        page.results.length === 0 &&
+        this.scopePage === 0 &&
+        scope.fallbackSourceId
+      ) {
+        const fallbackRequest =
+          scopeFilters !== undefined
+            ? this.provider.searchSource(
+                scope.fallbackSourceId,
+                scope.term,
+                this.scopePage + 1,
+                scopeFilters,
+              )
+            : this.provider.searchSource(scope.fallbackSourceId, scope.term, this.scopePage + 1);
+        const fallbackPage = await withDeadline(fallbackRequest, this.timeoutMs).catch(() => null);
+        if (fallbackPage && fallbackPage.results.length > 0) {
+          page = fallbackPage;
+        }
+      }
       if (this.scope !== scope) return;
       this.scopeBooks = deduplicateCatalogBooksByTitle([...this.scopeBooks, ...page.results]);
       this.scopePage += 1;
@@ -623,8 +700,8 @@ export class DiscoverRailsDomainState {
     });
   };
 
-  private activeScopeFilters(): CatalogFilterOptions | undefined {
-    const language = this.railFilters?.language ?? null;
+  private activeScopeFilters(scope?: DiscoverBrowseScope): CatalogFilterOptions | undefined {
+    const language = this.railFilters?.language ?? scope?.languageOverride ?? null;
     const sort = this.scopeSort !== 'relevance' ? this.scopeSort : undefined;
     if (!language && !sort) return undefined;
     return {
@@ -638,15 +715,21 @@ export class DiscoverRailsDomainState {
       // TOTAL rail bound: one attempt — including its single delayed retry — can
       // never leave the rail `Loading`, even for a provider that ignores signals.
       const page = await withDeadline(
-        loadRail(this.provider, spec, DISCOVER_RAIL_FETCH_LIMIT, this.railFilters),
+        loadRail(
+          this.provider,
+          spec,
+          DISCOVER_RAIL_FETCH_LIMIT,
+          this.railFilters,
+          this.appLanguage,
+        ),
         this.timeoutMs,
       );
       const bounded = boundRailPage(page, DISCOVER_RAIL_FETCH_LIMIT);
-      // Coverless books are KEPT: a rail card degrades to a text card (title and
-      // author on a theme surface) instead of rendering an empty frame. Only a
-      // genuinely empty page hides the shelf, so an all-coverless rail still has
-      // something to show. Search is untouched by any of this.
-      if (bounded.results.length === 0) {
+      // Audiobook rails keep only entries with covers for clean visual shelves;
+      // eBook rails keep coverless entries (rendered as typographic text cards).
+      const results =
+        spec.kind === 'audiobook' ? filterAudiobookRailCovers(bounded.results) : bounded.results;
+      if (results.length === 0) {
         // Say WHY the shelf disappears: an empty page is not an exception, and
         // without this line a hidden rail is indistinguishable from a failure.
         logRailHidden(
@@ -655,8 +738,8 @@ export class DiscoverRailsDomainState {
         );
         return { kind: 'Hidden' };
       }
-      logRailLoaded(railLogContext(spec), bounded.results.length);
-      return { kind: 'Loaded', books: bounded.results, totalCount: page.totalCount };
+      logRailLoaded(railLogContext(spec), results.length);
+      return { kind: 'Loaded', books: results, totalCount: page.totalCount };
     } catch (err) {
       const code = catalogCodeOf(err);
       logRailHidden(railLogContext(spec), `exception ${code}: ${String(err)}`);

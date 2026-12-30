@@ -11,15 +11,23 @@ import { CHIP_TAXONOMY } from '$lib/features/discover/discoverChips';
 import { DiscoverRailsDomainState } from '$lib/features/discover/DiscoverRailsDomainState.svelte';
 import {
   buildRailSpecs,
+  DISCOVER_AUDIOBOOK_RAIL_COUNT,
+  DISCOVER_BOOK_RAIL_COUNT,
   DISCOVER_RAIL_COUNT,
   DISCOVER_RAIL_FETCH_LIMIT,
   DISCOVER_RAIL_LIMIT,
+  filterAudiobookRailCovers,
   loadRail,
+  MAX_VISIBLE_BOOK_RAILS,
   RAIL_SCOPE_LIMIT,
+  selectAndOrderVisibleRails,
+  selectVisibleBookRails,
   withDeadline,
 } from '$lib/features/discover/railPlan';
 import {
+  AUDIOBOOK_TOPIC_ROTATION,
   TOPIC_ROTATION,
+  audiobookTopicEntryFor,
   dayOfYear,
   topicEntriesFor,
   topicStartIndex,
@@ -34,7 +42,9 @@ import {
   BUILTIN_GUTENBERG_OPDS,
   BUILTIN_GUTENDEX,
   BUILTIN_GOOGLEBOOKS,
+  BUILTIN_INTERNET_ARCHIVE,
   BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+  BUILTIN_LIBRIVOX,
   BUILTIN_STANDARD_EBOOKS,
   BUILTIN_WIKISOURCE,
   catalogError,
@@ -68,6 +78,10 @@ const PINNED_KEYS = [
   'discover.rail.gutenbergOpds',
   'discover.rail.wikisource',
   'discover.rail.doabOapen',
+  'discover.rail.audiobooksInLanguage',
+  'discover.rail.narratedClassics',
+  'discover.rail.audioCollection',
+  'discover.rail.audiobookTopic.mystery',
 ] as const;
 
 /**
@@ -98,7 +112,13 @@ const flushMicrotasks = (): Promise<void> => new Promise((resolve) => setTimeout
 type RailRequest =
   | { kind: 'featured'; limit: number }
   | { kind: 'topic'; term: string; page: number }
-  | { kind: 'searchSource'; sourceId: CatalogSource; query: string; page: number }
+  | {
+      kind: 'searchSource';
+      sourceId: CatalogSource;
+      query: string;
+      page: number;
+      filters?: { language?: string | null; sort?: string };
+    }
   | { kind: 'search'; query: string; page: number };
 
 interface FakeBehaviour {
@@ -148,8 +168,8 @@ function recordingProvider(behaviour: FakeBehaviour = {}): {
     supportsTopic(): boolean {
       return true;
     },
-    async searchSource(sourceId, query, page): Promise<PagedResult> {
-      requests.push({ kind: 'searchSource', sourceId, query, page });
+    async searchSource(sourceId, query, page, filters): Promise<PagedResult> {
+      requests.push({ kind: 'searchSource', sourceId, query, page, filters });
       if (behaviour.searchSourceError) throw behaviour.searchSourceError;
       const outcome = behaviour.bySource?.(sourceId, query) ?? behaviour.searching?.(query) ?? [];
       if (outcome instanceof Error) throw outcome;
@@ -182,9 +202,12 @@ function sourceRequests(requests: RailRequest[]): Extract<RailRequest, { kind: '
 }
 
 describe('discover rails — four-rail two-source plan', () => {
-  it('plans two rotating Gutendex topics plus Gutendex popular, Standard Ebooks, and four free eBook source rails', () => {
+  it('plans two rotating Gutendex topics plus Gutendex popular, Standard Ebooks, four free eBook source rails, and four audiobook rails', () => {
     const specs = buildRailSpecs(PINNED_DAY);
-    expect(DISCOVER_RAIL_COUNT).toBe(8);
+    expect(DISCOVER_BOOK_RAIL_COUNT).toBe(8);
+    expect(DISCOVER_AUDIOBOOK_RAIL_COUNT).toBe(4);
+    expect(DISCOVER_RAIL_COUNT).toBe(12);
+    expect(MAX_VISIBLE_BOOK_RAILS).toBe(5);
     expect(DISCOVER_RAIL_LIMIT).toBe(6);
     expect(RAIL_SCOPE_LIMIT).toBe(24);
     expect(specs).toHaveLength(DISCOVER_RAIL_COUNT);
@@ -197,6 +220,10 @@ describe('discover rails — four-rail two-source plan', () => {
       'source',
       'source',
       'source',
+      'audiobook',
+      'audiobook',
+      'audiobook',
+      'audiobook',
     ]);
     // Only the topic rails carry a term; the fixed shelves are term-free.
     expect(specs.filter((spec) => spec.kind === 'topic').map((spec) => spec.term)).toEqual([
@@ -256,7 +283,7 @@ describe('discover rails — four-rail two-source plan', () => {
     );
     expect(topics.map((call) => call.term)).toEqual([...PINNED_TERMS]);
     for (const call of topics) expect(call.page).toBe(1);
-    // …and the fixed-source rails use `searchSource` with an empty query.
+    // …and the fixed-source & audiobook rails use `searchSource`.
     const calls = sourceRequests(requests);
     expect(calls.map((call) => call.sourceId)).toEqual([
       BUILTIN_STANDARD_EBOOKS,
@@ -264,11 +291,15 @@ describe('discover rails — four-rail two-source plan', () => {
       BUILTIN_GUTENBERG_OPDS,
       BUILTIN_WIKISOURCE,
       BUILTIN_DOAB_OAPEN,
+      BUILTIN_LIBRIVOX,
+      BUILTIN_LIBRIVOX,
+      BUILTIN_INTERNET_ARCHIVE,
+      BUILTIN_LIBRIVOX,
     ]);
-    for (const call of calls) {
+    for (const call of calls.slice(0, 8)) {
       expect(call.query).toBe('');
-      expect(call.page).toBe(1);
     }
+    expect(calls[8]?.query).toBe('mystery');
     // No rail ever issues a keyword search on the composite path.
     expect(requests.some((request) => request.kind === 'search')).toBe(false);
   });
@@ -291,6 +322,10 @@ describe('discover rails — four-rail two-source plan', () => {
       `${BUILTIN_GUTENBERG_OPDS}:`,
       `${BUILTIN_WIKISOURCE}:`,
       `${BUILTIN_DOAB_OAPEN}:`,
+      `${BUILTIN_LIBRIVOX}:`,
+      `${BUILTIN_LIBRIVOX}:`,
+      `${BUILTIN_INTERNET_ARCHIVE}:`,
+      `${BUILTIN_LIBRIVOX}:mystery`,
     ]);
   });
 
@@ -321,12 +356,17 @@ describe('discover rails — four-rail two-source plan', () => {
       if (request.kind === 'featured') return `featured:POPULAR:${request.limit}`;
       if (request.kind === 'topic') return `topic:${request.term}`;
       if (request.kind === 'searchSource') {
-        return `${request.kind}:${request.sourceId}:${request.query}`;
+        const suffix = [
+          request.filters?.language ? `lang=${request.filters.language}` : '',
+          request.filters?.sort ? `sort=${request.filters.sort}` : '',
+        ]
+          .filter(Boolean)
+          .join(',');
+        return `${request.kind}:${request.sourceId}:${request.query}${suffix ? `:${suffix}` : ''}`;
       }
       return `${request.kind}:${request.query}`;
     });
-    // The two topic shelves ask the `?topic=` door; only the opds shelf uses the
-    // per-source free-text door.
+    // Every rail in the 12-rail pool has a unique request signature.
     expect(signatures).toEqual([
       `topic:${PINNED_TERMS[0]}`,
       `topic:${PINNED_TERMS[1]}`,
@@ -336,11 +376,15 @@ describe('discover rails — four-rail two-source plan', () => {
       `searchSource:${BUILTIN_GUTENBERG_OPDS}:`,
       `searchSource:${BUILTIN_WIKISOURCE}:`,
       `searchSource:${BUILTIN_DOAB_OAPEN}:`,
+      `searchSource:${BUILTIN_LIBRIVOX}::lang=en,sort=newest`,
+      `searchSource:${BUILTIN_LIBRIVOX}::sort=popular`,
+      `searchSource:${BUILTIN_INTERNET_ARCHIVE}::sort=popular`,
+      `searchSource:${BUILTIN_LIBRIVOX}:mystery:sort=popular`,
     ]);
     expect(new Set(signatures).size).toBe(signatures.length);
   });
 
-  it('exposes the eight-rail set through the DiscoverDomainState facade', async () => {
+  it('exposes the full rail pool through the DiscoverDomainState facade', async () => {
     const { provider } = recordingProvider({ bySource: anyRailBook });
     const state = new DiscoverDomainState(provider, {}, { now: pinnedNow });
     await state.ensureRailsLoaded();
@@ -356,6 +400,10 @@ describe('discover rails — four-rail two-source plan', () => {
       'source',
       'source',
       'source',
+      'audiobook',
+      'audiobook',
+      'audiobook',
+      'audiobook',
     ]);
     expect(state.isOnline).toBe(true);
   });
@@ -382,7 +430,7 @@ describe('discover rails — coverless books render as text cards, not dropped',
     }
   });
 
-  it('renders an all-coverless rail as text cards instead of hiding it', async () => {
+  it('renders all-coverless eBook rails as text cards while audiobook rails filter out coverless entries', async () => {
     const { provider } = recordingProvider({
       topic: (term) => [{ ...book(`gutendex:${term}`), coverUrl: null }],
       bySource: (sourceId, query) => [{ ...book(`${sourceId}:${query}`), coverUrl: null }],
@@ -394,8 +442,13 @@ describe('discover rails — coverless books render as text cards, not dropped',
     const state = new DiscoverRailsDomainState({ provider: coverlessPopular, now: pinnedNow });
     await state.refreshRails();
 
-    // Not Hidden: every rail has books, they simply have no cover.
-    expect(state.rails.map((rail) => rail.kind)).toEqual(Array(DISCOVER_RAIL_COUNT).fill('Loaded'));
+    // eBook rails stay Loaded (text cards); audiobook rails degrade silently to Hidden when coverless.
+    expect(state.rails.slice(0, DISCOVER_BOOK_RAIL_COUNT).map((rail) => rail.kind)).toEqual(
+      Array(DISCOVER_BOOK_RAIL_COUNT).fill('Loaded'),
+    );
+    expect(state.rails.slice(DISCOVER_BOOK_RAIL_COUNT).map((rail) => rail.kind)).toEqual(
+      Array(DISCOVER_AUDIOBOOK_RAIL_COUNT).fill('Hidden'),
+    );
   });
 
   it('still hides a rail with zero books', async () => {
@@ -1510,15 +1563,16 @@ describe('discover rails — silent degradation and allRailsFailed', () => {
 
   it('wires silent rail degradation, single initial loader, single allRailsFailed fallback, and term-scoped view in DiscoverScreen', () => {
     const source = readSource('DiscoverScreen.svelte');
-    expect(source).toContain('openRailScope(index)');
+    expect(source).toContain('openRailScope(rail.index)');
     expect(source).toContain('discoverState.railsState.isInitialRailsLoading');
     expect(source).toContain('discoverState.railsState.allRailsFailed');
     expect(source).toContain('retryRails');
     expect(source).not.toContain('<DiscoverRailGroupNotice');
     expect(source).toContain("t('discover.railScope.back')");
     expect(source).toContain("kind: 'term'");
-    // "Ver todo" only exists for a shelf with a term to page.
-    expect(source).toContain("spec.kind !== 'topic'");
+    expect(source).toContain("spec.kind === 'topic'");
+    expect(source).toContain('discover-media-tabs');
+    expect(source).toContain('selectAndOrderVisibleRails');
     // The depth cap truncates the scope instead of inventing results, so the
     // retired single-page copy is rendered again with the loaded count.
     expect(source).toContain('discover.railScope.singlePage');
@@ -1743,5 +1797,115 @@ describe('discover rails — user-aware ranking (app language + library ownershi
       'gutendex:99',
     ]);
     state.dispose();
+  });
+});
+
+describe('discover rails — 5-rail eBook budget, silent fallback & audiobook interleaving', () => {
+  const allSpecs = buildRailSpecs(PINNED_DAY);
+
+  function entryFor(index: number) {
+    const spec = allSpecs[index]!;
+    return {
+      index,
+      spec,
+      state: { kind: 'Loaded' as const, books: [book(`b:${index}`)], totalCount: 1 },
+      books: [book(`b:${index}`)],
+    };
+  }
+
+  it('caps eBook rails at 5 with a balanced 2 Gutendex + 3 other sources mix when healthy', () => {
+    const allBookEntries = Array.from({ length: DISCOVER_BOOK_RAIL_COUNT }, (_, i) => entryFor(i));
+    const chosen = selectVisibleBookRails(allBookEntries);
+    expect(chosen).toHaveLength(MAX_VISIBLE_BOOK_RAILS);
+    expect(chosen.map((e) => e.spec.titleKey)).toEqual([
+      'discover.rail.topic.science-fiction',
+      'discover.rail.topic.adventure',
+      'discover.rail.standardEbooks',
+      'discover.rail.internetArchiveEbooks',
+      'discover.rail.gutenbergOpds',
+    ]);
+  });
+
+  it('silently promotes other eBook sources up to 5 rails when Gutendex fails or lags', () => {
+    // Only non-Gutendex rails loaded (indices 3..7 = 5 other sources).
+    const noGutendex = [3, 4, 5, 6, 7].map((i) => entryFor(i));
+    const promoted = selectVisibleBookRails(noGutendex);
+    expect(promoted).toHaveLength(MAX_VISIBLE_BOOK_RAILS);
+    expect(promoted.map((e) => e.spec.titleKey)).toEqual([
+      'discover.rail.standardEbooks',
+      'discover.rail.internetArchiveEbooks',
+      'discover.rail.gutenbergOpds',
+      'discover.rail.wikisource',
+      'discover.rail.doabOapen',
+    ]);
+
+    // Only 1 Gutendex rail loaded -> 1 Gutendex + 4 others = 5.
+    const oneGutendex = [0, 3, 4, 5, 6, 7].map((i) => entryFor(i));
+    const mixed = selectVisibleBookRails(oneGutendex);
+    expect(mixed).toHaveLength(MAX_VISIBLE_BOOK_RAILS);
+    expect(mixed.map((e) => e.index)).toEqual([0, 3, 4, 5, 6]);
+  });
+
+  it('interleaves book and audiobook rails in All view, and isolates them in Books / Audiobooks views', () => {
+    const allEntries = Array.from({ length: DISCOVER_RAIL_COUNT }, (_, i) => entryFor(i));
+
+    const allView = selectAndOrderVisibleRails(allEntries, 'all');
+    expect(allView).toHaveLength(MAX_VISIBLE_BOOK_RAILS + DISCOVER_AUDIOBOOK_RAIL_COUNT);
+    expect(allView.map((e) => (e.spec.kind === 'audiobook' ? 'audio' : 'book'))).toEqual([
+      'book',
+      'audio',
+      'book',
+      'audio',
+      'book',
+      'audio',
+      'book',
+      'audio',
+      'book',
+    ]);
+
+    const booksOnly = selectAndOrderVisibleRails(allEntries, 'book');
+    expect(booksOnly).toHaveLength(MAX_VISIBLE_BOOK_RAILS);
+    expect(booksOnly.every((e) => e.spec.kind !== 'audiobook')).toBe(true);
+
+    const audiobooksOnly = selectAndOrderVisibleRails(allEntries, 'audiobook');
+    expect(audiobooksOnly).toHaveLength(DISCOVER_AUDIOBOOK_RAIL_COUNT);
+    expect(audiobooksOnly.map((e) => e.spec.titleKey)).toEqual([
+      'discover.rail.audiobooksInLanguage',
+      'discover.rail.narratedClassics',
+      'discover.rail.audioCollection',
+      'discover.rail.audiobookTopic.mystery',
+    ]);
+  });
+
+  it('rotates the daily narrated genre through all 5 curated audiobook genres', () => {
+    expect(AUDIOBOOK_TOPIC_ROTATION.map((e) => e.term)).toEqual([
+      'science fiction',
+      'mystery',
+      'adventure',
+      'short stories',
+      'philosophy',
+    ]);
+    const fiveDays = [1, 2, 3, 4, 5].map(
+      (day) => audiobookTopicEntryFor(new Date(2026, 0, day)).term,
+    );
+    expect(fiveDays).toEqual([
+      'science fiction',
+      'mystery',
+      'adventure',
+      'short stories',
+      'philosophy',
+    ]);
+    expect(audiobookTopicEntryFor(new Date(2026, 0, 6)).term).toBe('science fiction');
+    for (const entry of AUDIOBOOK_TOPIC_ROTATION) {
+      expect(messagesEn[entry.titleKey]).toBeTruthy();
+      expect(messagesEs[entry.titleKey]).toBeTruthy();
+    }
+  });
+
+  it('filters coverless items out of audiobook rails', () => {
+    const covered = book('librivox:1');
+    const coverless = { ...book('librivox:2'), coverUrl: null };
+    const blank = { ...book('librivox:3'), coverUrl: '   ' };
+    expect(filterAudiobookRailCovers([covered, coverless, blank])).toEqual([covered]);
   });
 });

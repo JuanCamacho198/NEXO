@@ -3,6 +3,13 @@
   import { GoogleLoginButton } from '$lib/features/library';
   import Dropdown from '$lib/shared/ui/navigation/Dropdown.svelte';
   import { Button } from '$lib/shared/ui';
+  import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
+  import {
+    isUiSoundsEnabled,
+    playUiSound,
+    setUiSoundsEnabled,
+    subscribeUiSoundsEnabled,
+  } from '$lib/shared/audio/uiSounds';
   import ProfileCard from './ProfileCard.svelte';
   import SettingsNotificationsSection from './SettingsNotificationsSection.svelte';
   import ToursSettingsSection from '$lib/features/tours/ToursSettingsSection.svelte';
@@ -21,6 +28,7 @@
   import Palette from 'lucide-svelte/icons/palette';
   import Sun from 'lucide-svelte/icons/sun';
   import Target from 'lucide-svelte/icons/target';
+  import Volume2 from 'lucide-svelte/icons/volume-2';
 
   type ProfileState = ReturnType<typeof createSettingsProfile>;
   type LocaleState = ReturnType<typeof createSettingsLocale>;
@@ -114,6 +122,27 @@
   const isDailyGoalLocal = $derived(profileState?.isDailyGoalLocal ?? false);
   const savedDailyGoalMinutes = $derived(settingsState.dailyGoalMinutes);
   let isGoalEditorOpen = $state(false);
+  let uiSoundsEnabled = $state(isUiSoundsEnabled());
+
+  $effect(() => {
+    uiSoundsEnabled = isUiSoundsEnabled();
+    return subscribeUiSoundsEnabled((enabled) => {
+      uiSoundsEnabled = enabled;
+    });
+  });
+
+  function handleToggleUiSounds(): void {
+    const next = !uiSoundsEnabled;
+    uiSoundsEnabled = next;
+    setUiSoundsEnabled(next);
+    if (next) playUiSound('tap');
+  }
+
+  function handleSelectTheme(next: 'light' | 'dark'): void {
+    if ($theme === next) return;
+    setTheme(next);
+    playUiSound('pill');
+  }
 
   const saveStatusMessage = $derived(
     isSavingDailyGoal
@@ -162,6 +191,7 @@
   }
 
   async function chooseGoal(value: number): Promise<void> {
+    playUiSound('pill');
     // Collapse first so focus is never lost with the removed chips.
     isGoalEditorOpen = false;
     focusGoalTrigger();
@@ -333,7 +363,7 @@
               variant="tab"
               selected={$theme === 'light'}
               aria-pressed={$theme === 'light'}
-              onclick={() => setTheme('light')}
+              onclick={() => handleSelectTheme('light')}
             >
               <Sun size={15} strokeWidth={1.8} aria-hidden="true" />
               <span class="ml-2">{t('settings.theme.light')}</span>
@@ -342,12 +372,42 @@
               variant="tab"
               selected={$theme === 'dark'}
               aria-pressed={$theme === 'dark'}
-              onclick={() => setTheme('dark')}
+              onclick={() => handleSelectTheme('dark')}
             >
               <Moon size={15} strokeWidth={1.8} aria-hidden="true" />
               <span class="ml-2">{t('settings.theme.dark')}</span>
             </Button>
           </div>
+        </div>
+
+        <div class="border-t border-(--color-edge) pt-4">
+          <Button
+            variant="ghost"
+            size="md"
+            role="switch"
+            aria-checked={uiSoundsEnabled}
+            data-testid="ui-sounds-switch"
+            class="-mx-4 w-[calc(100%+2rem)] gap-4"
+            onclick={handleToggleUiSounds}
+          >
+            <span
+              class="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left whitespace-normal"
+            >
+              <span class="flex items-center gap-2 text-(--color-primary)">
+                <Volume2
+                  size={15}
+                  strokeWidth={1.8}
+                  class="shrink-0 text-(--color-text-muted)"
+                  aria-hidden="true"
+                />
+                {t('settings.uiSounds')}
+              </span>
+              <span class="text-xs font-normal text-(--color-text-muted)">
+                {t('settings.uiSoundsDescription')}
+              </span>
+            </span>
+            <SwitchTrack checked={uiSoundsEnabled} />
+          </Button>
         </div>
       </section>
 

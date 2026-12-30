@@ -1,6 +1,7 @@
 <script lang="ts">
   import Modal from '$lib/shared/ui/layout/Modal.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import type { MessageKey } from '$lib/shared/i18n';
 
   type Props = {
@@ -31,11 +32,13 @@
 
   function handleSave(): void {
     const trimmed = draft.trim();
+    playUiSound('bookmark');
     onSave(trimmed || null);
     onClose();
   }
 
   function handleDelete(): void {
+    playUiSound('toggleOff');
     onSave(null);
     onClose();
   }

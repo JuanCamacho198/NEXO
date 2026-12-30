@@ -43,8 +43,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +67,8 @@ import com.nexo.domain.model.HighlightColor
 import com.nexo.domain.repository.DefinitionRepository
 import com.nexo.domain.repository.DictionaryRepository
 import com.nexo.domain.repository.TranslationRepository
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.layout.withoutBottom
 import com.nexo.ui.theme.nexoColors
 import kotlinx.coroutines.launch
@@ -182,6 +186,8 @@ private fun AudiobookPlayerContent(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var pendingNote by remember { mutableStateOf<Pair<AudiobookHighlightRange, String>?>(null) }
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     val scope = rememberCoroutineScope()
     val activeBookId = state.bookId.orEmpty()
     val transcriptStore =
@@ -287,6 +293,8 @@ private fun AudiobookPlayerContent(
             )
         }
     val addHighlight: (AudiobookHighlightRange, String, String) -> Unit = { range, text, color ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        uiSoundPlayer.play(UiSound.BOOKMARK)
         controller.addHighlight(range, text, color)
     }
     val openNoteEditor: (AudiobookHighlightRange, String) -> Unit = { range, text ->
@@ -507,6 +515,8 @@ private fun AudiobookPlayerContent(
         AudiobookNoteDialog(
             quote = quote,
             onSave = { note ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                uiSoundPlayer.play(UiSound.BOOKMARK)
                 controller.addHighlight(range, quote, HighlightColor.YELLOW.hex, note)
                 pendingNote = null
                 controller.resumeAfterOverlay()

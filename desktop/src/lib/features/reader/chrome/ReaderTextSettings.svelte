@@ -20,6 +20,7 @@
   import { createFocusTrap } from '$lib/shared/utils/focusTrap';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import ThemeSwatches from './ThemeSwatches.svelte';
   import SwitchTrack from '$lib/shared/ui/forms/SwitchTrack.svelte';
   import ReaderDrawerHeader from './ReaderDrawerHeader.svelte';
@@ -173,7 +174,10 @@
     <button
       type="button"
       class="flex shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-reader-chrome)"
-      {onclick}
+      onclick={() => {
+        playUiSound(!checked ? 'tap' : 'toggleOff');
+        onclick();
+      }}
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
@@ -361,7 +365,7 @@
     <div bind:this={sidebarEl} class={READER_DRAWER} transition:fly={{ x: reducedMotion ? 0 : READER_DRAWER_FLY_X, opacity: 0, duration: reducedMotion ? 0 : 250, easing: cubicOut }} onkeydown={(e) => e.key === 'Escape' && onClose()} role="dialog" aria-label={t('reader.ajustes_texto')} tabindex="0">
       <ReaderDrawerHeader title={t('reader.ajustes_texto')} closeLabel={t('settings.close')} {onClose}>
         {#if textSettings.showSavedToast}
-          <span class="absolute top-full right-4 z-10 mt-2 flex items-center gap-1 rounded-full bg-(--color-brand-soft) px-2.5 py-0.5 text-xs font-medium text-(--color-brand-text)" transition:fly={{ y: -4, duration: 150 }}><Check size={14} strokeWidth={1.8} class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t('reader.saved')}</span>
+          <span class="absolute top-full right-4 z-10 mt-2 flex items-center gap-1 rounded-full bg-(--color-brand-soft) px-2.5 py-0.5 text-xs font-medium text-(--color-brand-text)" transition:fly={{ y: reducedMotion ? 0 : -4, duration: reducedMotion ? 0 : 150 }}><Check size={14} strokeWidth={1.8} class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t('reader.saved')}</span>
         {/if}
       </ReaderDrawerHeader>
       <section class="flex flex-col p-5 [&>*+*]:mt-5 [&>*+*]:border-t [&>*+*]:border-(--color-edge) [&>*+*]:pt-5">
@@ -481,11 +485,14 @@
                 type="button"
                 data-testid="publisher-styles-toggle"
                 class="mt-0.5 flex shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-reader-chrome)"
-                onclick={() =>
+                onclick={() => {
+                  const next = !readerSettings.publisherStyles;
+                  playUiSound(next ? 'tap' : 'toggleOff');
                   onSettingsChange({
                     ...readerSettings,
-                    publisherStyles: !readerSettings.publisherStyles,
-                  })}
+                    publisherStyles: next,
+                  });
+                }}
                 role="switch"
                 aria-checked={readerSettings.publisherStyles}
                 aria-label={t('reader.publisher_styles')}

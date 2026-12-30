@@ -24,6 +24,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,8 @@ import com.nexo.domain.model.CatalogMediaType
 import com.nexo.domain.model.estimatedDownloadBytes
 import com.nexo.domain.usecase.DownloadImportState
 import com.nexo.feature.discover.R
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.BookSynopsis
 import com.nexo.ui.components.atoms.NexoBookCover
 import com.nexo.ui.components.atoms.NexoButton
@@ -130,6 +133,29 @@ fun DiscoverDetailSheet(
 ) {
     val colors = nexoColors
     if (detailStatus == DiscoverDetailStatus.CLOSED) return
+    val uiSoundPlayer = LocalUiSoundPlayer.current
+    LaunchedEffect(Unit) {
+        uiSoundPlayer.play(UiSound.SHEET)
+    }
+    var previousDownload by remember { mutableStateOf(download) }
+    LaunchedEffect(download) {
+        val wasInFlight =
+            previousDownload is DownloadImportState.Downloading ||
+                previousDownload is DownloadImportState.Importing
+        if (wasInFlight && download is DownloadImportState.Success) {
+            uiSoundPlayer.play(UiSound.MILESTONE)
+        }
+        previousDownload = download
+    }
+    var previousAudiobookDownload by remember { mutableStateOf(audiobookDownload) }
+    LaunchedEffect(audiobookDownload) {
+        if (previousAudiobookDownload is AudiobookDownloadState.Downloading &&
+            audiobookDownload is AudiobookDownloadState.Success
+        ) {
+            uiSoundPlayer.play(UiSound.MILESTONE)
+        }
+        previousAudiobookDownload = audiobookDownload
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showReadAccess by remember(detailStatus) { mutableStateOf(false) }
     var selectedOptionIndex by remember(detail?.id, detail?.downloadOptions) { mutableIntStateOf(0) }

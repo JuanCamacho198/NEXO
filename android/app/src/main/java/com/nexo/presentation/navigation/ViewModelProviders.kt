@@ -235,8 +235,12 @@ internal fun rememberDiscoverSectionViewModel(
     downloadAndImportBookUseCase: DownloadAndImportBookUseCase?,
     activeUser: ActiveUserProvider,
     initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
-): DiscoverSectionViewModel =
-    viewModel(
+    audiobookDownloader: AudiobookDownloader? = null,
+    libraryRepository: LibraryRepository? = null,
+): DiscoverSectionViewModel {
+    val application = LocalContext.current.applicationContext as Application
+    val audiobookBackgroundDownloads = remember(application) { WorkManagerAudiobookDownloadManager(application) }
+    return viewModel(
         factory =
             DiscoverSectionViewModelFactory(
                 catalogProvider = catalogProvider,
@@ -248,8 +252,12 @@ internal fun rememberDiscoverSectionViewModel(
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                 activeUser = activeUser,
                 initialLanguage = initialLanguage,
+                audiobookDownloader = audiobookDownloader,
+                libraryRepository = libraryRepository,
+                audiobookBackgroundDownloads = audiobookBackgroundDownloads,
             ),
     )
+}
 
 /**
  * Resolves the route-scoped [BookDetailViewModel] for one `bookId`.

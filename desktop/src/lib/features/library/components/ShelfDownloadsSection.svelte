@@ -1,8 +1,15 @@
 <script lang="ts">
   import Button from '$lib/shared/ui/forms/Button.svelte';
   import DriveConnectPrompt from '$lib/shared/ui/feedback/DriveConnectPrompt.svelte';
+  import { focusRing } from '$lib/shared/ui/emberStyles';
+  import { playUiSound } from '$lib/shared/audio/uiSounds';
   import SafeCover from './SafeCover.svelte';
-  import { downloadableCatalog, downloadBook } from '$lib/stores/downloadableCatalog.svelte';
+  import ShelfRemoteDetailModal from './ShelfRemoteDetailModal.svelte';
+  import {
+    downloadableCatalog,
+    downloadBook,
+    type AvailableDriveBook,
+  } from '$lib/stores/downloadableCatalog.svelte';
   import type { MessageKey } from '$lib/shared/i18n';
 
   type Props = {
@@ -13,6 +20,8 @@
   let { t, onDownloaded }: Props = $props();
 
   let downloadErrorDismissed = $state(false);
+  let selectedBook = $state<AvailableDriveBook | null>(null);
+  let modalOpen = $state(false);
 
   $effect(() => {
     if (downloadableCatalog.error) downloadErrorDismissed = false;
@@ -29,6 +38,16 @@
     return () => window.removeEventListener('online', relist);
   });
 
+  function openBookDetail(row: AvailableDriveBook): void {
+    selectedBook = row;
+    modalOpen = true;
+  }
+
+  function closeBookDetail(): void {
+    modalOpen = false;
+    selectedBook = null;
+  }
+
   async function handleDownload(bookId: string): Promise<void> {
     try {
       await downloadBook(bookId);
@@ -36,6 +55,10 @@
       return;
     }
     if (downloadableCatalog.error || downloadableCatalog.books.some((b) => b.id === bookId)) return;
+    if (selectedBook?.id === bookId) {
+      closeBookDetail();
+    }
+    playUiSound('milestone');
     onDownloaded?.();
   }
 </script>
@@ -129,44 +152,51 @@
     {/if}
 
     <ul class="space-y-3 list-none p-0 m-0">
-      {#each downloadableCatalog.books as row}
+      {#each downloadableCatalog.books as row (row.id)}
         <li>
           <article
-            class="flex items-start gap-3 rounded-(--radius-xl) border border-(--color-border) bg-(--color-surface) p-3 shadow-(--shadow-panel)"
+            class="flex items-start gap-3 rounded-(--radius-xl) border border-(--color-border) bg-(--color-surface) p-3 shadow-(--shadow-panel) transition-colors hover:border-(--color-brand)/40"
           >
-            <div
-              class="h-20 w-14 shrink-0 overflow-hidden rounded-(--radius-lg) bg-(--color-surface-subtle)"
+            <button
+              type="button"
+              data-testid={`remote-book-card-${row.id}`}
+              onclick={() => openBookDetail(row)}
+              class="flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-(--radius-lg) text-left transition-transform duration-150 ease-(--ease-out) active:scale-[0.97] {focusRing}"
             >
-              <SafeCover
-                path={row.coverUrl ?? ''}
-                alt={`Portada de ${row.displayTitle}`}
-                className="h-full w-full object-cover"
+              <div
+                class="h-20 w-14 shrink-0 overflow-hidden rounded-(--radius-lg) bg-(--color-surface-subtle)"
               >
-                {#snippet fallback()}
-                  <div
-                    class="flex h-full w-full items-center justify-center bg-(--color-surface-subtle) text-micro uppercase tracking-[0.16em] text-(--color-text-muted)"
+                <SafeCover
+                  path={row.coverUrl ?? ''}
+                  alt={row.displayTitle}
+                  className="h-full w-full object-cover"
+                >
+                  {#snippet fallback()}
+                    <div
+                      class="flex h-full w-full items-center justify-center bg-(--color-surface-subtle) text-micro uppercase tracking-[0.16em] text-(--color-text-muted)"
+                    >
+                      {row.ext.toUpperCase()}
+                    </div>
+                  {/snippet}
+                </SafeCover>
+              </div>
+
+              <div class="min-w-0 flex-1">
+                <h3 class="m-0 line-clamp-1 text-sm font-semibold text-(--color-primary)">
+                  {row.displayTitle}
+                </h3>
+                <p class="mt-0.5 mb-0 line-clamp-1 text-xs text-(--color-text-muted)">
+                  {row.author || t('shelf.unknownAuthor')}
+                </p>
+                <div class="mt-1 flex flex-wrap items-center gap-2">
+                  <span
+                    class="rounded-full border border-(--color-border) bg-(--color-surface-subtle) px-2 py-0.5 text-micro uppercase tracking-[0.08em] text-(--color-text-muted)"
                   >
                     {row.ext.toUpperCase()}
-                  </div>
-                {/snippet}
-              </SafeCover>
-            </div>
-
-            <div class="min-w-0 flex-1">
-              <h3 class="line-clamp-1 text-sm font-semibold text-(--color-primary)">
-                {row.displayTitle}
-              </h3>
-              <p class="mt-0.5 line-clamp-1 text-xs text-(--color-text-muted)">
-                {row.author || t('shelf.unknownAuthor')}
-              </p>
-              <div class="mt-1 flex flex-wrap items-center gap-2">
-                <span
-                  class="rounded-full border border-(--color-border) bg-(--color-surface-subtle) px-2 py-0.5 text-micro uppercase tracking-[0.08em] text-(--color-text-muted)"
-                >
-                  {row.ext.toUpperCase()}
-                </span>
+                  </span>
+                </div>
               </div>
-            </div>
+            </button>
 
             <div class="shrink-0">
               {#if downloadableCatalog.isDownloading.has(row.id)}
@@ -213,5 +243,16 @@
     </ul>
   </section>
 {/if}
+
+<ShelfRemoteDetailModal
+  bind:open={modalOpen}
+  book={selectedBook}
+  {t}
+  isDownloading={selectedBook ? downloadableCatalog.isDownloading.has(selectedBook.id) : false}
+  offline={downloadableCatalog.offline}
+  downloadError={downloadableCatalog.error}
+  onClose={closeBookDetail}
+  onDownload={handleDownload}
+/>
 
 <DriveConnectPrompt {t} />

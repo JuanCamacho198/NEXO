@@ -440,15 +440,20 @@ class LibraryViewModel
             viewModelScope.launch {
                 activeUser.userId
                     .flatMapLatest { userId ->
-                        libraryRepository.observeLibrary(userId.orEmpty())
-                    }.flatMapLatest { books ->
-                        if (books.isEmpty()) {
+                        combine(
+                            libraryRepository.observeLibrary(userId.orEmpty()),
+                            mutableDownloadableBooks,
+                        ) { books, downloadable ->
+                            (books.map { it.id } + downloadable.map { it.id }).distinct()
+                        }
+                    }.flatMapLatest { bookIds ->
+                        if (bookIds.isEmpty()) {
                             flowOf(emptyMap())
                         } else {
                             combine(
-                                books.map { book ->
-                                    getBookProgressUseCase.observeProgressPercent(book.id, activeUser.requireUserId()).map { pct ->
-                                        book.id to pct
+                                bookIds.map { bookId ->
+                                    getBookProgressUseCase.observeProgressPercent(bookId, activeUser.requireUserId()).map { pct ->
+                                        bookId to pct
                                     }
                                 },
                             ) { pairs -> pairs.toMap() }

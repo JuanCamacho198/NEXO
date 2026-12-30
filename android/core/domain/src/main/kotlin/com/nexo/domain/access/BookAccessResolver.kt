@@ -63,8 +63,11 @@ private fun gutendexIdOf(book: CatalogBook): Int? =
  * generic web-search fallbacks.
  */
 fun resolveAccess(book: CatalogBook): LegalAccess {
-    val canDownloadInApp = book.isPublicDomain == true && isHttpsUrl(book.downloadUrl)
-    val downloadUrl = if (canDownloadInApp) book.downloadUrl else null
+    val resolvedDownloadUrl =
+        book.downloadUrl?.takeIf(::isHttpsUrl)
+            ?: book.downloadOptions.firstOrNull { isHttpsUrl(it.url) }?.url
+    val canDownloadInApp = book.isPublicDomain == true && resolvedDownloadUrl != null
+    val downloadUrl = if (canDownloadInApp) resolvedDownloadUrl else null
     val query = describeQuery(book)
     val isbn = book.isbn13 ?: book.isbn10
 

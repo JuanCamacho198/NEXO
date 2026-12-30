@@ -4,6 +4,7 @@
  * sleep timer, voice pack catalog & download events, and EPUB highlight sync.
  */
 import { logger } from '$lib/shared/logger/Logger';
+import { setReadAloudActive } from '$lib/shared/audio/uiSounds';
 import { DeviceTtsEngine } from './deviceTtsEngine';
 import { makeNeuralVoiceKey, NeuralTtsEngine } from './neuralTtsEngine';
 import {
@@ -103,6 +104,20 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   let storageUsage = $state<TtsStorageUsage>({ totalBytes: 0, installedCount: 0, packs: [] });
   let previewingPackId = $state<string | null>(null);
   let catalogLoaded = false;
+
+  function syncUiSoundMute(): void {
+    setReadAloudActive(status === 'playing' || status === 'loading' || previewingPackId !== null);
+  }
+
+  function setStatus(next: ReadAloudPlaybackStatus): void {
+    status = next;
+    syncUiSoundMute();
+  }
+
+  function setPreviewingPackId(next: string | null): void {
+    previewingPackId = next;
+    syncUiSoundMute();
+  }
 
   let playbackGeneration = 0;
   let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
@@ -336,7 +351,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       speed,
       onStart: () => {
         if (gen !== playbackGeneration) return;
-        status = 'playing';
+        setStatus('playing');
       },
       onEnd: () => {
         if (gen !== playbackGeneration) return;
@@ -350,7 +365,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       },
       onError: (err) => {
         if (gen !== playbackGeneration) return;
-        status = 'error';
+        setStatus('error');
         errorMessage = err.message;
         host.onNotify?.('error', err.message);
       },
@@ -373,7 +388,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       const speakerIndex = resolveSpeakerIndex(pack);
       const voiceKey = makeNeuralVoiceKey(pack.id, speakerIndex);
       deviceEngine.stop();
-      status = 'loading';
+      setStatus('loading');
 
       neuralEngine.speak(sentence.text, {
         packId: pack.id,
@@ -382,7 +397,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
         speed,
         onStart: () => {
           if (gen !== playbackGeneration) return;
-          status = 'playing';
+          setStatus('playing');
           // 1-sentence lookahead prefetch while sentence N plays (contract §4.3).
           const next = sentences[currentSentenceIndex + 1];
           if (next) {
@@ -427,10 +442,10 @@ export function createReadAloud(host: ReadAloudHostBridge) {
                 ? `Error en la voz neural (${rawMsg}). Usando voz del dispositivo.`
                 : `Neural voice error (${rawMsg}). Falling back to device voice.`;
             host.onNotify?.('info', fallbackNotice);
-            status = 'playing';
+            setStatus('playing');
             speakWithDeviceFallback(sentence, gen);
           } else {
-            status = 'error';
+            setStatus('error');
             errorMessage = rawMsg;
             host.onNotify?.('error', rawMsg);
           }
@@ -440,7 +455,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     }
 
     neuralEngine.stop();
-    status = 'playing';
+    setStatus('playing');
     speakWithDeviceFallback(sentence, gen);
   }
 
@@ -449,7 +464,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     if (sleepTimerMode === 'end-of-chapter') {
       sleepTimerMode = 'off';
       sleepTimerRemainingSec = null;
-      status = 'paused';
+      setStatus('paused');
       const isEs = host.getUiLocale().toLowerCase().startsWith('es');
       host.onNotify?.(
         'info',
@@ -465,7 +480,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     }
 
     const gen = ++playbackGeneration;
-    status = 'loading';
+    setStatus('loading');
     host.clearHighlight();
 
     // Advance automatically, skipping up to 5 consecutive empty/image-only pages.
@@ -475,7 +490,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       if (gen !== playbackGeneration || !active) return;
 
       if (!moved) {
-        status = 'idle';
+        setStatus('idle');
         const isEs = host.getUiLocale().toLowerCase().startsWith('es');
         host.onNotify?.(
           'info',
@@ -494,7 +509,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       }
     }
 
-    status = 'idle';
+    setStatus('idle');
   }
 
   function startFromCurrentPosition(): void {
@@ -505,7 +520,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
         ? 'La lectura en voz alta está disponible para libros EPUB y PDF.'
         : 'Read aloud is available for EPUB and PDF books.';
       errorMessage = msg;
-      status = 'error';
+      setStatus('error');
       host.onNotify?.('info', msg);
       return;
     }
@@ -518,7 +533,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
         ? 'El motor de voz del dispositivo no está disponible en este sistema.'
         : 'Device speech synthesis is not available on this system.';
       errorMessage = msg;
-      status = 'error';
+      setStatus('error');
       host.onNotify?.('error', msg);
       return;
     }
@@ -533,7 +548,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
           ? 'No hay texto legible en este capítulo.'
           : 'No readable text found in this chapter.';
       errorMessage = msg;
-      status = 'error';
+      setStatus('error');
       host.onNotify?.('info', msg);
       return;
     }
@@ -577,7 +592,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     if (status !== 'playing' && status !== 'loading') return;
     playbackGeneration++;
     stopAllEngines(true);
-    status = 'paused';
+    setStatus('paused');
   }
 
   function togglePlayPause(): void {
@@ -595,12 +610,12 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     sleepTimerRemainingSec = null;
     sleepTimerMode = 'off';
     host.clearHighlight();
-    status = 'idle';
+    setStatus('idle');
     errorMessage = null;
     runtimeMissingNotice = false;
     active = false;
     showVoicePicker = false;
-    previewingPackId = null;
+    setPreviewingPackId(null);
   }
 
   async function nextSentence(): Promise<void> {
@@ -683,7 +698,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     showVoicePicker = false;
     if (previewingPackId) {
       stopAllEngines(true);
-      previewingPackId = null;
+      setPreviewingPackId(null);
     }
   }
 
@@ -794,7 +809,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
   function previewVoicePack(packId: string): void {
     if (previewingPackId === packId) {
       stopAllEngines(true);
-      previewingPackId = null;
+      setPreviewingPackId(null);
       return;
     }
     if (status === 'playing' || status === 'loading') {
@@ -804,7 +819,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     const pack = voicePacks.find((p) => p.id === packId) ?? null;
     const lang = pack?.language === 'multi' ? (isEs ? 'es' : 'en') : (pack?.language ?? 'es');
     const sample = lang.startsWith('en') ? PREVIEW_SAMPLE_EN : PREVIEW_SAMPLE_ES;
-    previewingPackId = packId;
+    setPreviewingPackId(packId);
 
     if (isNeuralPackInstalled(pack) && neuralEngine.isAvailable()) {
       const speakerIndex = pack.speakers[0]?.speakerIndex ?? 0;
@@ -814,7 +829,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
         voiceId: makeNeuralVoiceKey(pack.id, speakerIndex),
         speed,
         onEnd: () => {
-          if (previewingPackId === packId) previewingPackId = null;
+          if (previewingPackId === packId) setPreviewingPackId(null);
         },
         onError: () => {
           if (previewingPackId !== packId) return;
@@ -822,10 +837,10 @@ export function createReadAloud(host: ReadAloudHostBridge) {
             lang,
             speed,
             onEnd: () => {
-              if (previewingPackId === packId) previewingPackId = null;
+              if (previewingPackId === packId) setPreviewingPackId(null);
             },
             onError: (err) => {
-              if (previewingPackId === packId) previewingPackId = null;
+              if (previewingPackId === packId) setPreviewingPackId(null);
               host.onNotify?.('error', err.message);
             },
           });
@@ -838,10 +853,10 @@ export function createReadAloud(host: ReadAloudHostBridge) {
       lang,
       speed,
       onEnd: () => {
-        if (previewingPackId === packId) previewingPackId = null;
+        if (previewingPackId === packId) setPreviewingPackId(null);
       },
       onError: (err) => {
-        if (previewingPackId === packId) previewingPackId = null;
+        if (previewingPackId === packId) setPreviewingPackId(null);
         host.onNotify?.('error', err.message);
       },
     });
@@ -871,6 +886,7 @@ export function createReadAloud(host: ReadAloudHostBridge) {
     host.clearHighlight();
     unlistenProgress?.();
     unlistenProgress = null;
+    setReadAloudActive(false);
   }
 
   return {

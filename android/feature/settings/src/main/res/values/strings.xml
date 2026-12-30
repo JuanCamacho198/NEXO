@@ -169,6 +169,8 @@
     <string name="settings_pref_language">Language</string>
     <string name="settings_pref_notifications">Notifications</string>
     <string name="settings_pref_theme">Theme</string>
+    <string name="settings_pref_ui_sounds">Interface sounds</string>
+    <string name="settings_pref_ui_sounds_subtitle">Subtle tactile clicks and chimes</string>
     <string name="settings_privacy_collected">We collect: crash reports, bucketed performance timings, and app version/platform info (via Sentry).</string>
     <string name="settings_privacy_never">We never collect: book content, titles, highlights, or your searches.</string>
     <string name="settings_privacy_title">Privacy &amp; telemetry</string>

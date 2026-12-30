@@ -1,14 +1,11 @@
 package com.nexo.presentation.feature.streak
 
-import android.content.Context
-import android.provider.Settings
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,9 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
@@ -73,11 +72,16 @@ import com.nexo.R
 import com.nexo.data.session.StreakCelebrationPreferences
 import com.nexo.domain.streak.ReadingStreak
 import com.nexo.domain.streak.StreakStatus
+import com.nexo.ui.audio.LocalUiSoundPlayer
+import com.nexo.ui.audio.UiSound
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
 import com.nexo.ui.icons.NexoIcons
+import com.nexo.ui.motion.areAnimationsEnabled
+import com.nexo.ui.motion.pressScaleClickable
 import com.nexo.ui.theme.NexoTheme
 import com.nexo.ui.theme.nexoColors
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.TextStyle
 
@@ -106,6 +110,7 @@ fun StreakSheet(
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val uiSoundPlayer = LocalUiSoundPlayer.current
     val preferences = remember(context) { StreakCelebrationPreferences(context) }
     val animationsEnabled = remember(context) { areAnimationsEnabled(context) }
     var celebrate by remember { mutableStateOf(false) }
@@ -118,6 +123,7 @@ fun StreakSheet(
             celebrate = true
             preferences.markCelebrated(userId, today.toString())
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            uiSoundPlayer.play(UiSound.MILESTONE)
         }
     }
     ModalBottomSheet(
@@ -138,8 +144,6 @@ fun StreakSheet(
         )
     }
 }
-
-private fun areAnimationsEnabled(context: Context): Boolean = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 @Composable
 private fun StreakSheetContent(
@@ -243,20 +247,51 @@ private fun TodayRing(
 ) {
     val colors = nexoColors
     val progress = remember { Animatable(if (animationsEnabled) 0f else fraction) }
+    val enterScale = remember { Animatable(if (animationsEnabled) 0.94f else 1f) }
+    val glowProgress = remember { Animatable(0f) }
     LaunchedEffect(fraction, animationsEnabled) {
         if (animationsEnabled) {
-            progress.animateTo(fraction, tween(durationMillis = 900, easing = FastOutSlowInEasing))
+            launch { progress.animateTo(fraction, tween(durationMillis = 900, easing = FastOutSlowInEasing)) }
+            launch { enterScale.animateTo(1f, tween(durationMillis = 260, easing = FastOutSlowInEasing)) }
         } else {
             progress.snapTo(fraction)
+            enterScale.snapTo(1f)
+        }
+    }
+    LaunchedEffect(celebrate, animationsEnabled) {
+        if (celebrate && animationsEnabled) {
+            glowProgress.snapTo(0.01f)
+            glowProgress.animateTo(1f, tween(durationMillis = 450, easing = FastOutSlowInEasing))
+            glowProgress.snapTo(0f)
         }
     }
     val track = colors.surfaceVariant
     val arc = colors.streak
     Box(
-        modifier = Modifier.size(RingSize).clearAndSetSemantics { },
+        modifier =
+            Modifier
+                .size(RingSize)
+                .graphicsLayer {
+                    scaleX = enterScale.value
+                    scaleY = enterScale.value
+                }.clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val glow = glowProgress.value
+            if (glow > 0f && glow < 1f) {
+                val radius = (size.minDimension * (0.45f + 0.45f * glow)).coerceAtLeast(1f)
+                val alpha = (1f - glow) * 0.35f
+                drawCircle(
+                    brush =
+                        Brush.radialGradient(
+                            colors = listOf(arc.copy(alpha = alpha), Color.Transparent),
+                            center = center,
+                            radius = radius,
+                        ),
+                    radius = radius,
+                )
+            }
             val stroke = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
             val inset = stroke.width / 2
             val arcSize = Size(size.width - stroke.width, size.height - stroke.width)
@@ -425,17 +460,16 @@ private fun StatCell(
     Row(
         modifier =
             modifier
-                .clip(shape)
-                .background(colors.surfaceVariant, shape)
                 .then(
                     if (onClick != null) {
                         Modifier
-                            .clickable(role = Role.Button, onClick = onClick)
+                            .pressScaleClickable(shape = shape, role = Role.Button, onClick = onClick)
                             .semantics { actionDescription?.let { contentDescription = it } }
                     } else {
-                        Modifier
+                        Modifier.clip(shape)
                     },
-                ).padding(horizontal = 16.dp, vertical = 12.dp),
+                ).background(colors.surfaceVariant, shape)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

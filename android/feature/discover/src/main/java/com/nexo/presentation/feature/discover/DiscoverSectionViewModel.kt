@@ -3,6 +3,10 @@ package com.nexo.presentation.feature.discover
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.nexo.data.audiobook.AudiobookBackgroundDownloader
+import com.nexo.data.audiobook.AudiobookDownloadProgress
+import com.nexo.data.audiobook.AudiobookDownloadState
+import com.nexo.data.audiobook.AudiobookDownloader
 import com.nexo.data.remote.catalog.CatalogFeaturedSort
 import com.nexo.data.remote.catalog.CatalogProvider
 import com.nexo.data.remote.catalog.PagedResult
@@ -16,10 +20,13 @@ import com.nexo.domain.discover.DiscoverSortOrder
 import com.nexo.domain.discover.DiscoverStatus
 import com.nexo.domain.discover.applyClientFilters
 import com.nexo.domain.discover.deduplicateCatalogBooksByTitle
+import com.nexo.domain.model.Book
 import com.nexo.domain.model.CatalogBook
 import com.nexo.domain.model.CatalogDownloadOption
 import com.nexo.domain.model.CatalogErrorCode
 import com.nexo.domain.model.CatalogException
+import com.nexo.domain.model.isAudiobook
+import com.nexo.domain.repository.LibraryRepository
 import com.nexo.domain.session.ActiveUserProvider
 import com.nexo.domain.usecase.DownloadAndImportBookUseCase
 import com.nexo.domain.usecase.DownloadImportState
@@ -46,6 +53,10 @@ data class DiscoverSectionUiState(
     val detailStatus: DiscoverDetailStatus = DiscoverDetailStatus.CLOSED,
     /** Download → import lifecycle for the detail book currently on screen. */
     val download: DownloadImportState = DownloadImportState.Idle,
+    /** Multi-track offline download lifecycle for an audiobook detail. */
+    val audiobookDownload: AudiobookDownloadState = AudiobookDownloadState.Idle,
+    /** Library book already owning the open audiobook, when known. */
+    val ownedAudiobook: Book? = null,
     /** Active section filters (language, downloadable-only, format, sort). */
     val filters: DiscoverFilters = DiscoverFilters(),
 ) {
@@ -78,6 +89,9 @@ class DiscoverSectionViewModel(
     private val downloadAndImportBookUseCase: DownloadAndImportBookUseCase? = null,
     private val activeUser: ActiveUserProvider = ActiveUserProvider(),
     private val initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
+    private val audiobookDownloader: AudiobookDownloader? = null,
+    private val libraryRepository: LibraryRepository? = null,
+    private val audiobookBackgroundDownloads: AudiobookBackgroundDownloader? = null,
 ) : ViewModel() {
     private val _uiState =
         MutableStateFlow(
@@ -91,6 +105,8 @@ class DiscoverSectionViewModel(
     private var loadJob: Job? = null
     private var downloadJob: Job? = null
     private var downloadingBookId: String? = null
+    private var audiobookDownloadJob: Job? = null
+    private var audiobookDownloadingBookId: String? = null
 
     init {
         loadFirstPage()
@@ -156,7 +172,18 @@ class DiscoverSectionViewModel(
             downloadJob?.cancel()
             downloadJob = null
             downloadingBookId = null
-            _uiState.update { it.copy(download = DownloadImportState.Idle) }
+            audiobookDownloadJob?.cancel()
+            audiobookDownloadJob = null
+            audiobookDownloadingBookId = null
+            _uiState.update {
+                it.copy(
+                    download = DownloadImportState.Idle,
+                    audiobookDownload = AudiobookDownloadState.Idle,
+                    ownedAudiobook = null,
+                )
+            }
+        } else if (audiobookDownloadingBookId != id && _uiState.value.detail?.id != id) {
+            _uiState.update { it.copy(audiobookDownload = AudiobookDownloadState.Idle, ownedAudiobook = null) }
         }
         viewModelScope.launch {
             _uiState.update { it.copy(detailStatus = DiscoverDetailStatus.LOADING, detail = null) }
@@ -165,6 +192,8 @@ class DiscoverSectionViewModel(
                 _uiState.update {
                     it.copy(detailStatus = DiscoverDetailStatus.LOADED, detail = detail)
                 }
+                refreshOwnedAudiobook(detail)
+                resumeAudiobookDownloadObservation(detail)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Throwable) {
@@ -172,6 +201,8 @@ class DiscoverSectionViewModel(
                 if (card != null) {
                     DebugLog.info(TAG, "details unavailable ($code) for ${card.provider}: showing card data")
                     _uiState.update { it.copy(detailStatus = DiscoverDetailStatus.LOADED, detail = card) }
+                    refreshOwnedAudiobook(card)
+                    resumeAudiobookDownloadObservation(card)
                     return@launch
                 }
                 _uiState.update {
@@ -281,6 +312,156 @@ class DiscoverSectionViewModel(
         _uiState.update { it.copy(download = DownloadImportState.Idle) }
     }
 
+    /**
+     * Saves the open audiobook for instant streaming and invokes [onReady] with
+     * the local book id.
+     */
+    fun listenNow(onReady: (String) -> Unit) {
+        val downloader = audiobookDownloader ?: return
+        val book = _uiState.value.detail
+        if (book == null || !book.isAudiobook() || book.tracks.isEmpty()) return
+        val userId = runCatching { activeUser.requireUserId() }.getOrNull() ?: return
+        viewModelScope.launch(mainDispatcher) {
+            val saved = runCatching { downloader.saveForStreaming(userId, book) }.getOrNull() ?: return@launch
+            _uiState.update { it.copy(ownedAudiobook = saved) }
+            onReady(saved.id)
+        }
+    }
+
+    /** Starts the offline multi-track download for the open audiobook detail. */
+    fun startAudiobookDownload() {
+        val background = audiobookBackgroundDownloads
+        val downloader = audiobookDownloader
+        if (background == null && downloader == null) return
+        val book = _uiState.value.detail
+        if (book == null || !book.isAudiobook()) return
+        if (background == null && audiobookDownloadJob?.isActive == true) return
+        val userId =
+            try {
+                activeUser.requireUserId()
+            } catch (_: Throwable) {
+                _uiState.update {
+                    it.copy(audiobookDownload = AudiobookDownloadState.Failure(CatalogErrorCode.UNAVAILABLE_DOWNLOAD))
+                }
+                return
+            }
+        val totalChapters = book.tracks.size
+        val totalBytes = book.tracks.sumOf { it.byteSize.coerceAtLeast(0L) }
+        audiobookDownloadingBookId = book.id
+        _uiState.update {
+            it.copy(
+                audiobookDownload =
+                    AudiobookDownloadState.Downloading(
+                        AudiobookDownloadProgress(
+                            chaptersCompleted = 0,
+                            totalChapters = totalChapters,
+                            bytesDownloaded = 0L,
+                            totalBytes = totalBytes,
+                            fraction = 0f,
+                        ),
+                    ),
+            )
+        }
+        if (background != null) {
+            background.enqueue(userId, book)
+            observeBackgroundAudiobookDownload(book.id)
+            return
+        }
+        audiobookDownloadJob =
+            viewModelScope.launch(mainDispatcher) {
+                try {
+                    downloader!!.download(userId, book).collect { state ->
+                        if (state is AudiobookDownloadState.Idle) return@collect
+                        _uiState.update { current ->
+                            current.copy(
+                                audiobookDownload = state,
+                                ownedAudiobook = (state as? AudiobookDownloadState.Success)?.book ?: current.ownedAudiobook,
+                            )
+                        }
+                    }
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Throwable) {
+                    _uiState.update { it.copy(audiobookDownload = AudiobookDownloadState.Failure(CatalogErrorCode.NETWORK_ERROR)) }
+                }
+            }
+    }
+
+    /** Cancels an active audiobook download for the currently open detail book. */
+    fun cancelAudiobookDownload() {
+        val background = audiobookBackgroundDownloads
+        val bookId = audiobookDownloadingBookId ?: _uiState.value.detail?.id
+        audiobookDownloadJob?.cancel()
+        audiobookDownloadJob = null
+        audiobookDownloadingBookId = null
+        if (background != null && bookId != null) {
+            background.cancel(bookId)
+        }
+        _uiState.update { it.copy(audiobookDownload = AudiobookDownloadState.Idle) }
+    }
+
+    private suspend fun refreshOwnedAudiobook(detail: CatalogBook?) {
+        if (detail?.isAudiobook() != true) {
+            _uiState.update { it.copy(ownedAudiobook = null) }
+            return
+        }
+        val repository = libraryRepository ?: return
+        val owned =
+            try {
+                repository.findOwned(detail.id)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (_: Throwable) {
+                null
+            }
+        if (_uiState.value.detail?.id == detail.id) {
+            _uiState.update { it.copy(ownedAudiobook = owned) }
+        }
+    }
+
+    private fun resumeAudiobookDownloadObservation(detail: CatalogBook) {
+        if (audiobookBackgroundDownloads == null || !detail.isAudiobook()) return
+        observeBackgroundAudiobookDownload(detail.id)
+    }
+
+    private fun observeBackgroundAudiobookDownload(bookId: String) {
+        val background = audiobookBackgroundDownloads ?: return
+        audiobookDownloadJob?.cancel()
+        audiobookDownloadJob =
+            viewModelScope.launch(mainDispatcher) {
+                try {
+                    background.observe(bookId).collect { state ->
+                        if (state is AudiobookDownloadState.Downloading) {
+                            audiobookDownloadingBookId = bookId
+                        } else {
+                            audiobookDownloadingBookId = null
+                        }
+                        _uiState.update { current ->
+                            if (current.detail?.id != bookId) {
+                                current
+                            } else {
+                                current.copy(
+                                    audiobookDownload = state,
+                                    ownedAudiobook = (state as? AudiobookDownloadState.Success)?.book ?: current.ownedAudiobook,
+                                )
+                            }
+                        }
+                    }
+                } catch (err: CancellationException) {
+                    throw err
+                } catch (_: Throwable) {
+                    audiobookDownloadingBookId = null
+                    _uiState.update { current ->
+                        if (current.detail?.id == bookId) {
+                            current.copy(audiobookDownload = AudiobookDownloadState.Failure(CatalogErrorCode.NETWORK_ERROR))
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+    }
+
     private fun load(
         page: Int,
         append: Boolean,
@@ -374,6 +555,9 @@ class DiscoverSectionViewModelFactory(
     /** No default: a standalone provider has no account, and every download fails without one. */
     private val activeUser: ActiveUserProvider,
     private val initialLanguage: DiscoverLanguageFilter = DiscoverLanguageFilter.ALL,
+    private val audiobookDownloader: AudiobookDownloader? = null,
+    private val libraryRepository: LibraryRepository? = null,
+    private val audiobookBackgroundDownloads: AudiobookBackgroundDownloader? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -389,6 +573,9 @@ class DiscoverSectionViewModelFactory(
                 downloadAndImportBookUseCase = downloadAndImportBookUseCase,
                 activeUser = activeUser,
                 initialLanguage = initialLanguage,
+                audiobookDownloader = audiobookDownloader,
+                libraryRepository = libraryRepository,
+                audiobookBackgroundDownloads = audiobookBackgroundDownloads,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
