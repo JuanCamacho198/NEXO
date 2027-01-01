@@ -817,7 +817,7 @@ jobs:
             exit 1
           fi
           echo "Using ANDROID_NDK_HOME=${ANDROID_NDK_HOME}"
-          cargo ndk -t arm64-v8a -p 26 -o ../asr-plugin/src/main/jniLibs build --release
+          cargo ndk -t arm64-v8a --platform 26 -o ../asr-plugin/src/main/jniLibs build --release
           SO_PATH="../asr-plugin/src/main/jniLibs/arm64-v8a/libnexo_tinyasr.so"
           if [ ! -s "${SO_PATH}" ]; then
             echo "::error::Expected TinyASR JNI library missing or empty: ${SO_PATH}"
