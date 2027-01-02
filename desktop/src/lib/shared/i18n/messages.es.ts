@@ -2699,4 +2699,14 @@ export const messagesEs: Record<MessageKey, string> = {
   'settings.opds.downloaded': 'Se añadió "{{title}}" a tu biblioteca.',
   'settings.opds.downloadFailed': 'Error al descargar: {{error}}',
   'settings.opds.closeBrowser': 'Cerrar',
+
+  // Cover lightbox & background downloads
+  'cover.lightbox.open': 'Ver portada de {{title}} a pantalla completa',
+  'cover.lightbox.aria': 'Portada de {{title}}',
+  'cover.lightbox.close': 'Cerrar vista previa de portada',
+  'downloads.pillSingleProgress': 'Descargando {{title}} · {{percent}}%',
+  'downloads.pillSingle': 'Descargando {{title}}…',
+  'downloads.pillImporting': 'Importando {{title}}…',
+  'downloads.pillExtraCount': '+{{count}} más',
+  'downloads.completedToast': 'Descargado «{{title}}»',
 };

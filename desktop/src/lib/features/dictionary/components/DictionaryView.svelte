@@ -107,6 +107,9 @@
     openReader: () => {
       navigationState.route = 'reader';
     },
+    openAudiobook: (bookId) => {
+      navigationState.openAudiobook(bookId);
+    },
     resetSearch: () => searchState.resetSearch(),
     recordReaderOpenMetric: (format) => libraryState.recordReaderOpenMetric(format),
     startReading: (book) => readerState.startReading(book),

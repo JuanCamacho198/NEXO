@@ -49,6 +49,7 @@ import {
   type TrackedReadingSession,
 } from '$lib/shared/stores/readingSessionTracker';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
+import { isAudiobookBook } from '$lib/shared/books/audiobookFormat';
 
 type MaybeCommandError = Error & { commandError?: CommandErrorDto };
 
@@ -124,7 +125,7 @@ export class AppState {
   }
 
   async startReading(book: ReaderBook): Promise<void> {
-    if (parseBookFormat(book.format) === 'audiobook') {
+    if (isAudiobookBook(book)) {
       this.navigation.openAudiobook(book.id);
       return;
     }

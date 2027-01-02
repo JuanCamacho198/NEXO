@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,125 +80,142 @@ fun MiniAudiobookPlayer(
             uiSoundPlayer.play(UiSound.PAUSE)
         }
     }
-    Surface(
-        color = colors.surface,
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        modifier = modifier.fillMaxWidth(),
+    val capsuleShape = RoundedCornerShape(20.dp)
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            LinearProgressIndicator(
-                progress = { state.overallProgress },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = colors.accentOrange,
-                trackColor = colors.borderSubtle,
-            )
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(colors.accentOrange.copy(alpha = 0.14f), colors.surface, colors.surface),
-                            ),
-                        ).clickable(onClick = onOpen)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CoverThumbnail(
-                    coverPath = state.coverPath,
-                    contentDescription = stringResource(R.string.audiobook_player_cover_description),
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            shape = capsuleShape,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .shadow(elevation = 8.dp, shape = capsuleShape)
+                    .border(1.dp, colors.borderSubtle, capsuleShape)
+                    .clip(capsuleShape),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                LinearProgressIndicator(
+                    progress = { state.overallProgress },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = colors.accentOrange,
+                    trackColor = colors.borderSubtle,
+                )
+                Row(
                     modifier =
                         Modifier
-                            .shadow(elevation = 6.dp, shape = RoundedCornerShape(10.dp))
-                            .size(width = 44.dp, height = 44.dp)
-                            .clip(RoundedCornerShape(10.dp)),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        colors.accentOrange.copy(alpha = 0.14f),
+                                        MaterialTheme.colorScheme.surfaceContainer,
+                                        MaterialTheme.colorScheme.surfaceContainer,
+                                    ),
+                                ),
+                            ).clickable(onClick = onOpen)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverThumbnail(
+                        coverPath = state.coverPath,
+                        contentDescription = stringResource(R.string.audiobook_player_cover_description),
+                        modifier =
+                            Modifier
+                                .shadow(elevation = 6.dp, shape = RoundedCornerShape(10.dp))
+                                .size(width = 44.dp, height = 44.dp)
+                                .clip(RoundedCornerShape(10.dp)),
                     )
-                    Text(
-                        text = state.currentTrack?.title.orEmpty(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = onSkipBack) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Replay,
-                            contentDescription = stringResource(R.string.audiobook_player_skip_back_seconds_desc, state.skipBackSeconds),
-                            tint = colors.textPrimary,
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = state.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = state.skipBackSeconds.toString(),
-                            color = colors.textPrimary,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = state.currentTrack?.title.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-                FilledIconButton(
-                    onClick = {
-                        if (state.isPlaying) {
-                            pendingPauseSound = true
-                            onTogglePlayPause()
-                        } else {
-                            pendingPauseSound = false
-                            uiSoundPlayer.play(UiSound.PLAY)
-                            onTogglePlayPause()
+                    IconButton(onClick = onSkipBack) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = stringResource(R.string.audiobook_player_skip_back_seconds_desc, state.skipBackSeconds),
+                                tint = colors.textPrimary,
+                            )
+                            Text(
+                                text = state.skipBackSeconds.toString(),
+                                color = colors.textPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
-                    },
-                    modifier = Modifier.size(40.dp),
-                    shape = CircleShape,
-                    colors =
-                        IconButtonDefaults.filledIconButtonColors(
-                            containerColor = colors.accentOrange,
-                            contentColor = colors.onAccentOrange,
-                        ),
-                ) {
-                    AnimatedContent(
-                        targetState = state.isPlaying,
-                        transitionSpec = {
-                            if (animationsEnabled) {
-                                (scaleIn(tween(160), initialScale = 0.85f) + fadeIn(tween(160)))
-                                    .togetherWith(fadeOut(tween(120)))
+                    }
+                    FilledIconButton(
+                        onClick = {
+                            if (state.isPlaying) {
+                                pendingPauseSound = true
+                                onTogglePlayPause()
                             } else {
-                                fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                                pendingPauseSound = false
+                                uiSoundPlayer.play(UiSound.PLAY)
+                                onTogglePlayPause()
                             }
                         },
-                        label = "miniPlayPauseIcon",
-                    ) { playing ->
+                        modifier = Modifier.size(40.dp),
+                        shape = CircleShape,
+                        colors =
+                            IconButtonDefaults.filledIconButtonColors(
+                                containerColor = colors.accentOrange,
+                                contentColor = colors.onAccentOrange,
+                            ),
+                    ) {
+                        AnimatedContent(
+                            targetState = state.isPlaying,
+                            transitionSpec = {
+                                if (animationsEnabled) {
+                                    (scaleIn(tween(160), initialScale = 0.85f) + fadeIn(tween(160)))
+                                        .togetherWith(fadeOut(tween(120)))
+                                } else {
+                                    fadeIn(tween(0)).togetherWith(fadeOut(tween(0)))
+                                }
+                            },
+                            label = "miniPlayPauseIcon",
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription =
+                                    stringResource(
+                                        if (playing) R.string.audiobook_player_pause else R.string.audiobook_player_play,
+                                    ),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(36.dp),
+                    ) {
                         Icon(
-                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription =
-                                stringResource(
-                                    if (playing) R.string.audiobook_player_pause else R.string.audiobook_player_play,
-                                ),
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.audiobook_player_mini_close),
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.audiobook_player_mini_close),
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(18.dp),
-                    )
                 }
             }
         }

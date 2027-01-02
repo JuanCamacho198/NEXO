@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -408,7 +409,12 @@ internal fun WhispersyncPickerSheet(
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 32.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
         ) {
             Text(
                 text = stringResource(R.string.audiobook_player_link_epub_title),
@@ -497,7 +503,7 @@ internal fun ReadAlongTranscriptSection(
     trackIndex: Int,
     highlights: List<Highlight>,
     onLoadTranscript: () -> Unit,
-    onGenerateTranscript: () -> Unit,
+    onGenerateTranscript: (modelId: String) -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
     onHighlightSelection: (AudiobookHighlightRange, String, String) -> Unit,
     onAddNoteSelection: (AudiobookHighlightRange, String) -> Unit,
@@ -567,6 +573,10 @@ internal fun ReadAlongTranscriptSection(
                     color = colors.textSecondary,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
+                AudiobookTranscriptionModelSelector(
+                    onGenerateTranscript = onGenerateTranscript,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 FilledTonalButton(
                     onClick = onLoadTranscript,
                     modifier = Modifier.fillMaxWidth(),
@@ -575,31 +585,6 @@ internal fun ReadAlongTranscriptSection(
                         text = stringResource(R.string.audiobook_player_transcript_load),
                         style = MaterialTheme.typography.labelLarge,
                     )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                if (canGenerateTranscript) {
-                    FilledTonalButton(
-                        onClick = onGenerateTranscript,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.audiobook_player_transcript_generate),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = colors.surface.copy(alpha = 0.7f),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.audiobook_player_transcript_desktop_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        )
-                    }
                 }
             } else {
                 val searchMatches = remember(cues, searchQuery) { findTranscriptMatches(cues, searchQuery) }

@@ -22,6 +22,7 @@ import com.nexo.data.session.UpdatePrefs
 import com.nexo.data.storage.CoverStorage
 import com.nexo.data.update.UpdateDownloadCoordinator
 import com.nexo.data.update.UpdateDownloader
+import com.nexo.di.modules.EbookDownloadEntryPoint
 import com.nexo.domain.access.AddonAccessResolver
 import com.nexo.domain.connectivity.ConnectivityObserver
 import com.nexo.domain.cover.BookCoverEnricher
@@ -76,6 +77,7 @@ import com.nexo.presentation.viewmodel.StorageViewModel
 import com.nexo.presentation.viewmodel.SyncChipViewModel
 import com.nexo.presentation.viewmodel.SyncStatusViewModel
 import com.nexo.presentation.viewmodel.UpdateViewModel
+import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.Dispatchers
 
 /**
@@ -174,6 +176,14 @@ internal fun rememberNavHostViewModels(
 
     val discoverFilterPreferences = remember(application) { DiscoverFilterPreferences(application) }
     val audiobookBackgroundDownloads = remember(application) { WorkManagerAudiobookDownloadManager(application) }
+    val ebookBackgroundDownloads =
+        remember(application) {
+            runCatching {
+                EntryPointAccessors
+                    .fromApplication(application, EbookDownloadEntryPoint::class.java)
+                    .ebookBackgroundDownloader()
+            }.getOrNull()
+        }
     val discoverViewModel: DiscoverViewModel =
         viewModel(
             factory =
@@ -200,6 +210,7 @@ internal fun rememberNavHostViewModels(
                     audiobookDownloader = audiobookDownloader,
                     libraryRepository = libraryRepository,
                     audiobookBackgroundDownloads = audiobookBackgroundDownloads,
+                    ebookBackgroundDownloads = ebookBackgroundDownloads,
                 ),
         )
 
@@ -240,6 +251,14 @@ internal fun rememberDiscoverSectionViewModel(
 ): DiscoverSectionViewModel {
     val application = LocalContext.current.applicationContext as Application
     val audiobookBackgroundDownloads = remember(application) { WorkManagerAudiobookDownloadManager(application) }
+    val ebookBackgroundDownloads =
+        remember(application) {
+            runCatching {
+                EntryPointAccessors
+                    .fromApplication(application, EbookDownloadEntryPoint::class.java)
+                    .ebookBackgroundDownloader()
+            }.getOrNull()
+        }
     return viewModel(
         factory =
             DiscoverSectionViewModelFactory(
@@ -255,6 +274,7 @@ internal fun rememberDiscoverSectionViewModel(
                 audiobookDownloader = audiobookDownloader,
                 libraryRepository = libraryRepository,
                 audiobookBackgroundDownloads = audiobookBackgroundDownloads,
+                ebookBackgroundDownloads = ebookBackgroundDownloads,
             ),
     )
 }

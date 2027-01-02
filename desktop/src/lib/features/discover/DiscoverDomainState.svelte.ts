@@ -60,6 +60,9 @@ import {
   type DiscoverRailsDeps,
 } from './DiscoverRailsDomainState.svelte';
 import type { DiscoverRailSource } from './railPlan';
+import { get } from 'svelte/store';
+import { i18n } from '$lib/shared/i18n';
+import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { playUiSound } from '$lib/shared/audio/uiSounds';
 import { describeError } from '$lib/shared/utils/describeError';
@@ -73,6 +76,58 @@ export type DiscoverDetailStatus =
 /** In-app download-to-import lifecycle for the open detail book. */
 export type DiscoverDownloadState =
   'idle' | 'downloading' | 'importing' | 'imported' | 'cancelled' | 'error';
+
+/** Snapshot of an in-flight Discover download that survives closing the detail modal. */
+export type ActiveDiscoverDownload = {
+  bookId: string;
+  title: string;
+  kind: 'book' | 'audiobook';
+  transferId: string;
+  status: 'downloading' | 'importing';
+  progressBytes: number;
+  progressTotal: number | null;
+  progressFraction: number;
+  chaptersCompleted: number;
+  chaptersTotal: number;
+  percent: number | null;
+};
+
+type ActiveDownloadControl = {
+  transferId: string;
+  kind: 'book' | 'audiobook';
+  cancelRequested: boolean;
+};
+
+function computeDownloadPercent(
+  kind: 'book' | 'audiobook',
+  bytes: number,
+  total: number | null,
+  fraction: number,
+  chaptersCompleted: number,
+  chaptersTotal: number,
+): number | null {
+  if (kind === 'audiobook') {
+    if (Number.isFinite(fraction) && fraction > 0) {
+      return Math.min(100, Math.round(fraction * 100));
+    }
+    if (chaptersTotal > 0) {
+      return Math.min(100, Math.round((chaptersCompleted / chaptersTotal) * 100));
+    }
+  }
+  if (total !== null && total > 0) {
+    return Math.min(100, Math.round((bytes / total) * 100));
+  }
+  return null;
+}
+
+function notifyDownloadCompleted(title: string): void {
+  try {
+    const message = i18n.t(get(i18n.locale), 'downloads.completedToast', { title });
+    pushToast('success', message);
+  } catch {
+    // Best-effort toast; never affect download settlement.
+  }
+}
 
 /** Chip taxonomy + chip filtering live in `discoverChips.ts`; re-exported for consumers. */
 export { CHIP_KEYWORDS, TRENDING_CHIPS, filterBooksByChip, matchesChip } from './discoverChips';
@@ -169,6 +224,8 @@ class DiscoverDomainState {
   progressChaptersTotal = $state(0);
   /** Overall progress fraction (0..1) for either transfer kind. */
   progressFraction = $state(0);
+  /** Active background downloads across ebooks and audiobooks (survive detail close/navigation). */
+  activeDownloads = $state<ActiveDiscoverDownload[]>([]);
   /** Listen-now (save streamed tracks) lifecycle for the open audiobook detail. */
   listenNowInFlight = $state(false);
   listenNowError = $state<string | null>(null);
@@ -209,14 +266,8 @@ class DiscoverDomainState {
   private detailEnrichPromise: Promise<void> | null = null;
   /** Book ids with a prefetch in flight, so repeated intent issues one request. */
   private readonly prefetchInFlight = new Set<string>();
-  /** Transfer id of the in-flight backend download, or null. */
-  private activeTransferId: string | null = null;
-  /** Which backend transfer port owns `activeTransferId`. */
-  private activeTransferKind: 'book' | 'audiobook' | null = null;
-  /** Set by `cancelDownload` so a late settle becomes `cancelled`, never `imported`. */
-  private cancelRequested = false;
-  /** Bumped by `resetDownload` so a superseded transfer cannot touch the machine. */
-  private transferGeneration = 0;
+  /** Active background transfers keyed by book id so closing detail never cancels them. */
+  private readonly activeDownloadControl = new Map<string, ActiveDownloadControl>();
   /** Selected format option for the last/current download so retry preserves it. */
   private lastDownloadOption: DownloadFormatOption | null = null;
 
@@ -405,12 +456,11 @@ class DiscoverDomainState {
    * the original loading → fetch path.
    */
   async openDetail(bookOrId: CatalogBook | string): Promise<void> {
-    // Opening a book supersedes any transfer in flight for the previous one.
-    this.cancelDownload();
-    this.resetDownload();
     this.listenNowError = null;
     const seed = typeof bookOrId === 'string' ? null : bookOrId;
     const id = typeof bookOrId === 'string' ? bookOrId : bookOrId.id;
+    // Preserve any in-flight background download; mirror its live progress if reopening the same book.
+    this.syncDetailDownloadFromActive(id);
     this.lastDetailId = id;
     this.lastDetailSeed = seed;
     // Supersede any enrichment still in flight for a previously opened book.
@@ -492,15 +542,15 @@ class DiscoverDomainState {
   }
 
   dismissDetail(): void {
-    this.cancelDownload();
     // Supersede an in-flight enrichment so a closed sheet cannot reopen itself.
+    // Active downloads keep running in the background until completion.
     this.detailGeneration += 1;
     this.detail = null;
     this.detailStatus = 'closed';
     this.detailEnriching = false;
     this.detailEnrichPromise = null;
     this.lastDetailSeed = null;
-    this.resetDownload();
+    this.syncDetailDownloadFromActive(null);
   }
 
   /**
@@ -607,77 +657,103 @@ class DiscoverDomainState {
    * retries never accumulate leftovers.
    */
   async startDownloadUrl(book: CatalogBook, url: string, format: string = 'epub'): Promise<void> {
-    if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
+    if (!book || this.activeDownloadControl.has(book.id)) return;
     const trimmed = typeof url === 'string' ? url.trim() : '';
-    if (!book || trimmed === '') {
-      this.downloadState = 'error';
-      this.downloadError = 'UNAVAILABLE_DOWNLOAD';
+    if (trimmed === '') {
+      if (this.detail?.id === book.id) {
+        this.downloadState = 'error';
+        this.downloadError = 'UNAVAILABLE_DOWNLOAD';
+      }
       return;
     }
     const transferId = crypto.randomUUID();
-    const generation = this.transferGeneration;
     const transfer = this.downloadPorts.transfer ?? defaultDownloadTransfer;
-    this.activeTransferId = transferId;
-    this.activeTransferKind = 'book';
-    this.cancelRequested = false;
-    this.downloadState = 'downloading';
-    this.downloadError = null;
-    this.progressBytes = 0;
-    this.progressTotal = null;
-    this.progressFraction = 0;
-    this.progressChaptersCompleted = 0;
-    this.progressChaptersTotal = 0;
+    const control: ActiveDownloadControl = {
+      transferId,
+      kind: 'book',
+      cancelRequested: false,
+    };
+    this.activeDownloadControl.set(book.id, control);
+    this.upsertActiveDownload({
+      bookId: book.id,
+      title: book.title,
+      kind: 'book',
+      transferId,
+      status: 'downloading',
+      progressBytes: 0,
+      progressTotal: null,
+      progressFraction: 0,
+      chaptersCompleted: 0,
+      chaptersTotal: 0,
+      percent: null,
+    });
+    if (this.detail?.id === book.id) {
+      this.downloadState = 'downloading';
+      this.downloadError = null;
+      this.progressBytes = 0;
+      this.progressTotal = null;
+      this.progressFraction = 0;
+      this.progressChaptersCompleted = 0;
+      this.progressChaptersTotal = 0;
+    }
     try {
       const { filePath } = await transfer.download(
         { transferId, url: trimmed, format },
         (done, total) => {
-          this.progressBytes = done;
-          this.progressTotal = total;
+          const percent = computeDownloadPercent('book', done, total, 0, 0, 0);
+          this.updateActiveDownload(book.id, {
+            progressBytes: done,
+            progressTotal: total,
+            percent,
+          });
+          if (this.detail?.id === book.id) {
+            this.progressBytes = done;
+            this.progressTotal = total;
+          }
         },
       );
-      if (this.transferGeneration !== generation) return;
-      if (this.cancelRequested) {
-        this.settleCancelled(filePath);
+      if (control.cancelRequested) {
+        this.settleCancelled(book.id, filePath);
         return;
       }
-      this.downloadState = 'importing';
+      this.updateActiveDownload(book.id, { status: 'importing' });
+      if (this.detail?.id === book.id) {
+        this.downloadState = 'importing';
+      }
       const result = await importDiscoverFile(book, filePath, this.downloadPorts, format);
-      if (this.transferGeneration !== generation) {
-        // The detail was closed mid-import, but the book still landed.
-        this.discardDownloadedFile(filePath);
-        if (result.ok) await this.refreshLibraryAfterImport();
-        return;
-      }
       if (result.ok) {
-        this.downloadState = 'imported';
-        this.downloadError = null;
+        if (this.detail?.id === book.id) {
+          this.downloadState = 'imported';
+          this.downloadError = null;
+        }
         playUiSound('milestone');
+        notifyDownloadCompleted(book.title);
         this.discardDownloadedFile(filePath);
         // The import landed a library row, but the module singleton was seeded
         // at boot. Refresh best-effort so the shelf reflects it immediately;
         // a refresh failure must never turn a successful download into one.
         await this.refreshLibraryAfterImport();
       } else {
-        this.downloadState = 'error';
-        this.downloadError = result.error;
+        if (this.detail?.id === book.id) {
+          this.downloadState = 'error';
+          this.downloadError = result.error;
+        }
         // A failed import must not strand the transfer file: each retry mints a
         // fresh id, so keeping it would accumulate one download per attempt.
         this.discardDownloadedFile(filePath);
       }
     } catch (err) {
-      if (this.transferGeneration !== generation) return;
-      if (this.cancelRequested || isDownloadCancelled(err)) {
-        this.downloadState = 'cancelled';
-        this.downloadError = null;
-      } else {
+      if (control.cancelRequested || isDownloadCancelled(err)) {
+        if (this.detail?.id === book.id) {
+          this.downloadState = 'cancelled';
+          this.downloadError = null;
+        }
+      } else if (this.detail?.id === book.id) {
         this.downloadState = 'error';
         this.downloadError = describeError(err);
       }
     } finally {
-      if (this.transferGeneration === generation) {
-        this.activeTransferId = null;
-        this.activeTransferKind = null;
-      }
+      this.removeActiveDownload(book.id, transferId);
     }
   }
 
@@ -686,29 +762,47 @@ class DiscoverDomainState {
    * pipeline, then persist the row, tracks, cover and cloud mirror.
    */
   private async startAudiobookDownload(book: CatalogBook): Promise<void> {
-    if (this.downloadState === 'downloading' || this.downloadState === 'importing') return;
+    if (this.activeDownloadControl.has(book.id)) return;
     const tracks = book.tracks ?? [];
     if (tracks.length === 0) {
-      this.downloadState = 'error';
-      this.downloadError = 'UNAVAILABLE_DOWNLOAD';
+      if (this.detail?.id === book.id) {
+        this.downloadState = 'error';
+        this.downloadError = 'UNAVAILABLE_DOWNLOAD';
+      }
       return;
     }
     const transferId = crypto.randomUUID();
-    const generation = this.transferGeneration;
     const transfer = this.downloadPorts.audiobookTransfer ?? defaultAudiobookDownload;
-    this.activeTransferId = transferId;
-    this.activeTransferKind = 'audiobook';
-    this.cancelRequested = false;
-    this.downloadState = 'downloading';
-    this.downloadError = null;
-    this.progressBytes = 0;
-    this.progressTotal = null;
-    this.progressFraction = 0;
-    this.progressChaptersCompleted = 0;
-    this.progressChaptersTotal = tracks.length;
+    const control: ActiveDownloadControl = {
+      transferId,
+      kind: 'audiobook',
+      cancelRequested: false,
+    };
+    this.activeDownloadControl.set(book.id, control);
+    this.upsertActiveDownload({
+      bookId: book.id,
+      title: book.title,
+      kind: 'audiobook',
+      transferId,
+      status: 'downloading',
+      progressBytes: 0,
+      progressTotal: null,
+      progressFraction: 0,
+      chaptersCompleted: 0,
+      chaptersTotal: tracks.length,
+      percent: 0,
+    });
+    if (this.detail?.id === book.id) {
+      this.downloadState = 'downloading';
+      this.downloadError = null;
+      this.progressBytes = 0;
+      this.progressTotal = null;
+      this.progressFraction = 0;
+      this.progressChaptersCompleted = 0;
+      this.progressChaptersTotal = tracks.length;
+    }
     try {
       const localId = await resolveAudiobookLocalId(book);
-      if (this.transferGeneration !== generation) return;
       const outcome = await transfer.download(
         {
           transferId,
@@ -721,70 +815,89 @@ class DiscoverDomainState {
           })),
         },
         (progress) => {
-          if (this.transferGeneration !== generation) return;
-          this.progressChaptersCompleted = progress.chaptersCompleted;
-          this.progressChaptersTotal = progress.totalChapters;
-          this.progressBytes = progress.bytesDownloaded;
-          this.progressTotal = progress.totalBytes > 0 ? progress.totalBytes : null;
-          this.progressFraction = progress.fraction;
+          const totalBytes = progress.totalBytes > 0 ? progress.totalBytes : null;
+          const percent = computeDownloadPercent(
+            'audiobook',
+            progress.bytesDownloaded,
+            totalBytes,
+            progress.fraction,
+            progress.chaptersCompleted,
+            progress.totalChapters,
+          );
+          this.updateActiveDownload(book.id, {
+            chaptersCompleted: progress.chaptersCompleted,
+            chaptersTotal: progress.totalChapters,
+            progressBytes: progress.bytesDownloaded,
+            progressTotal: totalBytes,
+            progressFraction: progress.fraction,
+            percent,
+          });
+          if (this.detail?.id === book.id) {
+            this.progressChaptersCompleted = progress.chaptersCompleted;
+            this.progressChaptersTotal = progress.totalChapters;
+            this.progressBytes = progress.bytesDownloaded;
+            this.progressTotal = totalBytes;
+            this.progressFraction = progress.fraction;
+          }
         },
       );
-      if (this.transferGeneration !== generation) return;
-      if (this.cancelRequested) {
-        this.settleCancelled();
+      if (control.cancelRequested) {
+        this.settleCancelled(book.id);
         return;
       }
-      this.downloadState = 'importing';
+      this.updateActiveDownload(book.id, { status: 'importing' });
+      if (this.detail?.id === book.id) {
+        this.downloadState = 'importing';
+      }
       const result = await importDiscoverAudiobook(
         book,
         outcome,
         this.downloadPorts.audiobookImport,
         localId,
       );
-      if (this.transferGeneration !== generation) {
-        if (result.ok) await this.refreshLibraryAfterImport();
-        return;
-      }
       if (result.ok) {
-        this.downloadState = 'imported';
-        this.downloadError = null;
+        if (this.detail?.id === book.id) {
+          this.downloadState = 'imported';
+          this.downloadError = null;
+        }
         playUiSound('milestone');
+        notifyDownloadCompleted(book.title);
         await this.refreshLibraryAfterImport();
-      } else {
+      } else if (this.detail?.id === book.id) {
         this.downloadState = 'error';
         this.downloadError = result.error;
       }
     } catch (err) {
-      if (this.transferGeneration !== generation) return;
-      if (this.cancelRequested || isAudiobookDownloadCancelled(err)) {
-        this.downloadState = 'cancelled';
-        this.downloadError = null;
-      } else {
+      if (control.cancelRequested || isAudiobookDownloadCancelled(err)) {
+        if (this.detail?.id === book.id) {
+          this.downloadState = 'cancelled';
+          this.downloadError = null;
+        }
+      } else if (this.detail?.id === book.id) {
         this.downloadState = 'error';
         this.downloadError = describeError(err);
       }
     } finally {
-      if (this.transferGeneration === generation) {
-        this.activeTransferId = null;
-        this.activeTransferKind = null;
-      }
+      this.removeActiveDownload(book.id, transferId);
     }
   }
 
   /**
-   * Cancel the in-flight backend transfer (the single cancel path). The halted
+   * Cancel an in-flight backend transfer (the single cancel path). The halted
    * transfer settles as `cancelled` and is never imported.
    */
-  cancelDownload(): void {
-    if (this.downloadState !== 'downloading') return;
-    const transferId = this.activeTransferId;
-    if (transferId === null) return;
-    this.cancelRequested = true;
+  cancelDownload(bookId?: string): void {
+    const targetId = bookId ?? this.detail?.id ?? null;
+    if (!targetId) return;
+    const control = this.activeDownloadControl.get(targetId);
+    const entry = this.activeDownloads.find((item) => item.bookId === targetId);
+    if (!control || !entry || entry.status !== 'downloading') return;
+    control.cancelRequested = true;
     const transfer =
-      this.activeTransferKind === 'audiobook'
+      control.kind === 'audiobook'
         ? (this.downloadPorts.audiobookTransfer ?? defaultAudiobookDownload)
         : (this.downloadPorts.transfer ?? defaultDownloadTransfer);
-    void transfer.cancel(transferId).catch(() => undefined);
+    void transfer.cancel(control.transferId).catch(() => undefined);
   }
 
   /** Re-run the last failed or halted transfer for the same open book. */
@@ -1076,17 +1189,67 @@ class DiscoverDomainState {
   }
 
   /** Settle a transfer the user cancelled after the backend had finished it. */
-  private settleCancelled(filePath?: string): void {
-    this.downloadState = 'cancelled';
-    this.downloadError = null;
+  private settleCancelled(bookId: string, filePath?: string): void {
+    if (this.detail?.id === bookId) {
+      this.downloadState = 'cancelled';
+      this.downloadError = null;
+    }
     if (filePath) this.discardDownloadedFile(filePath);
   }
 
+  private upsertActiveDownload(entry: ActiveDiscoverDownload): void {
+    const index = this.activeDownloads.findIndex((item) => item.bookId === entry.bookId);
+    if (index >= 0) {
+      this.activeDownloads = [
+        ...this.activeDownloads.slice(0, index),
+        entry,
+        ...this.activeDownloads.slice(index + 1),
+      ];
+    } else {
+      this.activeDownloads = [...this.activeDownloads, entry];
+    }
+  }
+
+  private updateActiveDownload(
+    bookId: string,
+    patch: Partial<Omit<ActiveDiscoverDownload, 'bookId' | 'transferId' | 'kind' | 'title'>>,
+  ): void {
+    const index = this.activeDownloads.findIndex((item) => item.bookId === bookId);
+    if (index < 0) return;
+    const current = this.activeDownloads[index]!;
+    this.activeDownloads = [
+      ...this.activeDownloads.slice(0, index),
+      { ...current, ...patch },
+      ...this.activeDownloads.slice(index + 1),
+    ];
+  }
+
+  private removeActiveDownload(bookId: string, transferId: string): void {
+    const control = this.activeDownloadControl.get(bookId);
+    if (control?.transferId === transferId) {
+      this.activeDownloadControl.delete(bookId);
+    }
+    this.activeDownloads = this.activeDownloads.filter(
+      (item) => !(item.bookId === bookId && item.transferId === transferId),
+    );
+  }
+
+  private syncDetailDownloadFromActive(bookId: string | null): void {
+    const active = bookId ? this.activeDownloads.find((item) => item.bookId === bookId) : undefined;
+    if (active) {
+      this.downloadState = active.status;
+      this.downloadError = null;
+      this.progressBytes = active.progressBytes;
+      this.progressTotal = active.progressTotal;
+      this.progressFraction = active.progressFraction;
+      this.progressChaptersCompleted = active.chaptersCompleted;
+      this.progressChaptersTotal = active.chaptersTotal;
+      return;
+    }
+    this.resetDownload();
+  }
+
   private resetDownload(): void {
-    this.transferGeneration += 1;
-    this.activeTransferId = null;
-    this.activeTransferKind = null;
-    this.cancelRequested = false;
     this.lastDownloadOption = null;
     this.downloadState = 'idle';
     this.downloadError = null;

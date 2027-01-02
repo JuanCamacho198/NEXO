@@ -1,20 +1,18 @@
 package com.nexo.presentation.feature.audiobook
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +35,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -62,15 +62,17 @@ import coil3.request.crossfade
 import com.nexo.R
 import com.nexo.ui.audio.LocalUiSoundPlayer
 import com.nexo.ui.audio.UiSound
+import com.nexo.ui.components.atoms.CoverLightboxDialog
 import com.nexo.ui.theme.nexoColors
-import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
+
+private const val RESTING_BAR_HEIGHT_FRACTION = 0.14f
+private const val COVER_BLUR_ALPHA = 0.35f
 
 @Composable
 internal fun FullPlayerBody(
     state: AudiobookPlaybackUiState,
+    voiceLevels: FloatArray,
     controller: AudiobookPlayerController,
     onOpenChapters: () -> Unit,
     onOpenTimer: () -> Unit,
@@ -83,10 +85,13 @@ internal fun FullPlayerBody(
     val colors = nexoColors
     val haptics = LocalHapticFeedback.current
     val uiSoundPlayer = LocalUiSoundPlayer.current
+    var showCoverLightbox by remember { mutableStateOf(false) }
+
     Column(
         modifier =
             modifier
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -96,14 +101,20 @@ internal fun FullPlayerBody(
             coverPath = state.coverPath,
             width = COVER_WIDTH,
             height = COVER_HEIGHT,
+            cornerRadius = 20.dp,
+            onClick =
+                if (!state.coverPath.isNullOrBlank()) {
+                    { showCoverLightbox = true }
+                } else {
+                    null
+                },
             modifier =
-                Modifier
-                    .shadow(
-                        elevation = 24.dp,
-                        shape = RoundedCornerShape(20.dp),
-                        ambientColor = Color.Black.copy(alpha = 0.35f),
-                        spotColor = Color.Black.copy(alpha = 0.45f),
-                    ).clip(RoundedCornerShape(20.dp)),
+                Modifier.shadow(
+                    elevation = 24.dp,
+                    shape = RoundedCornerShape(20.dp),
+                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.45f),
+                ),
         )
         Spacer(modifier = Modifier.height(20.dp))
         Text(
@@ -147,9 +158,10 @@ internal fun FullPlayerBody(
             }
         }
         CurrentChapterSubtitle(state = state)
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         ScrubberSection(
             state = state,
+            voiceLevels = voiceLevels,
             onSeek = { targetMs -> controller.seekTo(state.currentTrackIndex, targetMs) },
             compact = false,
         )
@@ -222,15 +234,26 @@ internal fun FullPlayerBody(
             }
         }
     }
+
+    if (showCoverLightbox) {
+        CoverLightboxDialog(
+            coverPath = state.coverPath,
+            title = state.title,
+            onDismiss = { showCoverLightbox = false },
+        )
+    }
 }
 
 @Composable
 internal fun CompactPlayerBody(
     state: AudiobookPlaybackUiState,
+    voiceLevels: FloatArray,
     controller: AudiobookPlayerController,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
+    var showCoverLightbox by remember { mutableStateOf(false) }
+
     Column(
         modifier =
             modifier
@@ -243,10 +266,14 @@ internal fun CompactPlayerBody(
                 coverPath = state.coverPath,
                 width = COMPACT_COVER_WIDTH,
                 height = COMPACT_COVER_HEIGHT,
-                modifier =
-                    Modifier
-                        .shadow(elevation = 12.dp, shape = RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp)),
+                cornerRadius = 16.dp,
+                onClick =
+                    if (!state.coverPath.isNullOrBlank()) {
+                        { showCoverLightbox = true }
+                    } else {
+                        null
+                    },
+                modifier = Modifier.shadow(elevation = 12.dp, shape = RoundedCornerShape(16.dp)),
             )
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -286,14 +313,23 @@ internal fun CompactPlayerBody(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         ScrubberSection(
             state = state,
+            voiceLevels = voiceLevels,
             onSeek = { targetMs -> controller.seekTo(state.currentTrackIndex, targetMs) },
             compact = true,
         )
         Spacer(modifier = Modifier.height(4.dp))
         PrimaryTransportRow(state = state, controller = controller, compact = true)
+    }
+
+    if (showCoverLightbox) {
+        CoverLightboxDialog(
+            coverPath = state.coverPath,
+            title = state.title,
+            onDismiss = { showCoverLightbox = false },
+        )
     }
 }
 
@@ -302,9 +338,13 @@ private fun CoverArt(
     coverPath: String?,
     width: Dp,
     height: Dp,
+    cornerRadius: Dp,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val shape = RoundedCornerShape(cornerRadius)
+    val hasCover = !coverPath.isNullOrBlank()
     val request =
         remember(context, coverPath) {
             ImageRequest
@@ -313,16 +353,35 @@ private fun CoverArt(
                 .crossfade(true)
                 .build()
         }
-    AsyncImage(
-        model = request,
-        contentDescription = stringResource(R.string.audiobook_player_cover_description),
-        contentScale = ContentScale.Crop,
+    Box(
         modifier =
             modifier
                 .size(width = width, height = height)
-                .clip(RoundedCornerShape(20.dp))
-                .background(nexoColors.surfaceVariant),
-    )
+                .clip(shape)
+                .background(nexoColors.surfaceVariant)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (hasCover) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = COVER_BLUR_ALPHA,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .scale(1.15f)
+                        .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(20.dp) else Modifier),
+            )
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = stringResource(R.string.audiobook_player_cover_description),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }
 
 @Composable
@@ -393,6 +452,7 @@ private fun OverallProgressRow(state: AudiobookPlaybackUiState) {
 @Composable
 private fun ScrubberSection(
     state: AudiobookPlaybackUiState,
+    voiceLevels: FloatArray,
     onSeek: (Long) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
@@ -402,16 +462,15 @@ private fun ScrubberSection(
     val duration = state.durationMs.coerceAtLeast(0L)
     val sliderMax = duration.toFloat().coerceAtLeast(1f)
     val currentPosition = (scrubValue ?: state.positionMs.toFloat()).coerceIn(0f, sliderMax)
-    val progress = if (duration > 0L) (currentPosition / sliderMax).coerceIn(0f, 1f) else 0f
     val waveformDescription = stringResource(R.string.audiobook_player_waveform_description)
     Column(modifier = modifier.fillMaxWidth()) {
-        WaveformBars(
-            progress = progress,
+        VoiceLevelVisualizer(
+            levels = voiceLevels,
             isPlaying = state.isPlaying,
-            barCount = if (compact) 48 else 64,
             contentDescription = waveformDescription,
-            modifier = Modifier.fillMaxWidth().height(if (compact) 34.dp else 64.dp),
+            modifier = Modifier.fillMaxWidth().height(if (compact) 28.dp else 44.dp),
         )
+        Spacer(modifier = Modifier.height(if (compact) 2.dp else 6.dp))
         Slider(
             value = currentPosition,
             onValueChange = { scrubValue = it },
@@ -455,25 +514,14 @@ private fun ScrubberSection(
 }
 
 @Composable
-private fun WaveformBars(
-    progress: Float,
+private fun VoiceLevelVisualizer(
+    levels: FloatArray,
     isPlaying: Boolean,
-    barCount: Int,
     contentDescription: String,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
-    val pulse by
-        rememberInfiniteTransition(label = "waveformPulse").animateFloat(
-            initialValue = WAVEFORM_PULSE_MIN,
-            targetValue = 1f,
-            animationSpec =
-                infiniteRepeatable(
-                    animation = tween(durationMillis = WAVEFORM_PULSE_DURATION_MS, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-            label = "waveformPulseValue",
-        )
+    val barCount = levels.size.coerceAtLeast(AudiobookVoiceLevelProcessor.DEFAULT_BAR_COUNT)
     Canvas(
         modifier =
             modifier.semantics {
@@ -481,19 +529,25 @@ private fun WaveformBars(
             },
     ) {
         val slot = size.width / barCount
-        val barWidth = (slot * 0.56f).coerceAtLeast(1f)
+        val barWidth = (slot * 0.54f).coerceAtLeast(2f)
         val centerY = size.height / 2f
-        val playedColor = colors.accentOrange
-        val mutedColor = colors.textSecondary.copy(alpha = if (isPlaying) 0.4f else 0.3f)
+        val activeColor = colors.accentOrange
+        val restingColor = colors.textSecondary.copy(alpha = 0.28f)
         for (index in 0 until barCount) {
-            val fraction = (index + 0.5f) / barCount
-            val shape = (0.28f + 0.48f * abs(sin(index * 0.73f)) + 0.24f * abs(cos(index * 1.91f))).coerceIn(0.18f, 1f)
-            val played = fraction <= progress
-            val boost = if (isPlaying && played) pulse else 1f
-            val barHeight = (size.height * shape * boost).coerceIn(2f, size.height)
+            val amplitude = if (isPlaying) levels.getOrElse(index) { 0f }.coerceIn(0f, 1f) else 0f
+            val heightFraction =
+                (RESTING_BAR_HEIGHT_FRACTION + amplitude * (1f - RESTING_BAR_HEIGHT_FRACTION))
+                    .coerceIn(RESTING_BAR_HEIGHT_FRACTION, 1f)
+            val barHeight = (size.height * heightFraction).coerceIn(3f, size.height)
             val left = index * slot + (slot - barWidth) / 2f
+            val barColor =
+                if (isPlaying && amplitude > 0.02f) {
+                    activeColor.copy(alpha = (0.45f + amplitude * 0.55f).coerceIn(0.45f, 1f))
+                } else {
+                    restingColor
+                }
             drawRoundRect(
-                color = if (played) playedColor else mutedColor,
+                color = barColor,
                 topLeft = Offset(left, centerY - barHeight / 2f),
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),

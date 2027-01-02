@@ -14,6 +14,7 @@ export type AudioSilenceCallback = (silent: boolean) => void;
 export interface AudioEffectGraph {
   setGain(gain: number): void;
   setSkipSilenceEnabled(enabled: boolean): void;
+  sampleFrequencyLevels?: (barCount: number) => number[] | null;
   resume(): void;
   resetSilence(): void;
   dispose(): void;
@@ -127,6 +128,7 @@ export const createWebAudioEffectGraph: AudioEffectGraphFactory = (
     const threshold = options.rmsThreshold ?? SILENCE_DETECTION_RMS_THRESHOLD;
     const pollMs = options.pollMs ?? SILENCE_DETECTION_POLL_MS;
     const buffer = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+    const frequencyBuffer = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
     const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
     let enabled = options.skipSilenceEnabled === true;
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -210,6 +212,30 @@ export const createWebAudioEffectGraph: AudioEffectGraphFactory = (
           resetSilence(false);
           startTimer();
         }
+      },
+      sampleFrequencyLevels(barCount: number): number[] | null {
+        if (disposed || audio.paused || barCount <= 0) return null;
+        if (typeof analyser.getByteFrequencyData !== 'function') return null;
+        analyser.getByteFrequencyData(frequencyBuffer);
+        const startBin = 2;
+        const maxBin = Math.max(startBin + barCount, Math.floor(frequencyBuffer.length * 0.35));
+        const span = Math.max(1, maxBin - startBin);
+        const step = span / barCount;
+        const levels = new Array<number>(barCount);
+        for (let bar = 0; bar < barCount; bar += 1) {
+          const from = startBin + Math.floor(bar * step);
+          const to = Math.min(
+            frequencyBuffer.length,
+            Math.max(from + 1, startBin + Math.floor((bar + 1) * step)),
+          );
+          let sum = 0;
+          for (let bin = from; bin < to; bin += 1) {
+            sum += frequencyBuffer[bin] ?? 0;
+          }
+          const avg = sum / Math.max(1, to - from) / 255;
+          levels[bar] = Math.min(1, Math.max(0, Math.pow(avg, 0.78)));
+        }
+        return levels;
       },
       resume,
       resetSilence(): void {

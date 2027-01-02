@@ -481,6 +481,8 @@
                   onBackToHome={() => navigationState.backToHome()}
                   linkedAudiobook={linkedAudiobookForReader}
                   onSwitchToAudiobook={handleSwitchToAudiobook}
+                  onRedirectToAudiobook={(audiobookId) =>
+                    navigationState.openAudiobook(audiobookId)}
                   libraryBooks={libraryState.books}
                   onOpenBook={(book) => {
                     const target = libraryState.getBookById(book.id);
@@ -521,6 +523,7 @@
         onBackToHome={() => navigationState.backToHome()}
         linkedAudiobook={linkedAudiobookForReader}
         onSwitchToAudiobook={handleSwitchToAudiobook}
+        onRedirectToAudiobook={(audiobookId) => navigationState.openAudiobook(audiobookId)}
         libraryBooks={libraryState.books}
         onOpenBook={(book) => {
           const target = libraryState.getBookById(book.id);

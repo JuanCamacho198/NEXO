@@ -1,4 +1,7 @@
+import { get } from 'svelte/store';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { i18n } from '$lib/shared/i18n';
+import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import {
   deleteChapterDownload,
   downloadAudiobook,
@@ -326,6 +329,11 @@ export class AudiobookPlayerStore {
     return this.audioGraph !== null;
   }
 
+  sampleAudioLevels(barCount: number): number[] | null {
+    if (!this.isPlaying) return null;
+    return this.audioGraph?.sampleFrequencyLevels?.(barCount) ?? null;
+  }
+
   totalDurationMs = $derived.by(() =>
     this.tracks.reduce((sum, track) => sum + Math.max(0, toTrackDuration(track.durationMs)), 0),
   );
@@ -549,6 +557,16 @@ export class AudiobookPlayerStore {
       await this.applyLocalTrackPaths(
         result.tracks.map((track) => ({ index: track.index, localPath: track.localPath })),
       );
+      if (this.title) {
+        try {
+          pushToast(
+            'success',
+            i18n.t(get(i18n.locale), 'downloads.completedToast', { title: this.title }),
+          );
+        } catch {
+          // Best-effort toast; never fail offline download completion.
+        }
+      }
     } catch (err) {
       this.offlineDownloadError = err instanceof Error ? err.message : String(err);
     } finally {

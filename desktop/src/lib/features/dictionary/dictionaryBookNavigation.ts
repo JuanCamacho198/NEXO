@@ -1,4 +1,5 @@
 import type { DictionaryWordDto, ReaderBook } from '$lib/shared/types';
+import { isAudiobookBook } from '$lib/shared/books/audiobookFormat';
 
 /**
  * Where `Ver libro` sends the reader: the source book plus the passage locator
@@ -26,6 +27,7 @@ export type DictionaryBookNavigationDeps = {
   setActiveReadingBookId: (bookId: string) => void;
   clearShelfDetails: () => void;
   openReader: () => void;
+  openAudiobook?: (bookId: string) => void;
   resetSearch: () => void;
   recordReaderOpenMetric: (format: string) => void;
   startReading: (book: ReaderBook) => Promise<void>;
@@ -62,6 +64,13 @@ export async function openDictionaryBook(
   if (!target) return;
   const book = deps.getBookById(target.bookId);
   if (!book) return;
+  if (isAudiobookBook(book) && deps.openAudiobook) {
+    deps.promoteBookForReading(book.id);
+    deps.clearShelfDetails();
+    deps.resetSearch();
+    deps.openAudiobook(book.id);
+    return;
+  }
   deps.promoteBookForReading(book.id);
   deps.setActiveReadingBookId(book.id);
   deps.clearShelfDetails();

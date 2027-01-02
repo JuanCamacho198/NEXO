@@ -3,6 +3,9 @@ package com.nexo.presentation.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.nexo.data.download.CloudBookDownloadState
+import com.nexo.data.download.EbookBackgroundDownloader
+import com.nexo.data.download.NoOpEbookBackgroundDownloader
 import com.nexo.data.remote.supabase.SupabaseBookCatalogSync
 import com.nexo.data.remote.sync.DriveSyncState
 import com.nexo.data.remote.sync.SyncService
@@ -231,6 +234,7 @@ class LibraryViewModel
         private val activeUser: ActiveUserProvider,
         private val saveWebArticleUseCase: SaveWebArticleUseCase = SaveWebArticleUseCase(NoOpWebArticleRepository),
         private val rssFeedRepository: RssFeedRepository = NoOpRssFeedRepository,
+        private val ebookBackgroundDownloads: EbookBackgroundDownloader = NoOpEbookBackgroundDownloader,
     ) : ViewModel() {
         private val mutableUiState = MutableStateFlow(LibraryUiState())
 
@@ -506,6 +510,57 @@ class LibraryViewModel
 
             // ── Cross-device downloadable books — delegated to holder (structured concurrency) ──
             catalogPollingHolder.start(viewModelScope)
+
+            // ── Mirror app-scoped background cloud downloads into UI state ──
+            if (ebookBackgroundDownloads !== NoOpEbookBackgroundDownloader) {
+                val background = ebookBackgroundDownloads
+                viewModelScope.launch(mainDispatcher) {
+                    var previousErrors = emptyMap<String, String>()
+                    var scheduledRemovals = emptySet<String>()
+                    background.cloudDownloads.collect { rawMap ->
+                        val mapped =
+                            rawMap.mapValues { (_, state) ->
+                                when (state) {
+                                    CloudBookDownloadState.Idle -> DownloadState.Idle
+                                    CloudBookDownloadState.Downloading -> DownloadState.Downloading
+                                    is CloudBookDownloadState.Success -> DownloadState.Success(state.title)
+                                    is CloudBookDownloadState.Error -> DownloadState.Error(state.bookId, state.message)
+                                }
+                            }
+                        mutableDownloadState.value = mapped
+                        mutableUiState.update { it.copy(downloadState = mapped) }
+
+                        val currentErrors =
+                            mapped
+                                .mapNotNull { (id, state) ->
+                                    (state as? DownloadState.Error)?.let { id to it.message }
+                                }.toMap()
+                        currentErrors.forEach { (id, message) ->
+                            if (previousErrors[id] != message) {
+                                _uiEvent.tryEmit(UiEvent.ShowToast(message))
+                            }
+                        }
+                        previousErrors = currentErrors
+
+                        mapped.forEach { (bookId, state) ->
+                            if (state is DownloadState.Success && bookId !in scheduledRemovals) {
+                                scheduledRemovals = scheduledRemovals + bookId
+                                viewModelScope.launch(mainDispatcher) {
+                                    kotlinx.coroutines.delay(DOWNLOAD_REMOVAL_DELAY_MS)
+                                    mutableDownloadableBooks.value =
+                                        mutableDownloadableBooks.value.filter { it.id != bookId }
+                                    mutableUiState.update { current ->
+                                        current.copy(
+                                            downloadableBooks = current.downloadableBooks.filter { it.id != bookId },
+                                        )
+                                    }
+                                    background.dismissCloudDownload(bookId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         override fun onCleared() {
@@ -704,12 +759,16 @@ class LibraryViewModel
          * @param bookId The catalog book ID to download.
          */
         fun downloadBook(bookId: String) {
+            val book = mutableDownloadableBooks.value.find { it.id == bookId }
+            val title = book?.title ?: bookId
+            if (ebookBackgroundDownloads !== NoOpEbookBackgroundDownloader) {
+                ebookBackgroundDownloads.enqueueCloudBookDownload(bookId, title)
+                return
+            }
+
             mutableDownloadState.update { it + (bookId to DownloadState.Downloading) }
 
             viewModelScope.launch(mainDispatcher) {
-                val book = mutableDownloadableBooks.value.find { it.id == bookId }
-                val title = book?.title ?: bookId
-
                 catalogSync
                     .downloadRemoteBook(bookId)
                     .onSuccess {
@@ -741,6 +800,9 @@ class LibraryViewModel
          * @param bookId The catalog book ID whose error to dismiss.
          */
         fun dismissDownloadError(bookId: String) {
+            if (ebookBackgroundDownloads !== NoOpEbookBackgroundDownloader) {
+                ebookBackgroundDownloads.dismissCloudDownload(bookId)
+            }
             mutableDownloadState.update { it - bookId }
         }
 

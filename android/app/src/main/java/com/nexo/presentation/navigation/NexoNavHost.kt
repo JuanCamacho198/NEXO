@@ -5,7 +5,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -32,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -114,6 +117,8 @@ import com.nexo.presentation.tour.SampleBookDownloadOverlay
 import com.nexo.presentation.tour.SampleBookLauncher
 import com.nexo.presentation.tour.rememberSampleBookOpener
 import com.nexo.ui.components.atoms.NexoSnackbar
+import com.nexo.ui.components.atoms.NexoSnackbarTone
+import com.nexo.ui.components.atoms.NexoSnackbarVisuals
 import com.nexo.ui.components.molecules.BottomNavItem
 import com.nexo.ui.components.molecules.NexoBottomNavBar
 import com.nexo.ui.icons.NexoIcons
@@ -388,7 +393,12 @@ fun NexoNavHost(
     LaunchedEffect(notificationToastBus) {
         notificationToastBus.events.collect { event ->
             if (event is com.nexo.domain.event.UiEvent.ShowToast) {
-                snackbarHostState.showSnackbar(event.message)
+                snackbarHostState.showSnackbar(
+                    NexoSnackbarVisuals(
+                        message = event.message,
+                        tone = event.tone.toSnackbarTone(),
+                    ),
+                )
             }
         }
     }
@@ -424,9 +434,12 @@ fun NexoNavHost(
         updateViewModel.announcements.collect { candidate ->
             val result =
                 snackbarHostState.showSnackbar(
-                    message = String.format(Locale.getDefault(), updateAnnouncement, candidate.version),
-                    actionLabel = updateViewLabel,
-                    duration = SnackbarDuration.Long,
+                    NexoSnackbarVisuals(
+                        message = String.format(Locale.getDefault(), updateAnnouncement, candidate.version),
+                        tone = NexoSnackbarTone.INFO,
+                        actionLabel = updateViewLabel,
+                        duration = SnackbarDuration.Long,
+                    ),
                 )
             if (result == SnackbarResult.ActionPerformed) updateViewModel.showPrompt()
         }
@@ -596,20 +609,14 @@ fun NexoNavHost(
                 )
             } else {
                 Scaffold(
-                    snackbarHost = {
-                        SnackbarHost(hostState = snackbarHostState) { data ->
-                            NexoSnackbar(
-                                snackbarData = data,
-                                dismissContentDescription = stringResource(com.nexo.R.string.action_dismiss_snackbar),
-                            )
-                        }
-                    },
                     bottomBar = {
                         val currentBackStack = navController.currentBackStackEntryAsState().value
                         val currentRoute = currentBackStack?.destination?.route
                         val audiobookState by audiobookPlayerController.state.collectAsStateWithLifecycle()
+                        val showBottomNav = isAuthenticated && currentRoute != null && currentRoute in bottomNavRoutes
+                        val showMiniPlayer = audiobookState.bookId != null && currentRoute != NexoDestination.AudiobookPlayer.route
                         Column {
-                            if (audiobookState.bookId != null && currentRoute != NexoDestination.AudiobookPlayer.route) {
+                            if (showMiniPlayer) {
                                 MiniAudiobookPlayer(
                                     state = audiobookState,
                                     onOpen = {
@@ -620,9 +627,15 @@ fun NexoNavHost(
                                     onTogglePlayPause = audiobookPlayerController::togglePlayPause,
                                     onSkipBack = audiobookPlayerController::skipBack15s,
                                     onClose = audiobookPlayerController::dismiss,
+                                    modifier =
+                                        if (showBottomNav) {
+                                            Modifier.padding(bottom = 10.dp)
+                                        } else {
+                                            Modifier.navigationBarsPadding().padding(bottom = 8.dp)
+                                        },
                                 )
                             }
-                            if (isAuthenticated && currentRoute != null && currentRoute in bottomNavRoutes) {
+                            if (showBottomNav) {
                                 val bottomNavItems =
                                     bottomNavDestinations.map { dest ->
                                         BottomNavItem(dest.route, dest.labelRes, checkNotNull(dest.icon), dest.selectedIcon ?: checkNotNull(dest.icon))
@@ -759,6 +772,11 @@ fun NexoNavHost(
                                             if (userId != null) {
                                                 libraryRepository.getBookById(epubBookId, userId)?.let(openBookInReader)
                                             }
+                                        }
+                                    },
+                                    onOpenBookDetail = { targetBookId ->
+                                        navController.navigate("book_detail/$targetBookId") {
+                                            launchSingleTop = true
                                         }
                                     },
                                     dictionaryRepository = dictionaryRepository,
@@ -946,10 +964,25 @@ fun NexoNavHost(
                     )
                 }
             }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                        .zIndex(SNACKBAR_OVERLAY_Z_INDEX),
+            ) { data ->
+                NexoSnackbar(
+                    snackbarData = data,
+                    dismissContentDescription = stringResource(com.nexo.R.string.action_dismiss_snackbar),
+                )
+            }
         }
     }
 }
 
+private const val SNACKBAR_OVERLAY_Z_INDEX = 10f
 private val BottomBarHideThreshold = 24.dp
 private val BottomBarShowThreshold = 12.dp
 private val BottomBarHideExtra = 16.dp

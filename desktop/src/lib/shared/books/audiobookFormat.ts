@@ -11,8 +11,43 @@ export interface AudiobookBookLike {
   tracks?: readonly AudiobookTrackLike[] | null;
 }
 
+export const ALL_AUDIOBOOK_EXTENSIONS = [
+  'm4b',
+  'mp3',
+  'm4a',
+  'opus',
+  'ogg',
+  'flac',
+  'aac',
+] as const;
+
 export function isAudiobookFormat(format: string | null | undefined): boolean {
-  return parseBookFormat(format) === 'audiobook';
+  if (parseBookFormat(format) === 'audiobook') return true;
+  if (typeof format !== 'string') return false;
+  const normalized = format.trim().toLowerCase().replace(/^\./, '');
+  if (!normalized) return false;
+  if (normalized === 'audio') return true;
+  return (ALL_AUDIOBOOK_EXTENSIONS as readonly string[]).includes(normalized);
+}
+
+export function isAudiobookPath(filePath: string | null | undefined): boolean {
+  if (typeof filePath !== 'string') return false;
+  const trimmed = filePath.trim();
+  if (!trimmed) return false;
+  const dot = trimmed.lastIndexOf('.');
+  if (dot >= 0) {
+    const ext = trimmed.slice(dot + 1).toLowerCase();
+    if ((ALL_AUDIOBOOK_EXTENSIONS as readonly string[]).includes(ext)) return true;
+  }
+  const normalized = trimmed.replace(/\\/g, '/').toLowerCase();
+  return normalized.startsWith('audiobooks/') || normalized.includes('/audiobooks/');
+}
+
+export function isAudiobookBook(
+  book: { format?: string | null; filePath?: string | null } | null | undefined,
+): boolean {
+  if (!book) return false;
+  return isAudiobookFormat(book.format) || isAudiobookPath(book.filePath);
 }
 
 /** Whole-book duration as `3h 0m`, `45m` or `30s`; zero/invalid collapses to `0m`. */

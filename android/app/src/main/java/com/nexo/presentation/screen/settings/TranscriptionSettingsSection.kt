@@ -125,7 +125,7 @@ fun SyncedTranscriptsSection() {
             }
         }
         scope.launch {
-            statuses = manager.statuses()
+            statuses = sortTranscriptionStatuses(manager.statuses())
         }
     }
 
@@ -137,7 +137,7 @@ fun SyncedTranscriptsSection() {
                 activeModelId = TranscriptionModels.TINYASR_MODEL_ID
             }
         }
-        statuses = manager.statuses()
+        statuses = sortTranscriptionStatuses(manager.statuses())
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -317,6 +317,14 @@ fun SyncedTranscriptsSection() {
                                 fontWeight = if (model.id == activeModelId) FontWeight.SemiBold else FontWeight.Normal,
                                 color = colors.textPrimary,
                             )
+                            if (model.id == TranscriptionModels.TINYASR_MODEL_ID) {
+                                Text(
+                                    text = stringResource(R.string.audiobook_transcript_model_recommended),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.accentOrange,
+                                )
+                            }
                             Text(
                                 text =
                                     if (engineAvailable) {
@@ -378,7 +386,7 @@ fun SyncedTranscriptsSection() {
                                             downloadJob?.cancel()
                                             downloadJob = null
                                             downloadingModelId = null
-                                            scope.launch { statuses = manager.statuses() }
+                                            scope.launch { statuses = sortTranscriptionStatuses(manager.statuses()) }
                                         },
                                     ) {
                                         Text(
@@ -400,7 +408,7 @@ fun SyncedTranscriptsSection() {
                                     onClick = {
                                         scope.launch {
                                             manager.deleteModel(model.id)
-                                            statuses = manager.statuses()
+                                            statuses = sortTranscriptionStatuses(manager.statuses())
                                         }
                                     },
                                 ) {
@@ -433,7 +441,7 @@ fun SyncedTranscriptsSection() {
                                                             }
 
                                                             is TranscriptionDownloadState.Success -> {
-                                                                statuses = manager.statuses()
+                                                                statuses = sortTranscriptionStatuses(manager.statuses())
                                                             }
 
                                                             is TranscriptionDownloadState.Failed -> {
@@ -444,7 +452,7 @@ fun SyncedTranscriptsSection() {
                                                 } finally {
                                                     downloadingModelId = null
                                                     downloadJob = null
-                                                    statuses = manager.statuses()
+                                                    statuses = sortTranscriptionStatuses(manager.statuses())
                                                 }
                                             }
                                     },
@@ -569,5 +577,14 @@ private fun PluginInstallCard(
         }
     }
 }
+
+private fun sortTranscriptionStatuses(statuses: List<TranscriptionModelStatus>): List<TranscriptionModelStatus> =
+    statuses.sortedBy { status ->
+        when (status.model.id) {
+            TranscriptionModels.TINYASR_MODEL_ID -> 0
+            TranscriptionModels.PARAKEET_MODEL_ID -> 1
+            else -> 2
+        }
+    }
 
 private fun formatModelSize(bytes: Long): String = String.format(Locale.US, "%.0f MB", bytes / BYTES_PER_MEGABYTE)

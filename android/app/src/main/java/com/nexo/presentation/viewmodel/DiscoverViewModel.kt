@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.nexo.data.audiobook.AudiobookDownloadProgress
 import com.nexo.data.audiobook.AudiobookDownloadState
 import com.nexo.data.audiobook.AudiobookDownloader
+import com.nexo.data.download.EbookBackgroundDownloader
 import com.nexo.data.remote.catalog.BUILTIN_DOAB_OAPEN
 import com.nexo.data.remote.catalog.BUILTIN_GUTENBERG_OPDS
 import com.nexo.data.remote.catalog.BUILTIN_GUTENDEX
@@ -416,6 +417,8 @@ class DiscoverViewModel(
     private val libraryRepository: LibraryRepository? = null,
     /** WorkManager-backed background audiobook downloads; null keeps in-process downloads for tests. */
     private val audiobookBackgroundDownloads: AudiobookBackgroundDownloadManager? = null,
+    /** App-scoped background ebook downloads; null keeps in-process downloads for tests. */
+    private val ebookBackgroundDownloads: EbookBackgroundDownloader? = null,
 ) : ViewModel() {
     private val initialOnline = connectivityObserver.current()
 
@@ -712,6 +715,7 @@ class DiscoverViewModel(
                 showDetail(detail)
                 refreshOwnedAudiobook(detail)
                 resumeAudiobookDownloadObservation(detail)
+                resumeCatalogDownloadObservation(detail)
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Throwable) {
@@ -721,6 +725,7 @@ class DiscoverViewModel(
                     showDetail(card)
                     refreshOwnedAudiobook(card)
                     resumeAudiobookDownloadObservation(card)
+                    resumeCatalogDownloadObservation(card)
                     return@launch
                 }
                 _uiState.update {
@@ -944,8 +949,9 @@ class DiscoverViewModel(
      * it — only [cancelDownload] or opening a different book does.
      */
     fun startDownload(selectedOption: CatalogDownloadOption? = null) {
+        val background = ebookBackgroundDownloads
         val useCase = downloadAndImportBookUseCase
-        if (useCase == null) {
+        if (background == null && useCase == null) {
             DebugLog.warn(TAG, "startDownload ignored: download unavailable")
             return
         }
@@ -962,7 +968,7 @@ class DiscoverViewModel(
             }
             return
         }
-        if (downloadJob?.isActive == true) {
+        if (background == null && downloadJob?.isActive == true) {
             DebugLog.warn(TAG, "startDownload ignored: download already in flight for ${book.id}")
             return
         }
@@ -975,14 +981,43 @@ class DiscoverViewModel(
         // Synchronous Idle → Downloading so the progress UI appears on tap,
         // before the use-case flow emits its first value.
         _uiState.update { it.copy(download = DownloadImportState.Downloading(0L, null)) }
+        if (background != null) {
+            background.enqueueCatalogDownload(activeUser.requireUserId(), book, selectedOption)
+            observeBackgroundCatalogDownload(book)
+            return
+        }
         downloadJob =
             viewModelScope.launch(mainDispatcher) {
-                useCase(activeUser.requireUserId(), book, selectedOption).collect { state ->
+                useCase!!(activeUser.requireUserId(), book, selectedOption).collect { state ->
                     // The synchronous preset above already rendered progress; the
                     // flow's leading Idle would flicker back, so skip it.
                     if (state is DownloadImportState.Idle) return@collect
                     emitDownloadTerminal(state, book.provider)
                     _uiState.update { it.copy(download = state) }
+                }
+            }
+    }
+
+    private fun resumeCatalogDownloadObservation(detail: CatalogBook) {
+        if (ebookBackgroundDownloads == null || detail.isAudiobook()) return
+        observeBackgroundCatalogDownload(detail)
+    }
+
+    private fun observeBackgroundCatalogDownload(book: CatalogBook) {
+        val background = ebookBackgroundDownloads ?: return
+        downloadJob?.cancel()
+        downloadJob =
+            viewModelScope.launch(mainDispatcher) {
+                background.observeCatalogDownload(book.id).collect { state ->
+                    if (state is DownloadImportState.Downloading || state is DownloadImportState.Importing) {
+                        downloadingBookId = book.id
+                    } else if (downloadingBookId == book.id) {
+                        downloadingBookId = null
+                    }
+                    emitDownloadTerminal(state, book.provider)
+                    _uiState.update { current ->
+                        if (current.detail?.id != book.id) current else current.copy(download = state)
+                    }
                 }
             }
     }
@@ -1112,10 +1147,14 @@ class DiscoverViewModel(
     fun cancelDownload() {
         val addonDownload = _uiState.value.addonRead == AddonReadState.Downloading
         val previousAccess = pendingAddonDownloadAccess
+        val bookId = downloadingBookId ?: _uiState.value.detail?.id
         downloadJob?.cancel()
         downloadJob = null
         downloadingBookId = null
         pendingAddonDownloadAccess = null
+        if (!addonDownload && bookId != null) {
+            ebookBackgroundDownloads?.cancelCatalogDownload(bookId)
+        }
         _uiState.update {
             it.copy(
                 download = DownloadImportState.Idle,
@@ -2310,6 +2349,7 @@ class DiscoverViewModelFactory(
     private val audiobookDownloader: AudiobookDownloader? = null,
     private val libraryRepository: LibraryRepository? = null,
     private val audiobookBackgroundDownloads: AudiobookBackgroundDownloadManager? = null,
+    private val ebookBackgroundDownloads: EbookBackgroundDownloader? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2332,6 +2372,7 @@ class DiscoverViewModelFactory(
                 audiobookDownloader = audiobookDownloader,
                 libraryRepository = libraryRepository,
                 audiobookBackgroundDownloads = audiobookBackgroundDownloads,
+                ebookBackgroundDownloads = ebookBackgroundDownloads,
             ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

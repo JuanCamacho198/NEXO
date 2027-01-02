@@ -112,7 +112,10 @@ class TranscriptionPreferences(
 ) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun activeModelId(): String = TranscriptionModels.find(prefs.getString(KEY_ACTIVE_MODEL, null))?.id ?: TranscriptionModels.DEFAULT_MODEL_ID
+    fun activeModelId(): String {
+        val saved = prefs.getString(KEY_ACTIVE_MODEL, null)
+        return TranscriptionModels.find(saved)?.id ?: TranscriptionModels.TINYASR_MODEL_ID
+    }
 
     fun setActiveModelId(modelId: String) {
         if (TranscriptionModels.find(modelId) == null) return

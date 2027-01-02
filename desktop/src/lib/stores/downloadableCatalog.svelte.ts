@@ -31,11 +31,13 @@ import { authState } from '$lib/shared/stores/AuthState.svelte';
 import { importRecoveredBook } from '$lib/shared/recovery/desktopRecoveryImport';
 import { extractEpubMetadataFromBytes } from '$lib/shared/services/epubImportMetadata';
 import { i18n } from '$lib/shared/i18n';
+import { pushToast } from '$lib/shared/stores/ToastQueue.svelte';
 import { logger } from '$lib/shared/logger/Logger';
 import { isNetworkFailure } from '$lib/shared/services/networkFailure';
 import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { parseBookFormat } from '$lib/shared/books/bookFormat';
+import { isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
 
 // ─── Types ─────────────────────────────────────────────────────────────
 
@@ -63,6 +65,11 @@ export interface AvailableDriveBook {
   progressUpdatedAt?: string | null;
 }
 
+export interface ActiveDriveDownload {
+  bookId: string;
+  title: string;
+}
+
 // ─── Port ───────────────────────────────────────────────────────────────
 
 let libraryPort: LibraryPort = new TauriLibraryAdapter();
@@ -75,6 +82,7 @@ export function setDownloadableCatalogPort(port: LibraryPort): void {
 
 let downloadableBooks: AvailableDriveBook[] = $state([]);
 let isDownloadingSet: Set<string> = $state(new Set());
+let activeDriveDownloads: ActiveDriveDownload[] = $state([]);
 let downloadErrorMsg: string | null = $state(null);
 /**
  * Set only when the Drive LISTING itself failed. Distinct from
@@ -441,6 +449,10 @@ export async function downloadBook(bookId: string): Promise<void> {
   }
 
   isDownloadingSet.add(bookId);
+  activeDriveDownloads = [
+    ...activeDriveDownloads.filter((item) => item.bookId !== bookId),
+    { bookId, title: book.displayTitle },
+  ];
   downloadErrorMsg = null;
 
   try {
@@ -455,7 +467,7 @@ export async function downloadBook(bookId: string): Promise<void> {
       // `book.author` is the catalog author when the listing had one; passing
       // null here discarded a known author before it ever reached the row.
       author: book.author ?? null,
-      format: book.ext,
+      format: isAudiobookFormat(book.ext) ? 'audiobook' : book.ext,
       filePath: null,
       coverUrl: null,
       description: null,
@@ -516,6 +528,14 @@ export async function downloadBook(bookId: string): Promise<void> {
 
     if (result.outcome === 'imported' || result.outcome === 'already_imported') {
       removeDownloadableBook(bookId);
+      try {
+        pushToast(
+          'success',
+          i18n.t(get(i18n.locale), 'downloads.completedToast', { title: book.displayTitle }),
+        );
+      } catch {
+        // Best-effort toast; never fail a completed download.
+      }
     } else if (result.error) {
       downloadErrorMsg = result.error.message;
     } else {
@@ -528,6 +548,7 @@ export async function downloadBook(bookId: string): Promise<void> {
     throw e;
   } finally {
     isDownloadingSet.delete(bookId);
+    activeDriveDownloads = activeDriveDownloads.filter((item) => item.bookId !== bookId);
   }
 }
 
@@ -542,6 +563,9 @@ export const downloadableCatalog = {
   },
   get isDownloading(): Set<string> {
     return isDownloadingSet;
+  },
+  get activeDownloads(): ActiveDriveDownload[] {
+    return activeDriveDownloads;
   },
   get error(): string | null {
     return downloadErrorMsg;

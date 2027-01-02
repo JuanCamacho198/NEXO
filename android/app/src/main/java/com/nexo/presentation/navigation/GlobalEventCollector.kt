@@ -11,7 +11,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.navigation.NavController
 import com.nexo.domain.event.ClipboardConfirmation
+import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
+import com.nexo.ui.components.atoms.NexoSnackbarTone
+import com.nexo.ui.components.atoms.NexoSnackbarVisuals
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 
@@ -55,14 +58,20 @@ fun GlobalEventCollector(
             flow.collect { event ->
                 if (flow === readerUiEvent && ReaderEventRouting.isHandledByReaderScreen(event)) return@collect
                 when (event) {
-                    is UiEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.message)
+                    is UiEvent.ShowSnackbar ->
+                        snackbarHostState.showSnackbar(
+                            NexoSnackbarVisuals(
+                                message = event.message,
+                                tone = event.tone.toSnackbarTone(),
+                            ),
+                        )
                     is UiEvent.ShowToast ->
-                        android.widget.Toast
-                            .makeText(
-                                context,
-                                event.message,
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
+                        snackbarHostState.showSnackbar(
+                            NexoSnackbarVisuals(
+                                message = event.message,
+                                tone = event.tone.toSnackbarTone(),
+                            ),
+                        )
                     is UiEvent.ShareText -> {
                         val shareIntent =
                             Intent(Intent.ACTION_SEND).apply {
@@ -101,7 +110,12 @@ fun GlobalEventCollector(
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("highlight", event.text))
                         if (ClipboardConfirmation.appShouldConfirm(Build.VERSION.SDK_INT)) {
-                            snackbarHostState.showSnackbar(context.getString(com.nexo.R.string.highlights_snackbar_copied))
+                            snackbarHostState.showSnackbar(
+                                NexoSnackbarVisuals(
+                                    message = context.getString(com.nexo.R.string.highlights_snackbar_copied),
+                                    tone = NexoSnackbarTone.SUCCESS,
+                                ),
+                            )
                         }
                     }
                     is UiEvent.OpenBookAtLocation -> {
@@ -114,3 +128,11 @@ fun GlobalEventCollector(
         }
     }
 }
+
+internal fun NoticeTone.toSnackbarTone(): NexoSnackbarTone =
+    when (this) {
+        NoticeTone.INFO -> NexoSnackbarTone.INFO
+        NoticeTone.SUCCESS -> NexoSnackbarTone.SUCCESS
+        NoticeTone.WARNING -> NexoSnackbarTone.WARNING
+        NoticeTone.ERROR -> NexoSnackbarTone.ERROR
+    }

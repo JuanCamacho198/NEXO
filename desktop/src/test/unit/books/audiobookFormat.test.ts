@@ -7,7 +7,9 @@ import {
   formatAudioDuration,
   formatFileSize,
   formatTrackDuration,
+  isAudiobookBook,
   isAudiobookFormat,
+  isAudiobookPath,
   sumAudiobookTrackBytes,
   sumAudiobookTrackDurationSeconds,
 } from '$lib/shared/books/audiobookFormat';
@@ -60,10 +62,30 @@ describe('audiobook format helpers', () => {
     expect(audiobookChapterCount(null)).toBe(0);
   });
 
-  it('detects the audiobook format and badge key', () => {
+  it('detects the audiobook format, audio extensions, audio paths, and badge key', () => {
     expect(isAudiobookFormat('audiobook')).toBe(true);
     expect(isAudiobookFormat('AUDIOBOOK')).toBe(true);
+    expect(isAudiobookFormat('audio')).toBe(true);
+    expect(isAudiobookFormat('m4b')).toBe(true);
+    expect(isAudiobookFormat('.MP3')).toBe(true);
+    expect(isAudiobookFormat('m4a')).toBe(true);
+    expect(isAudiobookFormat('opus')).toBe(true);
+    expect(isAudiobookFormat('ogg')).toBe(true);
+    expect(isAudiobookFormat('flac')).toBe(true);
+    expect(isAudiobookFormat('aac')).toBe(true);
     expect(isAudiobookFormat('epub')).toBe(false);
+    expect(isAudiobookFormat('pdf')).toBe(false);
+
+    expect(isAudiobookPath('C:\\data\\books\\audiobooks\\cuentos-1')).toBe(true);
+    expect(isAudiobookPath('audiobooks/cuentos-1')).toBe(true);
+    expect(isAudiobookPath('/books/story.m4b')).toBe(true);
+    expect(isAudiobookPath('/books/story.MP3')).toBe(true);
+    expect(isAudiobookPath('/books/story.epub')).toBe(false);
+
+    expect(isAudiobookBook({ format: 'm4b', filePath: '/books/x.bin' })).toBe(true);
+    expect(isAudiobookBook({ format: 'unknown', filePath: 'audiobooks/cuentos' })).toBe(true);
+    expect(isAudiobookBook({ format: 'epub', filePath: '/books/novel.epub' })).toBe(false);
+
     expect(audiobookBadgeKey(12)).toBe('audiobook.chapterCount');
     expect(audiobookBadgeKey(1)).toBe('audiobook.chapterCountOne');
     expect(audiobookBadgeKey(0)).toBe('audiobook.formatLabel');

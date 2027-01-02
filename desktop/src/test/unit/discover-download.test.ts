@@ -30,6 +30,7 @@ import type { LibraryPort } from '$lib/shared/ports/LibraryPort';
 import { TauriLibraryAdapter } from '$lib/shared/ports/adapters/tauri/TauriLibraryAdapter';
 import { SupabaseBookCatalogSync } from '$lib/shared/sync/SupabaseBookCatalogSync';
 import { authState } from '$lib/shared/stores/AuthState.svelte';
+import { clearToasts, toastQueue } from '$lib/shared/stores/ToastQueue.svelte';
 import {
   createTauriDownloadTransfer,
   downloadErrorCode,
@@ -163,6 +164,7 @@ function importedStub(): typeof importRecoveredBook {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  clearToasts();
   mocks.listen.mockResolvedValue(() => undefined);
   mocks.cancelRemoteDownload.mockResolvedValue(true);
   mocks.discardRemoteDownload.mockResolvedValue(true);
@@ -524,6 +526,58 @@ describe('DiscoverDomainState download-to-import through the backend byte source
     expect(refresh).toHaveBeenCalledOnce();
     expect(state.downloadState).toBe('imported');
     expect(state.downloadError).toBeNull();
+  });
+
+  it('keeps an in-flight download running in the background after dismissDetail and pushes a success toast', async () => {
+    const book = fakeBook();
+    let resolveTransfer: (value: DownloadTransferResult) => void = () => undefined;
+    let emitProgress: (done: number, total: number | null) => void = () => undefined;
+    const transfer = recordingTransfer(
+      (_req, onProgress) =>
+        new Promise<DownloadTransferResult>((resolve) => {
+          emitProgress = onProgress;
+          resolveTransfer = resolve;
+        }),
+    );
+    const refresh = vi.fn(async () => undefined);
+    const state = new DiscoverDomainState(fakeProvider(book), {
+      transfer,
+      importFn: importedStub(),
+    });
+    state.onLibraryRefreshNeeded = refresh;
+    await state.openDetail(book.id);
+
+    const pending = state.startDownload();
+    await tick();
+    emitProgress(45, 100);
+    expect(state.activeDownloads).toHaveLength(1);
+    expect(state.activeDownloads[0]).toMatchObject({
+      bookId: book.id,
+      title: book.title,
+      status: 'downloading',
+      percent: 45,
+    });
+
+    // Closing the detail sheet must NOT cancel the transfer.
+    state.dismissDetail();
+    expect(state.detailStatus).toBe('closed');
+    expect(transfer.cancelCalls).toEqual([]);
+    expect(state.activeDownloads).toHaveLength(1);
+
+    // Reopening the same book mirrors its live background download progress.
+    await state.openDetail(book.id);
+    expect(state.downloadState).toBe('downloading');
+    expect(state.progressBytes).toBe(45);
+    expect(state.progressTotal).toBe(100);
+
+    // Close again and let the background download finish.
+    state.dismissDetail();
+    resolveTransfer({ filePath: '/tmp/downloads/bg.epub', bytes: 100 });
+    await pending;
+
+    expect(state.activeDownloads).toHaveLength(0);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(toastQueue.items.some((item) => item.type === 'success')).toBe(true);
   });
 });
 

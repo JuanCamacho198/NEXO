@@ -11,6 +11,7 @@
   import { getWebArticleSourceUrl, openOriginalSourceUrl } from '$lib/shared/books/webArticleMeta';
   import { invoke } from '$lib/shared/api/invokeWrapper';
   import BookSynopsis from '$lib/shared/ui/books/BookSynopsis.svelte';
+  import CoverLightboxModal from '$lib/shared/ui/books/CoverLightboxModal.svelte';
   import ShelfDetailCollections from './components/ShelfDetailCollections.svelte';
   import ShelfDetailProgress from './components/ShelfDetailProgress.svelte';
   import Button from '$lib/shared/ui/forms/Button.svelte';
@@ -57,6 +58,7 @@
     onFindCover,
   }: Props = $props();
   let isFindingCover = $state(false);
+  let coverLightboxOpen = $state(false);
   let favAnim = $state<'idle' | 'pop' | 'unpop'>('idle');
   let favAnimTimer: ReturnType<typeof setTimeout> | undefined;
   let milestoneFlash = $state(false);
@@ -121,6 +123,7 @@
     { value: 'completed', key: 'shelf.statusCompleted' },
   ];
   $effect(() => {
+    if (!open) coverLightboxOpen = false;
     if (open && book) void bookUserState.loadState(book.id);
   });
   function setRating(next: number | null): void {
@@ -177,19 +180,27 @@
       <div class="mx-auto flex max-w-2xl flex-col gap-6">
         <section class="flex flex-col items-center gap-3 text-center" aria-label="hero">
           {#if shelfDetail.coverPath}
-            <SafeCover
-              path={shelfDetail.coverPath}
-              alt={shelfDetail.title}
-              className="w-40 h-56 object-cover rounded-lg shadow-md border border-(--color-border)"
+            <button
+              type="button"
+              onclick={() => (coverLightboxOpen = true)}
+              aria-label={t('cover.lightbox.open', { title: shelfDetail.title })}
+              data-testid="shelf-detail-cover-button"
+              class="cursor-zoom-in rounded-lg border-0 bg-transparent p-0 transition-transform duration-150 hover:scale-[1.02] focus-visible:ring-2 focus-visible:ring-(--color-brand) focus-visible:outline-none"
             >
-              {#snippet fallback()}<div
-                  class="flex h-56 w-40 items-center justify-center rounded-lg border border-(--color-border) bg-gradient-to-br from-(--color-primary)/8 to-(--color-primary)/3 shadow-md"
-                >
-                  <span class="text-4xl font-bold text-(--color-primary)/30"
-                    >{shelfDetail.title.trim()[0]?.toUpperCase() || '?'}</span
+              <SafeCover
+                path={shelfDetail.coverPath}
+                alt={shelfDetail.title}
+                className="w-40 h-56 object-cover rounded-lg shadow-md border border-(--color-border)"
+              >
+                {#snippet fallback()}<div
+                    class="flex h-56 w-40 items-center justify-center rounded-lg border border-(--color-border) bg-gradient-to-br from-(--color-primary)/8 to-(--color-primary)/3 shadow-md"
                   >
-                </div>{/snippet}
-            </SafeCover>
+                    <span class="text-4xl font-bold text-(--color-primary)/30"
+                      >{shelfDetail.title.trim()[0]?.toUpperCase() || '?'}</span
+                    >
+                  </div>{/snippet}
+              </SafeCover>
+            </button>
           {:else}
             <div
               class="flex h-56 w-40 items-center justify-center rounded-lg border border-(--color-border) bg-gradient-to-br from-(--color-primary)/8 to-(--color-primary)/3 shadow-md"
@@ -378,6 +389,12 @@
       <Button size="sm" variant="ghost" onclick={onClose}>{t('common.close' as MessageKey)}</Button>
     {/snippet}
   </Modal>
+  <CoverLightboxModal
+    bind:open={coverLightboxOpen}
+    coverPath={shelfDetail.coverPath}
+    title={shelfDetail.title}
+    {t}
+  />
 {/if}
 
 <style>

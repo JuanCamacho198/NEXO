@@ -90,6 +90,8 @@ class AudiobookPlayerController(
         )
     val state: StateFlow<AudiobookPlaybackUiState> = _state.asStateFlow()
 
+    val voiceLevels: StateFlow<FloatArray> = AudiobookPlaybackService.voiceLevels
+
     internal val transcriptionManager: TranscriptionModelManager? = transcriptionModelManager
 
     internal val parakeetEngine: ParakeetTranscriptionEngine = parakeetEngine
