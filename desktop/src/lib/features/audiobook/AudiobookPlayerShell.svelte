@@ -106,6 +106,7 @@
   let accent = $state<AudiobookAccent>(DEFAULT_AUDIOBOOK_ACCENT);
   let backdropError = $state(false);
   let companionWrap: HTMLDivElement | undefined = $state();
+  let bookmarkNoteDraft = $state('');
 
   const bookId = $derived(book?.id ?? null);
   const currentTrack = $derived(player.currentTrack);
@@ -361,6 +362,8 @@
     {currentChapterTitle}
     {narratorLabel}
     {compact}
+    chapterBookmarkCount={bookmarkUi.chapterBookmarkCount}
+    bookmarkJustSaved={bookmarkUi.bookmarkJustSaved}
     onOpenChapters={openChapters}
     onSetSleepTimer={handleSetSleepTimer}
     onSetPlaybackRate={handleSetPlaybackRate}
@@ -396,7 +399,9 @@
       transcriptSource={transcript.transcriptSource}
       transcriptError={transcript.transcriptError}
       isGeneratingTranscript={transcript.isGenerating}
+      isCancellingTranscript={transcript.isCancelling}
       transcriptionError={transcript.generationError}
+      {currentChapterTitle}
       activeTranscriptionModelLabel={`${activeTranscriptionModel.label} · ${formatTranscriptionModelSize(activeTranscriptionModel.approxSizeBytes)}`}
       activeTranscriptionModelId={activeTranscriptionModel.id}
       transcriptionModels={audiobookTranscriptionStore.models}
@@ -436,6 +441,7 @@
       onAddToDictionary={handleAddToDictionary}
       onTranscriptFile={(file) => void transcript.loadTranscriptFile(file)}
       onGenerateTranscript={handleGenerateTranscript}
+      onCancelTranscript={() => void transcript.cancelGeneration()}
       onTranscribeWholeBook={player.tracks.length > 0 ? handleTranscribeWholeBook : undefined}
       onCancelBatchTranscription={() => audiobookTranscriptionStore.cancelBatchTranscription()}
       onRequestTranscriptionSettings={onOpenTranscriptionSettings}
@@ -522,11 +528,64 @@
     <div
       role="status"
       data-testid="audiobook-player-bookmark-toast"
-      class="pointer-events-none absolute bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass-strong) px-4 py-2 text-xs font-medium text-(--color-primary) backdrop-blur-2xl"
-      style="box-shadow: var(--shadow-panel);"
+      class="pointer-events-auto absolute bottom-5 left-1/2 z-50 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-(--color-surface-overlay) px-3.5 py-2 text-xs font-medium text-(--color-primary) shadow-2xl backdrop-blur-xl"
     >
-      <Bookmark size={14} strokeWidth={2} aria-hidden="true" />
-      <span>{bookmarkUi.bookmarkToast}</span>
+      <Bookmark
+        size={14}
+        strokeWidth={2}
+        class="shrink-0 text-(--audiobook-accent)"
+        aria-hidden="true"
+      />
+      {#if bookmarkUi.noteEditorOpen}
+        <form
+          class="flex items-center gap-1.5"
+          onsubmit={(event) => {
+            event.preventDefault();
+            const text = bookmarkNoteDraft;
+            bookmarkNoteDraft = '';
+            void bookmarkUi.saveBookmarkNote(text);
+          }}
+        >
+          <input
+            type="text"
+            bind:value={bookmarkNoteDraft}
+            placeholder={t('audiobook.player.bookmarkNotePlaceholder')}
+            data-testid="audiobook-player-bookmark-note-input"
+            class="w-44 rounded-lg border border-white/15 bg-white/8 px-2.5 py-1 text-xs text-(--color-primary) placeholder:text-(--color-text-muted) focus:border-(--audiobook-accent) focus:outline-none"
+          />
+          <button
+            type="submit"
+            data-testid="audiobook-player-bookmark-note-save"
+            class="cursor-pointer rounded-lg bg-(--audiobook-accent) px-2.5 py-1 text-xs font-semibold text-(--audiobook-accent-ink) transition-opacity hover:opacity-90 focus-visible:outline-none"
+          >
+            {t('audiobook.player.bookmarkNoteSave')}
+          </button>
+        </form>
+      {:else}
+        <span>{bookmarkUi.bookmarkToast}</span>
+        {#if bookmarkUi.lastSavedBookmark}
+          <span class="h-3 w-px bg-white/15" aria-hidden="true"></span>
+          <button
+            type="button"
+            data-testid="audiobook-player-bookmark-add-note"
+            onclick={() => {
+              bookmarkNoteDraft = '';
+              bookmarkUi.openNoteEditor();
+            }}
+            class="cursor-pointer rounded-full px-2 py-0.5 text-xs font-semibold text-(--audiobook-accent) transition-colors hover:bg-white/10 focus-visible:outline-none"
+          >
+            {t('audiobook.player.bookmarkAddNote')}
+          </button>
+          <button
+            type="button"
+            data-testid="audiobook-player-bookmark-undo"
+            onclick={() => bookmarkUi.undoLastBookmark()}
+            class="cursor-pointer rounded-full px-2 py-0.5 text-xs font-medium text-(--color-secondary) transition-colors hover:bg-white/10 hover:text-(--color-primary) focus-visible:outline-none"
+          >
+            {t('audiobook.player.bookmarkUndo')}
+          </button>
+        {/if}
+      {/if}
     </div>
   {/if}
 </section>

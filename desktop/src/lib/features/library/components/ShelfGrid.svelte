@@ -5,7 +5,7 @@
   import Globe from 'lucide-svelte/icons/globe';
   import Headphones from 'lucide-svelte/icons/headphones';
   import Play from 'lucide-svelte/icons/play';
-  import { audiobookBadgeKey, isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
+  import { audiobookBadgeKey, isAudiobookBook } from '$lib/shared/books/audiobookFormat';
   import {
     getEstimatedReadMinutes,
     getWebArticleSourceDomain,
@@ -70,7 +70,7 @@
   <ul class={gridClass}>
     {#each books as book}
       {@const progress = getSafeProgressPercentage(book)}
-      {@const isAudiobook = isAudiobookFormat(book.format)}
+      {@const isAudiobook = isAudiobookBook(book)}
       {@const isArticle = isWebArticleBook(book)}
       {@const articleReadMinutes = isArticle ? getEstimatedReadMinutes(book) : null}
       {@const articleDomain = isArticle ? getWebArticleSourceDomain(book) : null}
@@ -202,7 +202,13 @@
             onclick={() => onContinueReading?.(book)}
           >
             <Play size={13} strokeWidth={2} fill="currentColor" aria-hidden="true" />
-            {progress > 0 ? t('app.continue') : t('shelf.start')}
+            {isAudiobook
+              ? progress > 0
+                ? t('app.continueListening')
+                : t('app.listen')
+              : progress > 0
+                ? t('app.continue')
+                : t('shelf.start')}
           </button>
         </article>
       </li>

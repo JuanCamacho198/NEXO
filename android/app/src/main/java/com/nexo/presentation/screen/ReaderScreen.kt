@@ -132,10 +132,15 @@ fun ReaderScreen(
         originalSourceUrl = viewModel.loadQuoteBook()?.webArticleSourceUrl()
     }
 
-    var controlsVisible by remember(chromeUiState.isFullscreen) { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionAt by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    var autoHideArmed by remember(chromeUiState.isFullscreen) { mutableStateOf(true) }
+    var autoHideArmed by remember { mutableStateOf(true) }
     var loadRequested by remember(selectedBookId, bookFilePath, bookFormat) { mutableStateOf(false) }
+
+    LaunchedEffect(chromeUiState.isFullscreen) {
+        controlsVisible = true
+        autoHideArmed = true
+    }
 
     val isSelectionActive =
         annotationUiState.selectionState != ReaderSelectionState.None ||

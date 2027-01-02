@@ -36,6 +36,8 @@
     currentChapterTitle,
     narratorLabel,
     compact = false,
+    chapterBookmarkCount = 0,
+    bookmarkJustSaved = false,
     onOpenChapters,
     onSetSleepTimer,
     onSetPlaybackRate,
@@ -52,6 +54,8 @@
     currentChapterTitle: string;
     narratorLabel: string;
     compact?: boolean;
+    chapterBookmarkCount?: number;
+    bookmarkJustSaved?: boolean;
     onOpenChapters: () => void;
     onSetSleepTimer: (mode: SleepTimerMode, minutes?: number) => void;
     onSetPlaybackRate: (rate: AudiobookPlaybackRate) => void;
@@ -287,6 +291,8 @@
         effectsRequireOffline={player.effectsRequireOffline}
         skipBackSeconds={player.skipBackSeconds}
         skipForwardSeconds={player.skipForwardSeconds}
+        {chapterBookmarkCount}
+        {bookmarkJustSaved}
         {onOpenChapters}
         {onSetSleepTimer}
         {onSetPlaybackRate}

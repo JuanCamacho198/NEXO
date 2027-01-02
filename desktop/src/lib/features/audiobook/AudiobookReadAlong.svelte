@@ -1,6 +1,8 @@
 <script lang="ts">
+  import BookOpen from 'lucide-svelte/icons/book-open';
   import ChevronDown from 'lucide-svelte/icons/chevron-down';
   import ChevronUp from 'lucide-svelte/icons/chevron-up';
+  import ExternalLink from 'lucide-svelte/icons/external-link';
   import Headphones from 'lucide-svelte/icons/headphones';
   import LoaderCircle from 'lucide-svelte/icons/loader-circle';
   import Search from 'lucide-svelte/icons/search';
@@ -67,7 +69,10 @@
     transcriptSource,
     transcriptError,
     isGeneratingTranscript = false,
+    isCancellingTranscript = false,
     transcriptionError = null,
+    currentChapterTitle = '',
+    chapterCount = 0,
     activeModelLabel = null,
     activeModelId = null,
     transcriptionModels = [],
@@ -90,6 +95,7 @@
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
+    onCancelTranscript = undefined,
     onTranscribeWholeBook = undefined,
     onCancelBatchTranscription = undefined,
     onRequestModelSetup = undefined,
@@ -114,7 +120,10 @@
     transcriptSource: string | null;
     transcriptError: string | null;
     isGeneratingTranscript?: boolean;
+    isCancellingTranscript?: boolean;
     transcriptionError?: string | null;
+    currentChapterTitle?: string;
+    chapterCount?: number;
     activeModelLabel?: string | null;
     activeModelId?: string | null;
     transcriptionModels?: ReadonlyArray<TranscriptionModelInfo>;
@@ -137,6 +146,7 @@
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
+    onCancelTranscript?: () => void;
     onTranscribeWholeBook?: () => void;
     onCancelBatchTranscription?: () => void;
     onRequestModelSetup?: () => void;
@@ -196,6 +206,30 @@
       ? t('audiobook.player.searchResultOne')
       : t('audiobook.player.searchResultsCount', { count: matchingCueIndices.length }),
   );
+
+  const trimmedDescription = $derived((description ?? '').trim());
+  const urlOnlyDescription = $derived.by((): { href: string; host: string } | null => {
+    if (!trimmedDescription || /\s/.test(trimmedDescription)) return null;
+    if (!/^https?:\/\/\S+$/i.test(trimmedDescription)) return null;
+    try {
+      const parsed = new URL(trimmedDescription);
+      return { href: parsed.href, host: parsed.hostname.replace(/^www\./i, '') };
+    } catch {
+      return null;
+    }
+  });
+  const hasRealNotes = $derived(trimmedDescription.length > 0 && urlOnlyDescription === null);
+  const isTranscribingAny = $derived(isGeneratingTranscript || batchProgress !== null);
+  const isReadyToTranscribe = $derived(runtimeReady && activeModelInstalled);
+  const wholeBookLabel = $derived(
+    chapterCount > 0
+      ? t('audiobook.player.transcribeWholeBookCount', { count: chapterCount })
+      : t('audiobook.player.transcribeWholeBook'),
+  );
+  const batchProgressPercent = $derived.by((): number => {
+    if (!batchProgress || batchProgress.total <= 0) return 0;
+    return Math.min(100, Math.round((batchProgress.current / batchProgress.total) * 100));
+  });
 
   $effect(() => {
     void trimmedSearchQuery;
@@ -660,68 +694,73 @@
 </script>
 
 <div class="mx-auto flex w-full max-w-2xl flex-col gap-4" data-testid="audiobook-player-read-along">
-  <div class="flex flex-wrap items-start justify-between gap-2">
-    <div class="min-w-0">
-      <p class="m-0 text-xs font-semibold tracking-[0.12em] text-(--color-text-muted) uppercase">
-        {t('audiobook.player.readAlong')}
-      </p>
-      {#if transcriptSource}
-        <p class="m-0 mt-1 max-w-xs truncate text-xs text-(--color-text-muted)">
-          {transcriptSource}
+  {#if cues.length > 0}
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <div class="min-w-0">
+        <p class="m-0 text-xs font-semibold tracking-[0.12em] text-(--color-text-muted) uppercase">
+          {t('audiobook.player.readAlong')}
         </p>
-      {/if}
-    </div>
-    <div class="flex flex-wrap items-center gap-1.5">
-      {#if batchProgress}
-        <div
-          data-testid="audiobook-player-batch-progress"
-          class="inline-flex items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary)"
+        {#if transcriptSource}
+          <p class="m-0 mt-1 max-w-xs truncate text-xs text-(--color-text-muted)">
+            {transcriptSource}
+          </p>
+        {/if}
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        {#if batchProgress}
+          <div
+            data-testid="audiobook-player-batch-progress"
+            class="inline-flex items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary)"
+          >
+            <LoaderCircle size={13} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
+            <span class="tabular-nums">
+              {t('audiobook.player.transcribingBookProgress', {
+                current: Math.min(batchProgress.total, batchProgress.current + 1),
+                total: batchProgress.total,
+              })}
+            </span>
+            {#if onCancelBatchTranscription}
+              <button
+                type="button"
+                data-testid="audiobook-player-batch-cancel"
+                disabled={batchProgress.cancelled}
+                onclick={onCancelBatchTranscription}
+                class="ml-1 cursor-pointer rounded-full border border-(--audiobook-glass-border) px-2 py-0.5 text-[11px] font-medium text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+              >
+                {batchProgress.cancelled
+                  ? t('audiobook.player.cancellingTranscription')
+                  : t('audiobook.player.cancelBatchTranscription')}
+              </button>
+            {/if}
+          </div>
+        {:else if onTranscribeWholeBook}
+          <button
+            type="button"
+            data-testid="audiobook-player-transcribe-whole-book"
+            disabled={isGeneratingTranscript}
+            onclick={onTranscribeWholeBook}
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+          >
+            <Sparkles size={13} strokeWidth={2} aria-hidden="true" />
+            <span>{wholeBookLabel}</span>
+          </button>
+        {/if}
+        <label
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover)"
         >
-          <LoaderCircle size={13} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
-          <span class="tabular-nums">
-            {t('audiobook.player.transcribingBookProgress', {
-              current: Math.min(batchProgress.total, batchProgress.current + 1),
-              total: batchProgress.total,
-            })}
-          </span>
-          {#if onCancelBatchTranscription}
-            <button
-              type="button"
-              data-testid="audiobook-player-batch-cancel"
-              onclick={onCancelBatchTranscription}
-              class="ml-1 cursor-pointer rounded-full border border-(--audiobook-glass-border) px-2 py-0.5 text-[11px] font-medium text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
-            >
-              {t('audiobook.player.cancelBatchTranscription')}
-            </button>
-          {/if}
-        </div>
-      {:else if onTranscribeWholeBook && cues.length > 0}
-        <button
-          type="button"
-          data-testid="audiobook-player-transcribe-whole-book"
-          disabled={isGeneratingTranscript}
-          onclick={onTranscribeWholeBook}
-          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
-        >
-          <Sparkles size={13} strokeWidth={2} aria-hidden="true" />
-          <span>{t('audiobook.player.transcribeWholeBook')}</span>
-        </button>
-      {/if}
-      <label
-        class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover)"
-      >
-        <input
-          type="file"
-          accept=".vtt,.txt,text/vtt,text/plain"
-          class="sr-only"
-          data-testid="audiobook-player-transcript-input"
-          onchange={handleTranscriptInput}
-        />
-        <Upload size={14} strokeWidth={2} aria-hidden="true" />
-        <span>{t('audiobook.player.loadTranscript')}</span>
-      </label>
+          <input
+            type="file"
+            accept=".vtt,.srt,.txt,text/vtt,text/plain"
+            class="sr-only"
+            data-testid="audiobook-player-transcript-input"
+            onchange={handleTranscriptInput}
+          />
+          <Upload size={14} strokeWidth={2} aria-hidden="true" />
+          <span>{t('audiobook.player.importTranscript')}</span>
+        </label>
+      </div>
     </div>
-  </div>
+  {/if}
 
   {#if transcriptError}
     <p
@@ -734,11 +773,17 @@
     </p>
   {/if}
 
-  <div
-    class="flex flex-wrap items-center gap-2 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-2"
-    data-testid="audiobook-player-epub-link"
-  >
-    {#if linkedEpub}
+  {#if linkedEpub}
+    <div
+      class="flex flex-wrap items-center gap-2 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3.5 py-2.5"
+      data-testid="audiobook-player-epub-link"
+    >
+      <BookOpen
+        size={14}
+        strokeWidth={2}
+        class="shrink-0 text-(--audiobook-accent)"
+        aria-hidden="true"
+      />
       <span
         data-testid="audiobook-player-linked-epub-badge"
         class="min-w-0 flex-1 truncate text-xs font-medium text-(--color-primary)"
@@ -750,7 +795,7 @@
           type="button"
           data-testid="audiobook-player-switch-to-reading"
           onclick={onSwitchToReading}
-          class="cursor-pointer rounded-full bg-(--audiobook-accent) px-3 py-1.5 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.03] focus-visible:outline-none"
+          class="cursor-pointer rounded-full bg-(--audiobook-accent) px-3 py-1 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.03] focus-visible:outline-none"
         >
           {t('audiobook.player.switchToReading')}
         </button>
@@ -760,22 +805,13 @@
           type="button"
           data-testid="audiobook-player-unlink-epub"
           onclick={onUnlinkEpub}
-          class="cursor-pointer rounded-full border border-(--audiobook-glass-border) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+          class="cursor-pointer rounded-full border border-(--audiobook-glass-border) px-2.5 py-1 text-xs font-medium text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
         >
           {t('audiobook.player.unlinkEpub')}
         </button>
       {/if}
-    {:else if onLinkEpub}
-      <button
-        type="button"
-        data-testid="audiobook-player-link-epub"
-        onclick={() => (showEpubPicker = !showEpubPicker)}
-        class="cursor-pointer rounded-full border border-(--audiobook-glass-border) px-3 py-1.5 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
-      >
-        {t('audiobook.player.linkEpub')}
-      </button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 
   {#if showEpubPicker && !linkedEpub}
     <div
@@ -983,12 +1019,12 @@
       </div>
     {/if}
   {:else}
-    <div
-      class="rounded-(--radius-2xl) border border-dashed border-(--audiobook-glass-border) bg-(--audiobook-tile) px-5 py-6"
-      data-testid="audiobook-player-follow-along"
-    >
+    <div class="flex flex-col gap-3" data-testid="audiobook-player-follow-along">
       {#if linkedEpub}
-        <div data-testid="audiobook-player-linked-epub-panel" class="flex flex-col gap-2">
+        <div
+          data-testid="audiobook-player-linked-epub-panel"
+          class="flex flex-col gap-2 rounded-(--radius-2xl) border border-(--audiobook-glass-border) bg-(--audiobook-tile) p-5"
+        >
           <p
             class="m-0 text-xs font-semibold tracking-[0.12em] text-(--color-text-muted) uppercase"
           >
@@ -1012,76 +1048,164 @@
             >
               {epubChapterText}
             </div>
-          {:else if description && description.trim() !== ''}
-            <p class="m-0 text-sm leading-relaxed whitespace-pre-line text-(--color-secondary)">
-              {description}
-            </p>
           {/if}
         </div>
-      {:else}
-        <p class="m-0 text-xs font-semibold tracking-[0.12em] text-(--color-text-muted) uppercase">
-          {t('audiobook.player.chapterNotes')}
-        </p>
-        {#if description && description.trim() !== ''}
-          <p class="m-0 mt-2 text-sm leading-relaxed whitespace-pre-line text-(--color-secondary)">
-            {description}
-          </p>
-        {:else}
-          <p class="m-0 mt-2 text-sm text-(--color-text-muted)">
-            {t('audiobook.player.noTranscript')}
-          </p>
-          <div aria-hidden="true" class="mt-5 flex flex-col gap-2.5">
-            <span class="h-2.5 w-full rounded-full bg-(--audiobook-wave-muted)"></span>
-            <span class="h-2.5 w-11/12 rounded-full bg-(--audiobook-wave-muted)"></span>
-            <span class="h-2.5 w-4/5 rounded-full bg-(--audiobook-wave-muted)"></span>
-            <span class="h-2.5 w-2/3 rounded-full bg-(--audiobook-wave-muted)"></span>
-          </div>
-        {/if}
       {/if}
-      <p class="m-0 mt-4 text-xs text-(--color-text-muted)">
-        {t('audiobook.player.followAlongHint')}
-      </p>
 
+      <!-- Primary local transcription card (single solid-border surface) -->
       <div
-        class="mt-5 flex flex-col gap-2 border-t border-(--audiobook-glass-border) pt-4 text-left"
+        class="flex flex-col gap-4 rounded-(--radius-2xl) border border-(--audiobook-glass-border) bg-(--audiobook-tile) p-5 text-left"
       >
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="audiobook-player-generate-transcript"
-            disabled={isGeneratingTranscript || batchProgress !== null}
-            onclick={handleGenerateClick}
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--audiobook-accent) px-3.5 py-2 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.03] focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <h3 class="m-0 text-sm font-semibold text-(--color-primary)">
+              {t('audiobook.player.autoTranscriptTitle')}
+            </h3>
+            <p class="m-0 mt-1 text-xs text-(--color-text-muted)">
+              {t('audiobook.player.autoTranscriptSubtitle')}
+            </p>
+          </div>
+          {#if isDownloadingRuntime}
+            <span
+              data-testid="audiobook-player-runtime-downloading"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/6 px-2.5 py-1 text-[11px] font-medium text-(--color-secondary)"
+            >
+              <LoaderCircle size={11} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
+              {t('audiobook.player.runtimeStatusDownloading')}
+              {runtimePercent}%
+            </span>
+          {:else if isDownloadingModel}
+            <span
+              data-testid="audiobook-player-model-downloading"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/6 px-2.5 py-1 text-[11px] font-medium text-(--color-secondary)"
+            >
+              <LoaderCircle size={11} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
+              {t('audiobook.player.modelStatusDownloading')}
+            </span>
+          {:else if isReadyToTranscribe}
+            <span
+              data-testid="audiobook-player-model-ready"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300"
+            >
+              <span class="size-1.5 rounded-full bg-emerald-400" aria-hidden="true"></span>
+              {t('audiobook.player.modelAndRuntimeReady')}
+            </span>
+          {:else}
+            <span
+              class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-(--color-text-muted)"
+            >
+              {t('audiobook.player.modelNeedsDownload')}
+            </span>
+          {/if}
+        </div>
+
+        {#if isTranscribingAny}
+          <div
+            data-testid={batchProgress
+              ? 'audiobook-player-batch-progress'
+              : 'audiobook-player-single-progress'}
+            class="flex flex-col gap-2.5 rounded-2xl border border-white/10 bg-(--audiobook-glass) p-3.5"
           >
-            {#if isGeneratingTranscript}
-              <LoaderCircle size={14} strokeWidth={2.2} class="animate-spin" aria-hidden="true" />
-              {t('audiobook.player.generatingTranscript')}
-            {:else}
-              <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
-              {t('audiobook.player.generateTranscript')}
-            {/if}
-          </button>
-          {#if onTranscribeWholeBook && !batchProgress}
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex min-w-0 items-center gap-2">
+                <LoaderCircle
+                  size={15}
+                  strokeWidth={2.2}
+                  class="shrink-0 animate-spin text-(--audiobook-accent)"
+                  aria-hidden="true"
+                />
+                <div class="min-w-0">
+                  <p class="m-0 truncate text-xs font-semibold text-(--color-primary) tabular-nums">
+                    {#if batchProgress}
+                      {t('audiobook.player.transcribingBookProgress', {
+                        current: Math.min(batchProgress.total, batchProgress.current + 1),
+                        total: batchProgress.total,
+                      })}
+                    {:else}
+                      {t('audiobook.player.transcribingChapterProgress')}
+                    {/if}
+                  </p>
+                  {#if currentChapterTitle || activeModelLabel}
+                    <p class="m-0 mt-0.5 truncate text-[11px] text-(--color-text-muted)">
+                      {[currentChapterTitle, activeModelLabel].filter(Boolean).join(' · ')}
+                    </p>
+                  {/if}
+                </div>
+              </div>
+              {#if batchProgress && onCancelBatchTranscription}
+                <button
+                  type="button"
+                  data-testid="audiobook-player-batch-cancel"
+                  disabled={batchProgress.cancelled}
+                  onclick={onCancelBatchTranscription}
+                  class="shrink-0 cursor-pointer rounded-full border border-white/15 bg-white/6 px-3 py-1 text-xs font-medium text-(--color-primary) transition-colors hover:bg-white/12 focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+                >
+                  {batchProgress.cancelled
+                    ? t('audiobook.player.cancellingTranscription')
+                    : t('audiobook.player.cancelBatchTranscription')}
+                </button>
+              {:else if isGeneratingTranscript && onCancelTranscript}
+                <button
+                  type="button"
+                  data-testid="audiobook-player-single-cancel"
+                  disabled={isCancellingTranscript}
+                  onclick={onCancelTranscript}
+                  class="shrink-0 cursor-pointer rounded-full border border-white/15 bg-white/6 px-3 py-1 text-xs font-medium text-(--color-primary) transition-colors hover:bg-white/12 focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+                >
+                  {isCancellingTranscript
+                    ? t('audiobook.player.cancellingTranscription')
+                    : t('audiobook.player.cancelBatchTranscription')}
+                </button>
+              {/if}
+            </div>
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              {#if batchProgress}
+                <div
+                  class="h-full rounded-full bg-(--audiobook-accent) transition-[width] duration-300 ease-out"
+                  style={`width: ${Math.max(8, batchProgressPercent)}%;`}
+                ></div>
+              {:else}
+                <div class="h-full w-2/5 animate-pulse rounded-full bg-(--audiobook-accent)"></div>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              data-testid="audiobook-player-transcribe-whole-book"
-              disabled={isGeneratingTranscript}
-              onclick={onTranscribeWholeBook}
-              class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3.5 py-2 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none disabled:cursor-wait disabled:opacity-60"
+              data-testid="audiobook-player-generate-transcript"
+              onclick={handleGenerateClick}
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--audiobook-accent) px-4 py-2 text-xs font-semibold text-(--audiobook-accent-ink) transition-transform hover:scale-[1.02] focus-visible:outline-none"
             >
               <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
-              {t('audiobook.player.transcribeWholeBook')}
+              {t('audiobook.player.transcribeThisChapter')}
             </button>
-          {/if}
-          {#if transcriptionModels.length > 0 && onSelectTranscriptionModel}
+            {#if onTranscribeWholeBook}
+              <button
+                type="button"
+                data-testid="audiobook-player-transcribe-whole-book"
+                onclick={onTranscribeWholeBook}
+                class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3.5 py-2 text-xs font-medium text-(--color-primary) transition-colors hover:bg-(--audiobook-tile-hover) focus-visible:outline-none"
+              >
+                <Sparkles size={13} strokeWidth={2} aria-hidden="true" />
+                {wholeBookLabel}
+              </button>
+            {/if}
+          </div>
+        {/if}
+
+        {#if transcriptionModels.length > 0 && onSelectTranscriptionModel}
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-3"
+          >
             <select
               aria-label={t('audiobook.player.selectTranscriptionModel')}
               data-testid="audiobook-player-transcription-model-select"
               value={activeModelId ?? transcriptionModels[0]?.id ?? ''}
-              disabled={isGeneratingTranscript || batchProgress !== null}
+              disabled={isTranscribingAny}
               onchange={(event) =>
                 onSelectTranscriptionModel((event.currentTarget as HTMLSelectElement).value)}
-              class="cursor-pointer rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-2.5 py-1.5 text-xs text-(--color-primary) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              class="max-w-full cursor-pointer rounded-xl border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3 py-1.5 text-xs text-(--color-primary) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             >
               {#each transcriptionModels as model (model.id)}
                 <option value={model.id}>
@@ -1089,43 +1213,12 @@
                 </option>
               {/each}
             </select>
-          {:else if activeModelLabel}
-            <span class="text-micro text-(--color-text-muted)">
-              {t('audiobook.player.activeTranscriptionModel', { model: activeModelLabel })}
-            </span>
-          {/if}
-          {#if isDownloadingRuntime}
-            <span
-              data-testid="audiobook-player-runtime-downloading"
-              class="text-micro font-medium text-(--color-text-muted)"
-            >
-              {t('audiobook.player.runtimeStatusDownloading')}
-              {runtimePercent}%
-            </span>
-          {:else if runtimeReady}
-            <span
-              data-testid="audiobook-player-runtime-ready"
-              class="text-micro font-medium text-(--color-success)"
-            >
-              {t('audiobook.player.runtimeStatusReady')}
-            </span>
-          {/if}
-          {#if activeModelInstalled}
-            <span
-              data-testid="audiobook-player-model-ready"
-              class="text-micro font-medium text-(--color-success)"
-            >
-              {t('audiobook.player.modelStatusReady')}
-            </span>
-          {:else if isDownloadingModel}
-            <span
-              data-testid="audiobook-player-model-downloading"
-              class="text-micro font-medium text-(--color-text-muted)"
-            >
-              {t('audiobook.player.modelStatusDownloading')}
-            </span>
-          {/if}
-        </div>
+          </div>
+        {:else if activeModelLabel}
+          <p class="m-0 text-[11px] text-(--color-text-muted)">
+            {t('audiobook.player.activeTranscriptionModel', { model: activeModelLabel })}
+          </p>
+        {/if}
 
         {#if showModelGuide && !activeModelInstalled}
           <div
@@ -1153,13 +1246,76 @@
           <p
             role="alert"
             data-testid="audiobook-player-transcription-error"
-            class="m-0 rounded-xl border border-(--color-danger)/30 bg-(--audiobook-tile) px-3 py-2 text-xs text-(--color-danger)"
+            class="m-0 rounded-xl border border-(--color-danger)/30 bg-(--audiobook-glass) px-3 py-2 text-xs text-(--color-danger)"
           >
             {t('audiobook.player.transcriptionFailed')}
             {transcriptionError}
           </p>
         {/if}
       </div>
+
+      <!-- Compact alternative actions row (Link EPUB + Import .vtt/.srt) -->
+      <div class="grid grid-cols-2 gap-2" data-testid="audiobook-player-epub-link">
+        {#if !linkedEpub && onLinkEpub}
+          <button
+            type="button"
+            data-testid="audiobook-player-link-epub"
+            onclick={() => (showEpubPicker = !showEpubPicker)}
+            class="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-2 text-xs font-medium text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) focus-visible:outline-none"
+          >
+            <BookOpen size={14} strokeWidth={1.9} aria-hidden="true" />
+            <span>{t('audiobook.player.linkEpub')}</span>
+          </button>
+        {/if}
+        <label
+          class="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-(--audiobook-glass-border) bg-(--audiobook-tile) px-3 py-2 text-xs font-medium text-(--color-secondary) transition-colors hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary) {linkedEpub ||
+          !onLinkEpub
+            ? 'col-span-2'
+            : ''}"
+        >
+          <input
+            type="file"
+            accept=".vtt,.srt,.txt,text/vtt,text/plain"
+            class="sr-only"
+            data-testid="audiobook-player-transcript-input"
+            onchange={handleTranscriptInput}
+          />
+          <Upload size={14} strokeWidth={1.9} aria-hidden="true" />
+          <span>{t('audiobook.player.importTranscript')}</span>
+        </label>
+      </div>
+
+      <!-- Chapter notes (collapsible if real text) or discrete footer source link if URL-only -->
+      {#if hasRealNotes}
+        <details
+          data-testid="audiobook-player-chapter-notes"
+          class="rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-tile)/60 px-4 py-3 text-left"
+        >
+          <summary
+            class="cursor-pointer list-none text-xs font-semibold tracking-[0.08em] text-(--color-text-muted) uppercase select-none hover:text-(--color-primary)"
+          >
+            {t('audiobook.player.chapterNotes')}
+          </summary>
+          <p
+            class="m-0 mt-2.5 text-xs leading-relaxed whitespace-pre-line text-(--color-secondary)"
+          >
+            {trimmedDescription}
+          </p>
+        </details>
+      {:else if urlOnlyDescription}
+        <div class="flex justify-center pt-1">
+          <a
+            href={urlOnlyDescription.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="audiobook-player-source-link"
+            class="inline-flex items-center gap-1 text-xs text-(--color-text-muted) transition-colors hover:text-(--color-primary)"
+          >
+            <span>{t('audiobook.player.sourceLink', { host: urlOnlyDescription.host })}</span>
+            <ExternalLink size={11} strokeWidth={2} aria-hidden="true" />
+          </a>
+        </div>
+      {/if}
     </div>
   {/if}
 

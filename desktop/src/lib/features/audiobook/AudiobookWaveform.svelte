@@ -116,9 +116,9 @@
   });
 </script>
 
-<div class="flex w-full flex-col gap-2.5" data-testid="audiobook-player-waveform-section">
+<div class="flex w-full flex-col gap-2" data-testid="audiobook-player-waveform-section">
   <div
-    class="flex h-14 items-center justify-between gap-1 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3.5 py-2.5 backdrop-blur-xl"
+    class="flex h-14 items-center justify-between gap-1 bg-transparent px-1 py-1"
     data-testid="audiobook-player-waveform"
     data-visualizer-mode={visualizerMode}
     aria-hidden="true"
@@ -126,10 +126,12 @@
     {#each barHeights as height, index (index)}
       {@const active = index < activeBars}
       <span
-        class="min-w-1 flex-1 origin-center rounded-full transition-[height,background-color] duration-100 ease-out {active
-          ? 'bg-(--audiobook-accent)'
-          : 'bg-(--audiobook-wave-muted)'}"
-        style={`height: ${height}%;`}
+        class="w-1 max-w-1 flex-1 origin-center rounded-full transition-[height,opacity,background] duration-100 ease-out {active
+          ? 'opacity-100'
+          : 'bg-(--audiobook-wave-muted) opacity-70'}"
+        style={active
+          ? `height: ${height}%; background: linear-gradient(to top, var(--audiobook-accent), color-mix(in srgb, var(--audiobook-accent) 68%, #fde68a));`
+          : `height: ${height}%;`}
         data-wave-active={active ? 'true' : 'false'}
       ></span>
     {/each}

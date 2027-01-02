@@ -40,6 +40,10 @@ export async function transcribeAudiobookChapter(
   });
 }
 
+export async function cancelAudiobookTranscription(): Promise<boolean> {
+  return invoke<boolean>('cancel_audiobook_transcription');
+}
+
 export async function saveAudiobookTranscript(input: {
   bookId: string;
   trackIndex: number;

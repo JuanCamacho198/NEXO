@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -48,6 +47,7 @@ import com.nexo.data.audiobook.TranscriptionModelStatus
 import com.nexo.data.audiobook.TranscriptionModels
 import com.nexo.presentation.feature.audiobook.TranscriptionPreferences
 import com.nexo.presentation.feature.audiobook.transcriptionEngineForModel
+import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.theme.nexoColors
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -362,10 +362,11 @@ fun SyncedTranscriptsSection() {
                                 modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                LinearProgressIndicator(
-                                    progress = { progress },
+                                NexoProgressBar(
+                                    progress = progress,
+                                    showPercentage = false,
                                     modifier = Modifier.fillMaxWidth(),
-                                    color = colors.accentOrange,
+                                    indicatorColor = colors.accentOrange,
                                     trackColor = colors.borderSubtle,
                                 )
                                 Row(
@@ -510,10 +511,11 @@ private fun PluginInstallCard(
             }
 
             is AsrPluginInstallState.Downloading -> {
-                LinearProgressIndicator(
-                    progress = { state.fraction },
+                NexoProgressBar(
+                    progress = state.fraction,
+                    showPercentage = false,
                     modifier = Modifier.fillMaxWidth(),
-                    color = colors.accentOrange,
+                    indicatorColor = colors.accentOrange,
                     trackColor = colors.borderSubtle,
                 )
                 Row(

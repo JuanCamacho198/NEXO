@@ -156,16 +156,19 @@ class DownloadAndImportBookUseCaseTest {
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
             val repo = mockk<LibraryRepository>()
+            val expectedOwned = importedBook().copy(sourceItemId = "gutendex:1342")
             // Title/author differ from the library copy: only the item id proves ownership.
             coEvery { repo.findBookByTitleAndAuthor(any(), any(), any()) } returns null
-            coEvery { repo.findOwned(any()) } returns importedBook().copy(sourceItemId = "gutendex:1342")
+            coEvery { repo.findOwned(any()) } returns expectedOwned
             val downloader = FakeDownloader()
             val importUseCase = mockk<ImportEpubBookUseCase>()
             val tempDir = tempFolder.newFolder("catalog")
 
             val states = useCase(downloader, importUseCase, repo, tempDir, dispatcher)(TEST_USER_ID, catalogBook()).toList()
 
-            assertTrue(states.last() is DownloadImportState.Duplicate)
+            val duplicate = states.last() as? DownloadImportState.Duplicate
+            assertTrue(duplicate != null)
+            assertEquals(expectedOwned, duplicate?.existing)
             assertTrue(states.none { it is DownloadImportState.Failure })
             assertEquals(0, downloader.invocations)
             coVerify(exactly = 0) { importUseCase.invoke(any(), any(), any()) }

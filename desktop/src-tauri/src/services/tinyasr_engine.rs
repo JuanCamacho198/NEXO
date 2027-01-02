@@ -4,6 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -105,6 +106,7 @@ pub enum TinyAsrErrorKind {
     AudioDecode,
     RuntimeFailed,
     OutputMissing,
+    Cancelled,
     Io,
 }
 
@@ -754,6 +756,16 @@ pub fn tinyasr_words_to_vtt(words: &[tinyasr::Word], duration_ms: i64) -> Option
     Some(out)
 }
 
+fn check_cancelled(cancel: &AtomicBool) -> Result<(), TinyAsrError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(TinyAsrError::new(
+            TinyAsrErrorKind::Cancelled,
+            "Audiobook transcription cancelled",
+        ));
+    }
+    Ok(())
+}
+
 /// Runs streaming TinyASR transcription on `audio_path` using models stored in `model_dir`.
 pub fn transcribe_audio_file(
     model_dir: &Path,
@@ -761,6 +773,26 @@ pub fn transcribe_audio_file(
     requested_language: Option<&str>,
     duration_ms: i64,
 ) -> Result<String, TinyAsrError> {
+    let never = AtomicBool::new(false);
+    transcribe_audio_file_cancellable(
+        model_dir,
+        audio_path,
+        requested_language,
+        duration_ms,
+        &never,
+    )
+}
+
+/// Runs streaming TinyASR transcription on `audio_path`, checking `cancel` between
+/// decoding and inference chunks so callers can abort cleanly.
+pub fn transcribe_audio_file_cancellable(
+    model_dir: &Path,
+    audio_path: &Path,
+    requested_language: Option<&str>,
+    duration_ms: i64,
+    cancel: &AtomicBool,
+) -> Result<String, TinyAsrError> {
+    check_cancelled(cancel)?;
     let asr_path = model_dir.join(TINYASR_ASR_FILENAME);
     let vad_path = model_dir.join(TINYASR_VAD_FILENAME);
     if !asr_path.is_file() || !vad_path.is_file() {
@@ -776,6 +808,7 @@ pub fn transcribe_audio_file(
             format!("Failed to load TinyASR models: {err}"),
         )
     })?;
+    check_cancelled(cancel)?;
 
     let para_path = model_dir.join(TINYASR_PARA_FILENAME);
     if para_path.is_file() {
@@ -793,16 +826,19 @@ pub fn transcribe_audio_file(
         Some(explicit) => explicit,
         None => {
             while probe_audio.len() < LID_PROBE_MAX_SAMPLES {
+                check_cancelled(cancel)?;
                 if !decoder.next_16k_chunk(&mut probe_audio)? {
                     break;
                 }
             }
+            check_cancelled(cancel)?;
             let lid_path = model_dir.join(TINYASR_LID_FILENAME);
             detect_language_with_tinylid(&lid_path, &vad_path, &probe_audio, &supported_langs)
                 .unwrap_or_else(|| fallback_language(&supported_langs))
         }
     };
 
+    check_cancelled(cancel)?;
     let mut transcription = tinyasr::Transcription::new(&models, &lang, tinyasr::DEFAULT_BEAM)
         .map_err(|err| {
             TinyAsrError::new(
@@ -815,6 +851,7 @@ pub fn transcribe_audio_file(
 
     if !probe_audio.is_empty() {
         for chunk in probe_audio.chunks(TRANSCRIBE_PUSH_CHUNK_SAMPLES) {
+            check_cancelled(cancel)?;
             transcription.push(chunk);
             for piece in transcription.by_ref() {
                 all_words.extend(piece);
@@ -825,6 +862,7 @@ pub fn transcribe_audio_file(
 
     let mut chunk_buf: Vec<f32> = Vec::with_capacity(TRANSCRIBE_PUSH_CHUNK_SAMPLES * 2);
     while decoder.next_16k_chunk(&mut chunk_buf)? {
+        check_cancelled(cancel)?;
         if chunk_buf.len() >= TRANSCRIBE_PUSH_CHUNK_SAMPLES {
             transcription.push(&chunk_buf);
             chunk_buf.clear();
@@ -833,12 +871,14 @@ pub fn transcribe_audio_file(
             }
         }
     }
+    check_cancelled(cancel)?;
     if !chunk_buf.is_empty() {
         transcription.push(&chunk_buf);
         chunk_buf.clear();
     }
     transcription.finish();
     for piece in &mut transcription {
+        check_cancelled(cancel)?;
         all_words.extend(piece);
     }
 
@@ -1017,6 +1057,17 @@ mod tests {
         assert_eq!(written, payload.len() as u64);
         assert_eq!(fs::read(&dest_path).unwrap(), payload);
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn transcribe_audio_file_cancellable_aborts_when_flag_is_set() {
+        let root = temp_dir("cancel");
+        let audio = root.join("chapter.wav");
+        let cancel = AtomicBool::new(true);
+        let err = transcribe_audio_file_cancellable(&root, &audio, Some("es"), 1_000, &cancel)
+            .unwrap_err();
+        assert_eq!(err.kind, TinyAsrErrorKind::Cancelled);
         let _ = fs::remove_dir_all(root);
     }
 

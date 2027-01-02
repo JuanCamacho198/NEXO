@@ -433,6 +433,7 @@
     <string name="home_close_search">Close search</string>
     <string name="home_continuar">Continue</string>
     <!-- Home -->
+    <string name="home_continue_listening">Continue listening</string>
     <string name="home_continue_reading">Continue reading</string>
     <string name="home_genre_adventure">Adventure</string>
     <string name="home_genre_classics">Classics</string>

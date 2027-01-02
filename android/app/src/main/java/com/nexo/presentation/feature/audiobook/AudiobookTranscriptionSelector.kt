@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -45,6 +44,7 @@ import com.nexo.data.audiobook.TranscriptionDownloadState
 import com.nexo.data.audiobook.TranscriptionModelStatus
 import com.nexo.data.audiobook.TranscriptionModels
 import com.nexo.presentation.screen.settings.TranscriptionSettingsEntryPoint
+import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.theme.nexoColors
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.Job
@@ -297,10 +297,11 @@ internal fun AudiobookTranscriptionModelSelector(
                 if (pluginInstalled) {
                     when {
                         isDownloading -> {
-                            LinearProgressIndicator(
-                                progress = { downloadProgress },
+                            NexoProgressBar(
+                                progress = downloadProgress,
+                                showPercentage = false,
                                 modifier = Modifier.fillMaxWidth(),
-                                color = colors.accentOrange,
+                                indicatorColor = colors.accentOrange,
                                 trackColor = colors.borderSubtle,
                             )
                             Row(
@@ -450,10 +451,11 @@ private fun PluginInstallAction(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                LinearProgressIndicator(
-                    progress = { state.fraction },
+                NexoProgressBar(
+                    progress = state.fraction,
+                    showPercentage = false,
                     modifier = Modifier.fillMaxWidth(),
-                    color = colors.accentOrange,
+                    indicatorColor = colors.accentOrange,
                     trackColor = colors.borderSubtle,
                 )
                 Row(

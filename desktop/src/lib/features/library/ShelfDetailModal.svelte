@@ -9,6 +9,7 @@
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import { revealItemInDir } from '@tauri-apps/plugin-opener';
   import { getWebArticleSourceUrl, openOriginalSourceUrl } from '$lib/shared/books/webArticleMeta';
+  import { isAudiobookBook } from '$lib/shared/books/audiobookFormat';
   import { invoke } from '$lib/shared/api/invokeWrapper';
   import BookSynopsis from '$lib/shared/ui/books/BookSynopsis.svelte';
   import CoverLightboxModal from '$lib/shared/ui/books/CoverLightboxModal.svelte';
@@ -238,9 +239,13 @@
               open = false;
               void onStartReading(shelfDetail);
             }}
-            >{progressPct > 0
-              ? t('shelf.continueReading' as MessageKey)
-              : t('shelf.startReading' as MessageKey)}</Button
+            >{isAudiobookBook(shelfDetail)
+              ? progressPct > 0
+                ? t('shelf.continueListening' as MessageKey)
+                : t('shelf.startListening' as MessageKey)
+              : progressPct > 0
+                ? t('shelf.continueReading' as MessageKey)
+                : t('shelf.startReading' as MessageKey)}</Button
           >
         </section>
         <div class="flex flex-wrap items-center justify-center gap-2">

@@ -588,9 +588,17 @@ class DiscoverViewModel(
         beginSearch(page = page, append = true)
     }
 
-    /** Changes the in-memory source filter applied to the results grid. */
+    /**
+     * Changes the active source filter. While a keyword search is active, re-runs
+     * the search scoped to the chosen source via [CatalogProvider.searchSource]
+     * (or back to the composite search when returning to [DiscoverSourceFilter.AllSources]).
+     */
     fun setSourceFilter(filter: DiscoverSourceFilter) {
+        if (_uiState.value.sourceFilter == filter) return
         _uiState.update { it.copy(sourceFilter = filter) }
+        if (_uiState.value.query.isNotBlank()) {
+            beginSearch(page = 1, append = false)
+        }
     }
 
     /**
@@ -634,7 +642,15 @@ class DiscoverViewModel(
      */
     fun setMediaTypeFilter(mediaType: DiscoverMediaTypeFilter) {
         if (_uiState.value.filters.mediaType == mediaType) return
-        _uiState.update { it.copy(filters = it.filters.copy(mediaType = mediaType)) }
+        _uiState.update {
+            val nextFormat =
+                if (mediaType == DiscoverMediaTypeFilter.AUDIOBOOKS) {
+                    DiscoverFormatFilter.ALL
+                } else {
+                    it.filters.format
+                }
+            it.copy(filters = it.filters.copy(mediaType = mediaType, format = nextFormat))
+        }
         if (_uiState.value.query.isBlank()) {
             refreshRails()
         }
@@ -655,6 +671,7 @@ class DiscoverViewModel(
         val languageChanged = current.filters.language != DiscoverLanguageFilter.ALL
         val sortChanged = current.filters.sort != DiscoverSortOrder.RELEVANCE
         val mediaTypeChanged = current.filters.mediaType != DiscoverMediaTypeFilter.ALL
+        val sourceChanged = current.sourceFilter != DiscoverSourceFilter.AllSources
         if (languageChanged) {
             onLanguagePreferenceChange(DiscoverLanguageFilter.ALL)
         }
@@ -665,7 +682,7 @@ class DiscoverViewModel(
             )
         }
         if (current.query.isNotBlank()) {
-            if (languageChanged || sortChanged) {
+            if (languageChanged || sortChanged || sourceChanged) {
                 beginSearch(page = 1, append = false)
             }
         } else if (languageChanged || mediaTypeChanged) {
@@ -1383,13 +1400,26 @@ class DiscoverViewModel(
                 }
                 try {
                     val stateNow = _uiState.value
+                    val language = stateNow.filters.language.iso639_1
+                    val sort = stateNow.filters.sort
                     val result =
-                        catalogProvider.search(
-                            query = stateNow.query,
-                            page = page,
-                            language = stateNow.filters.language.iso639_1,
-                            sort = stateNow.filters.sort,
-                        )
+                        when (val filter = stateNow.sourceFilter) {
+                            DiscoverSourceFilter.AllSources ->
+                                catalogProvider.search(
+                                    query = stateNow.query,
+                                    page = page,
+                                    language = language,
+                                    sort = sort,
+                                )
+                            is DiscoverSourceFilter.Source ->
+                                searchForSourceFilter(
+                                    sourceId = filter.sourceId,
+                                    query = stateNow.query,
+                                    page = page,
+                                    language = language,
+                                    sort = sort,
+                                )
+                        }
                     _uiState.update { state ->
                         if (append) {
                             val merged = deduplicateCatalogBooksByTitle(state.books + result.results)
@@ -1427,6 +1457,53 @@ class DiscoverViewModel(
                     }
                 }
             }
+    }
+
+    private suspend fun searchForSourceFilter(
+        sourceId: String,
+        query: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult {
+        if (sourceId != BUILTIN_INTERNET_ARCHIVE) {
+            return catalogProvider.searchSource(
+                sourceId = sourceId,
+                query = query,
+                page = page,
+                language = language,
+                sort = sort,
+            )
+        }
+        return coroutineScope {
+            val ebooksDeferred =
+                async {
+                    catalogProvider.searchSource(
+                        sourceId = BUILTIN_INTERNET_ARCHIVE_EBOOKS,
+                        query = query,
+                        page = page,
+                        language = language,
+                        sort = sort,
+                    )
+                }
+            val audioDeferred =
+                async {
+                    catalogProvider.searchSource(
+                        sourceId = BUILTIN_INTERNET_ARCHIVE,
+                        query = query,
+                        page = page,
+                        language = language,
+                        sort = sort,
+                    )
+                }
+            val ebooks = ebooksDeferred.await()
+            val audio = audioDeferred.await()
+            PagedResult(
+                results = ebooks.results + audio.results,
+                nexoPage = ebooks.nexoPage ?: audio.nexoPage,
+                totalCount = ebooks.totalCount + audio.totalCount,
+            )
+        }
     }
 
     private fun cancelInFlightSearch() {

@@ -1,5 +1,8 @@
 <script lang="ts">
   import ArrowLeft from 'lucide-svelte/icons/arrow-left';
+  import Columns2 from 'lucide-svelte/icons/columns-2';
+  import Headphones from 'lucide-svelte/icons/headphones';
+  import Maximize2 from 'lucide-svelte/icons/maximize-2';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
 
   type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -56,12 +59,19 @@
           aria-pressed={layoutMode === option.value}
           data-testid={`audiobook-player-layout-${option.value}`}
           onclick={() => onSelectLayout(option.value)}
-          class="cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none {layoutMode ===
+          class="inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-150 focus-visible:outline-none {layoutMode ===
           option.value
-            ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink) shadow-sm'
-            : 'text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
+            ? 'border-white/15 bg-white/12 text-(--color-primary) shadow-xs'
+            : 'border-transparent text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
         >
-          {t(option.labelKey)}
+          {#if option.value === 'audio'}
+            <Headphones size={13} strokeWidth={2} aria-hidden="true" />
+          {:else if option.value === 'split'}
+            <Columns2 size={13} strokeWidth={2} aria-hidden="true" />
+          {:else}
+            <Maximize2 size={13} strokeWidth={2} aria-hidden="true" />
+          {/if}
+          <span>{t(option.labelKey)}</span>
         </button>
       {/each}
     </div>

@@ -55,6 +55,7 @@ class DiscoverSectionViewModelTest {
         val searchSourceCalls = mutableListOf<Triple<String, String, Int>>()
         val topicCalls = mutableListOf<Pair<String, Int>>()
         val topicLangCalls = mutableListOf<Triple<String, Int, String?>>()
+        val topicSortCalls = mutableListOf<Pair<String, DiscoverSortOrder>>()
 
         override suspend fun search(
             query: String,
@@ -76,6 +77,16 @@ class DiscoverSectionViewModelTest {
         ): PagedResult {
             topicLangCalls.add(Triple(term, page, language))
             return topic(term, page)
+        }
+
+        override suspend fun topic(
+            term: String,
+            page: Int,
+            language: String?,
+            sort: DiscoverSortOrder,
+        ): PagedResult {
+            topicSortCalls.add(term to sort)
+            return topic(term, page, language)
         }
 
         override fun supportsTopic(): Boolean = true
@@ -540,5 +551,52 @@ class DiscoverSectionViewModelTest {
             vm.startAudiobookDownload()
             assertTrue(vm.uiState.value.audiobookDownload is AudiobookDownloadState.Success)
             assertEquals(localBook, vm.uiState.value.ownedAudiobook)
+        }
+
+    @Test
+    fun topicSectionPropagatesSortOrderToCatalogProvider() =
+        runTest {
+            val provider =
+                FakeSectionProvider(
+                    firstPage =
+                        PagedResult(
+                            results =
+                                listOf(
+                                    CatalogBook(
+                                        id = "gutendex:1",
+                                        provider = BUILTIN_GUTENDEX,
+                                        title = "Aventura",
+                                        authors = listOf("Autor"),
+                                        coverUrl = null,
+                                        languages = listOf("es"),
+                                        subjects = listOf("Adventure"),
+                                        downloadUrl = "https://example.org/1.epub",
+                                    ),
+                                ),
+                            nexoPage = null,
+                            totalCount = 1,
+                        ),
+                )
+            val vm =
+                DiscoverSectionViewModel(
+                    catalogProvider = provider,
+                    sectionTitle = "Aventura",
+                    sort = null,
+                    sourceId = null,
+                    topicTerm = "adventure",
+                    initialLanguage = DiscoverLanguageFilter.ES,
+                )
+
+            assertEquals(listOf("adventure" to DiscoverSortOrder.RELEVANCE), provider.topicSortCalls)
+
+            vm.setSortOrder(DiscoverSortOrder.NEWEST)
+
+            assertEquals(
+                listOf(
+                    "adventure" to DiscoverSortOrder.RELEVANCE,
+                    "adventure" to DiscoverSortOrder.NEWEST,
+                ),
+                provider.topicSortCalls,
+            )
         }
 }

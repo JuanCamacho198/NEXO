@@ -59,6 +59,7 @@ fun ReadAccessSheet(
     onAllowConsent: () -> Unit = {},
     onDenyConsent: () -> Unit = {},
     onDismiss: () -> Unit,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -80,6 +81,13 @@ fun ReadAccessSheet(
                 onDenyConsent = onDenyConsent,
                 onOpenMagnet = torrentActions.onOpenMagnet,
                 onCopyMagnet = torrentActions.onCopyMagnet,
+                onGoToLibrary =
+                    onGoToLibrary?.let { goToLibrary ->
+                        {
+                            onDismiss()
+                            goToLibrary()
+                        }
+                    },
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             )
             SnackbarHost(
@@ -107,6 +115,7 @@ fun ReadAccessScreen(
     onDenyConsent: () -> Unit = {},
     onBack: () -> Unit,
     backContentDescription: String = "",
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val torrentActions = rememberTorrentActionController(snackbarHostState)
@@ -136,6 +145,7 @@ fun ReadAccessScreen(
             onDenyConsent = onDenyConsent,
             onOpenMagnet = torrentActions.onOpenMagnet,
             onCopyMagnet = torrentActions.onCopyMagnet,
+            onGoToLibrary = onGoToLibrary,
             modifier =
                 Modifier
                     .padding(padding)
@@ -156,6 +166,7 @@ internal fun ReadAccessContent(
     onDenyConsent: () -> Unit = {},
     onOpenMagnet: ((String) -> Unit)? = null,
     onCopyMagnet: ((String) -> Unit)? = null,
+    onGoToLibrary: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -188,6 +199,7 @@ internal fun ReadAccessContent(
                     onCancelDownload = onCancelDownload,
                     onOpenMagnet = onOpenMagnet,
                     onCopyMagnet = onCopyMagnet,
+                    onGoToLibrary = onGoToLibrary,
                 )
             AccessResolverState.Empty ->
                 ReadAccessMessage(
@@ -238,6 +250,7 @@ private fun ReadAccessLoaded(
     onCancelDownload: () -> Unit,
     onOpenMagnet: ((String) -> Unit)? = null,
     onCopyMagnet: ((String) -> Unit)? = null,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val uriHandler = LocalUriHandler.current
     if (access.canDownloadInApp) {
@@ -245,6 +258,7 @@ private fun ReadAccessLoaded(
             download = download,
             onDownloadInApp = onDownloadInApp,
             onCancelDownload = onCancelDownload,
+            onGoToLibrary = onGoToLibrary,
         )
         NexoDivider()
     }
@@ -262,6 +276,7 @@ private fun ReadAccessDownloadCta(
     download: DownloadImportState,
     onDownloadInApp: () -> Unit,
     onCancelDownload: () -> Unit,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     when (download) {
@@ -282,9 +297,16 @@ private fun ReadAccessDownloadCta(
         }
         is DownloadImportState.Success ->
             NexoButton(
-                text = stringResource(R.string.discover_imported),
-                onClick = { },
-                enabled = false,
+                text =
+                    stringResource(
+                        if (onGoToLibrary != null) {
+                            R.string.discover_go_to_shelf
+                        } else {
+                            R.string.discover_imported
+                        },
+                    ),
+                onClick = { onGoToLibrary?.invoke() },
+                enabled = onGoToLibrary != null,
                 modifier = Modifier.fillMaxWidth(),
             )
         is DownloadImportState.Duplicate ->

@@ -101,13 +101,11 @@ private const val TAG = "CoverThumbnail"
 /**
  * Reports a Coil load failure at the severity it actually deserves.
  *
- * A book with no cover is a normal state, not a failure: `coverPath` being null
- * or blank collapses the request data to `null`, which Coil resolves through
- * `.error(UiR.drawable.cover_error)` and reports as
- * [AsyncImagePainter.State.Error]. Logging that at ERROR flooded Sentry with
- * fake crashes (NEXO-ANDROID-H, 543 events), so the absent-cover case stays at
- * WARN — visible in Logcat and the in-app log, but never a Sentry error event.
- * Only a real path that fails to decode is an ERROR.
+ * A missing or unresolvable cover (null/blank path, 404/network failure, or
+ * deleted/corrupt cache file) is gracefully handled by Coil's visual fallback
+ * (`cover_error`), so it is logged at WARN (or expected for remote network
+ * failures) — visible in Logcat and the in-app log, never flooding Sentry with
+ * error events (NEXO-ANDROID-H, NEXO-ANDROID-1X).
  */
 internal fun reportCoverLoadFailure(
     coverPath: String?,
@@ -122,7 +120,7 @@ internal fun reportCoverLoadFailure(
     } else if (isRemoteCover(coverPath) && cause.isExpectedNetworkFailure()) {
         DebugLog.expected(TAG, "CoverThumbnail: remote cover unavailable for $coverPath (${cause?.javaClass?.simpleName})")
     } else {
-        DebugLog.error(TAG, "CoverThumbnail: cover load failed for $coverPath")
+        DebugLog.warn(TAG, "CoverThumbnail: cover load failed for $coverPath (${cause?.javaClass?.simpleName ?: "unknown"})")
     }
 }
 

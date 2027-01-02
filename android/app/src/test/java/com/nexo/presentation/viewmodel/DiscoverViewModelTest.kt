@@ -2028,6 +2028,10 @@ class DiscoverViewModelTest {
             page: Int,
         ): PagedResult {
             searchSourceCalls.add(sourceId to query)
+            if (query.isNotBlank() && searchResults.isNotEmpty()) {
+                val matching = searchResults.filter { it.provider == sourceId }
+                return PagedResult(matching, null, matching.size)
+            }
             return sourceResult(sourceId)
         }
     }
@@ -2109,7 +2113,7 @@ class DiscoverViewModelTest {
         }
 
     @Test
-    fun sourceFilterNarrowsMergedBooksInMemory() =
+    fun sourceFilterQueriesSearchSourceWhenQueryIsNotBlank() =
         runTest {
             val provider =
                 FakeSourceCatalogProvider().apply {
@@ -2126,6 +2130,7 @@ class DiscoverViewModelTest {
             assertEquals(2, vm.uiState.value.visibleBooks.size)
 
             vm.setSourceFilter(DiscoverSourceFilter.Source(addonSourceId))
+            advanceUntilIdle()
 
             assertEquals(1, vm.uiState.value.visibleBooks.size)
             assertEquals(
@@ -2134,8 +2139,11 @@ class DiscoverViewModelTest {
                     .single()
                     .provider,
             )
-            // The merged list is preserved; only the derived view narrows.
-            assertEquals(2, vm.uiState.value.books.size)
+            assertTrue(
+                provider.searchSourceCalls.any { (sourceId, query) ->
+                    sourceId == addonSourceId && query == "pride"
+                },
+            )
         }
 
     @Test
@@ -3453,6 +3461,39 @@ class DiscoverViewModelTest {
 
             vm.clearFilters()
             assertEquals(0, vm.uiState.value.panelFilterCount)
+        }
+
+    @Test
+    fun setMediaTypeFilterToAudiobooks_resetsEbookFormatFilterSoAudiobooksStayVisible() =
+        runTest {
+            val audio = audiobookCatalogBook().copy(id = "librivox:1", title = "El Quijote Audio")
+            val epub =
+                FakeCatalogProvider.book("gutendex:1", "El Quijote").copy(
+                    downloadOptions = listOf(CatalogDownloadOption("epub", "EPUB", "https://example.org/1.epub")),
+                )
+            val provider =
+                FakeSourceCatalogProvider().apply {
+                    searchResults = listOf(epub, audio)
+                }
+            val vm = DiscoverViewModel(provider)
+            vm.onQueryChange("quijote")
+            vm.searchFirstPage()
+            advanceUntilIdle()
+
+            vm.setFormatFilter(DiscoverFormatFilter.EPUB)
+            assertEquals(
+                listOf("gutendex:1"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
+
+            vm.setMediaTypeFilter(DiscoverMediaTypeFilter.AUDIOBOOKS)
+            assertEquals(DiscoverFormatFilter.ALL, vm.uiState.value.filters.format)
+            assertEquals(
+                listOf("librivox:1"),
+                vm.uiState.value.visibleBooks
+                    .map { it.id },
+            )
         }
 
     private companion object {

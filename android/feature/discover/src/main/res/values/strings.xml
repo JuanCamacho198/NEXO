@@ -56,6 +56,7 @@
     <string name="discover_format_selector_label">FORMAT</string>
     <string name="discover_format_txt">TXT</string>
     <string name="discover_idle_source_empty">Nothing featured from %1$s. Pick another source to see the shelves.</string>
+    <string name="discover_go_to_shelf">Go to shelf</string>
     <string name="discover_imported">Already on your shelf</string>
     <string name="discover_import_failed">The book couldn\'t be added to your shelf. The file may be damaged.</string>
     <string name="discover_import_unsupported">This file format isn\'t supported. Supported formats: EPUB, PDF, TXT, MD, HTML, MP3, M4B.</string>

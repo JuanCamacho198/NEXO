@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -40,6 +39,7 @@ import com.nexo.feature.settings.R
 import com.nexo.presentation.viewmodel.UpdateViewModel
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
+import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.theme.nexoColors
 import java.util.Locale
 
@@ -271,9 +271,13 @@ private fun DownloadProgressRow(
     val downloaded = megabytes(downloadedBytes)
     Column {
         if (percent == null) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            NexoProgressBar(modifier = Modifier.fillMaxWidth())
         } else {
-            LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+            NexoProgressBar(
+                progress = percent / 100f,
+                showPercentage = false,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(

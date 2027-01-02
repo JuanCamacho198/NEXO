@@ -1,5 +1,6 @@
 import { stat } from '@tauri-apps/plugin-fs';
 import {
+  cancelAudiobookTranscription,
   saveAudiobookTranscript,
   transcribeAudiobookChapter,
 } from '$lib/shared/api/audiobookTranscriptionApi';
@@ -50,8 +51,12 @@ const defaultPort: AudiobookTranscriptPort = {
   },
 };
 
-const defaultTranscriptionPort: Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter'> = {
+const defaultTranscriptionPort: Pick<
+  AudiobookTranscriptionManagerPort,
+  'transcribeChapter' | 'cancelTranscription'
+> = {
   transcribeChapter: (input) => transcribeAudiobookChapter(input),
+  cancelTranscription: () => cancelAudiobookTranscription(),
 };
 
 function transcriptDirectory(filePath: string): string {
@@ -123,21 +128,30 @@ function errorMessage(error: unknown): string {
   return 'Transcription failed';
 }
 
+function isTranscriptionCancelledError(error: unknown): boolean {
+  const message = errorMessage(error);
+  return message.includes('AUDIOBOOK_TRANSCRIPTION_CANCELLED');
+}
+
 export function useAudiobookTranscript(params: {
   getBook: () => AudiobookTranscriptBook | null;
   getPlayer: () => AudiobookPlayerStore;
   getPort?: () => AudiobookTranscriptPort | undefined;
   getSync?: () => AudiobookTranscriptSyncPort | null | undefined;
-  getTranscription?: () => Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter'> | undefined;
+  getTranscription?: () =>
+    | Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter' | 'cancelTranscription'>
+    | undefined;
   getUserId?: () => string | null;
 }): {
   readonly cues: AudiobookCue[];
   readonly transcriptSource: string | null;
   readonly transcriptError: string | null;
   readonly isGenerating: boolean;
+  readonly isCancelling: boolean;
   readonly generationError: string | null;
   loadTranscriptFile(file: File): Promise<void>;
   generateTranscript(modelId: string, language?: string | null): Promise<void>;
+  cancelGeneration(): Promise<void>;
   hasTranscriptForTrack(trackIndex: number): Promise<boolean>;
   saveGeneratedTranscript(
     trackIndex: number,
@@ -163,7 +177,10 @@ export function useAudiobookTranscript(params: {
     return defaultAudiobookTranscriptSyncPort(userId);
   }
 
-  function resolveTranscription(): Pick<AudiobookTranscriptionManagerPort, 'transcribeChapter'> {
+  function resolveTranscription(): Pick<
+    AudiobookTranscriptionManagerPort,
+    'transcribeChapter' | 'cancelTranscription'
+  > {
     return params.getTranscription?.() ?? defaultTranscriptionPort;
   }
 
@@ -171,7 +188,9 @@ export function useAudiobookTranscript(params: {
   let transcriptSource = $state<string | null>(null);
   let transcriptError = $state<string | null>(null);
   let isGenerating = $state(false);
+  let isCancelling = $state(false);
   let generationError = $state<string | null>(null);
+  let cancelRequested = false;
   let requestToken = 0;
   let lastBookId: string | null = null;
   const manualCues = new Map<string, ManualTranscript>();
@@ -353,6 +372,8 @@ export function useAudiobookTranscript(params: {
       transcriptError = null;
       generationError = null;
       isGenerating = false;
+      isCancelling = false;
+      cancelRequested = false;
     }
     if (!bookId) return;
     const manualKey = `${bookId}:${trackIndex}`;
@@ -416,6 +437,8 @@ export function useAudiobookTranscript(params: {
     requestToken += 1;
     const token = requestToken;
     isGenerating = true;
+    isCancelling = false;
+    cancelRequested = false;
     generationError = null;
     try {
       const vtt = await resolveTranscription().transcribeChapter({
@@ -424,7 +447,7 @@ export function useAudiobookTranscript(params: {
         modelId,
         language: language ?? null,
       });
-      if (token !== requestToken) return;
+      if (token !== requestToken || cancelRequested) return;
       const vttContent = /^\s*WEBVTT/i.test(vtt)
         ? vtt
         : parseAudiobookCuesAsWebVtt(vtt, { durationMs });
@@ -432,7 +455,7 @@ export function useAudiobookTranscript(params: {
       if (parsed.length === 0) throw new Error('EMPTY_TRANSCRIPT');
       const port = resolvePort();
       const savedPath = await persistLocalTranscript(book.id, trackIndex, vttContent, port);
-      if (token !== requestToken) return;
+      if (token !== requestToken || cancelRequested) return;
       const updatedAt = new Date().toISOString();
       const source = savedPath ?? model.label;
       manualCues.set(`${book.id}:${trackIndex}`, {
@@ -454,9 +477,30 @@ export function useAudiobookTranscript(params: {
         updatedAt,
       );
     } catch (error) {
-      if (token === requestToken) generationError = errorMessage(error);
+      if (token === requestToken) {
+        if (cancelRequested || isTranscriptionCancelledError(error)) {
+          generationError = null;
+        } else {
+          generationError = errorMessage(error);
+        }
+      }
     } finally {
-      if (token === requestToken) isGenerating = false;
+      if (token === requestToken) {
+        isGenerating = false;
+        isCancelling = false;
+        cancelRequested = false;
+      }
+    }
+  }
+
+  async function cancelGeneration(): Promise<void> {
+    if (!isGenerating || isCancelling) return;
+    cancelRequested = true;
+    isCancelling = true;
+    try {
+      await resolveTranscription().cancelTranscription?.();
+    } catch {
+      // Best-effort cancellation; the in-flight call will still respect cancelRequested.
     }
   }
 
@@ -533,11 +577,15 @@ export function useAudiobookTranscript(params: {
     get isGenerating() {
       return isGenerating;
     },
+    get isCancelling() {
+      return isCancelling;
+    },
     get generationError() {
       return generationError;
     },
     loadTranscriptFile,
     generateTranscript,
+    cancelGeneration,
     hasTranscriptForTrack,
     saveGeneratedTranscript,
   };

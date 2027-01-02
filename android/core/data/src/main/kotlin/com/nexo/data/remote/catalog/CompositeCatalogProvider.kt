@@ -453,12 +453,19 @@ class CompositeCatalogProvider(
     override suspend fun topic(
         term: String,
         page: Int,
-    ): PagedResult = topic(term, page, language = null)
+    ): PagedResult = topic(term, page, language = null, sort = DiscoverSortOrder.RELEVANCE)
 
     override suspend fun topic(
         term: String,
         page: Int,
         language: String?,
+    ): PagedResult = topic(term, page, language = language, sort = DiscoverSortOrder.RELEVANCE)
+
+    override suspend fun topic(
+        term: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
     ): PagedResult {
         if (page < 1) throw catalogError(CatalogErrorCode.INVALID_PAGE, "page must be >= 1, got $page")
         return coroutineScope {
@@ -470,14 +477,14 @@ class CompositeCatalogProvider(
                         async {
                             val startedMs = System.currentTimeMillis()
                             try {
-                                val cached = readProviderTopicPage(provider, term, page, language, active)
+                                val cached = readProviderTopicPage(provider, term, page, language, sort, active)
                                 val sourceId = singleSource(provider)?.sourceId ?: "unknown"
                                 if (cached != null) {
                                     emitDiscoverRail(cached, sourceId, startedMs, true)
                                     cached
                                 } else {
-                                    val result = provider.topic(term, page, language)
-                                    cacheProviderTopicPage(provider, term, page, language, result, active)
+                                    val result = provider.topic(term, page, language, sort)
+                                    cacheProviderTopicPage(provider, term, page, language, sort, result, active)
                                     emitDiscoverRail(result, sourceId, startedMs, false)
                                     result
                                 }
@@ -498,7 +505,7 @@ class CompositeCatalogProvider(
                     }
             val merged = mergePaged(pages.map { it.await() }, page)
             if (merged.results.isNotEmpty()) return@coroutineScope merged
-            fallbackTopicToInternetArchiveEbooks(term, page, language, active) ?: merged
+            fallbackTopicToInternetArchiveEbooks(term, page, language, sort, active) ?: merged
         }
     }
 
@@ -512,6 +519,7 @@ class CompositeCatalogProvider(
         term: String,
         page: Int,
         language: String?,
+        sort: DiscoverSortOrder,
         active: Set<String>,
     ): PagedResult? {
         if (BUILTIN_INTERNET_ARCHIVE_EBOOKS !in active) return null
@@ -523,6 +531,7 @@ class CompositeCatalogProvider(
                     query = term,
                     page = page,
                     language = language,
+                    sort = sort,
                 )
             emitDiscoverRail(fallback, BUILTIN_INTERNET_ARCHIVE_EBOOKS, startedMs, false)
             fallback.takeIf { it.results.isNotEmpty() }
@@ -547,19 +556,20 @@ class CompositeCatalogProvider(
         term: String,
         page: Int,
         language: String?,
+        sort: DiscoverSortOrder,
         active: Set<String>,
     ): PagedResult? {
         val store = cache ?: return null
         val source = singleSource(provider) ?: return null
         if (source.sourceId !in active) return null
-        val key = topicCacheKey(source.sourceId, term, page, language)
+        val key = topicCacheKey(source.sourceId, term, page, language, sort)
         val hit = store.read(key, nowEpochSecs()) ?: return null
         val decoded = runCatching { cacheJson.decodeFromString(PagedResult.serializer(), hit.payload) }.getOrNull() ?: return null
         if (!hit.fresh && backgroundRefreshes.add(key)) {
             refreshScope.launch {
                 try {
-                    val result = provider.topic(term, page, language)
-                    cacheProviderTopicPage(provider, term, page, language, result, active)
+                    val result = provider.topic(term, page, language, sort)
+                    cacheProviderTopicPage(provider, term, page, language, sort, result, active)
                 } catch (err: Throwable) {
                     if (err is CancellationException) throw err
                 } finally {
@@ -575,6 +585,7 @@ class CompositeCatalogProvider(
         term: String,
         page: Int,
         language: String?,
+        sort: DiscoverSortOrder,
         result: PagedResult,
         active: Set<String>,
     ) {
@@ -584,7 +595,7 @@ class CompositeCatalogProvider(
         val source = singleSource(provider) ?: return
         if (source.sourceId !in active) return
         store.put(
-            topicCacheKey(source.sourceId, term, page, language),
+            topicCacheKey(source.sourceId, term, page, language, sort),
             cacheJson.encodeToString(PagedResult.serializer(), result),
             nowEpochSecs(),
             FEATURED_TTL_S,

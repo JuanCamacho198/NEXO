@@ -8,7 +8,7 @@
   import FileText from 'lucide-svelte/icons/file-text';
   import Headphones from 'lucide-svelte/icons/headphones';
   import Play from 'lucide-svelte/icons/play';
-  import { audiobookBadgeKey, isAudiobookFormat } from '$lib/shared/books/audiobookFormat';
+  import { audiobookBadgeKey, isAudiobookBook } from '$lib/shared/books/audiobookFormat';
   import { getEstimatedReadMinutes, isWebArticleBook } from '$lib/shared/books/webArticleMeta';
 
   type Variant = 'shelf' | 'continue-reading';
@@ -38,7 +38,7 @@
   }: Props = $props();
 
   const progress = $derived(Math.round(getSafeProgressPercentage(book)));
-  const isAudiobook = $derived(isAudiobookFormat(book.format));
+  const isAudiobook = $derived(isAudiobookBook(book));
   const isArticle = $derived(isWebArticleBook(book));
   const articleReadMinutes = $derived(isArticle ? getEstimatedReadMinutes(book) : null);
   const isContinue = $derived(variant === 'continue-reading');
@@ -48,9 +48,17 @@
   const progressLabel = $derived(
     isContinue ? t('home.continue.progress') : t('home.shelfSort.progress'),
   );
-  // The read button reads "Continue" in the Continue Reading context
-  // (resuming an in-progress book) and "Read" elsewhere (starting fresh).
-  const readLabel = $derived(isContinue ? t('app.continue') : t('app.read'));
+  // The CTA reads "Continue" / "Continue listening" in the Continue context
+  // and "Read" / "Listen" elsewhere.
+  const readLabel = $derived(
+    isAudiobook
+      ? isContinue
+        ? t('app.continueListening')
+        : t('app.listen')
+      : isContinue
+        ? t('app.continue')
+        : t('app.read'),
+  );
 
   const coverSize = $derived(
     isContinue ? (compact ? 'h-44 w-30' : 'h-52 w-36') : compact ? 'h-24 w-17' : 'h-28 w-20',

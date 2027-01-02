@@ -268,4 +268,23 @@ class InternetArchiveEbooksDataSourceTest {
             formats["application/pdf"],
         )
     }
+
+    @Test
+    fun queryIncludesSubjectAndLocalizedTermsForSpanishAdventure() {
+        val q = buildInternetArchiveEbooksQuery("adventure", "es")
+
+        assertTrue(q.contains("""title:("aventura" OR "aventuras" OR "adventure")"""))
+        assertTrue(q.contains("""subject:("aventura" OR "aventuras" OR "adventure")"""))
+        assertTrue(q.contains("language:(spa OR Spanish)"))
+    }
+
+    @Test
+    fun queryIncludesSubjectClauseForGenericAndOtherLocalizedTopics() {
+        val generic = buildInternetArchiveEbooksQuery("cervantes", "es")
+        assertTrue(generic.contains("""subject:("cervantes")"""))
+
+        val frenchScifi = buildInternetArchiveEbooksQuery("science fiction", "fr")
+        assertTrue(frenchScifi.contains("""subject:("science-fiction" OR "science fiction")"""))
+        assertTrue(frenchScifi.contains("language:(fre OR fra OR French)"))
+    }
 }

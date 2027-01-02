@@ -36,7 +36,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +60,7 @@ import com.nexo.presentation.viewmodel.reader.tts.VoicePack
 import com.nexo.presentation.viewmodel.reader.tts.VoicePackCatalog
 import com.nexo.presentation.viewmodel.reader.tts.VoicePackManager
 import com.nexo.presentation.viewmodel.reader.tts.VoicePackStatus
+import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.theme.LocalNexoColors
 import java.util.Locale
 
@@ -342,10 +342,11 @@ private fun VoicePackCard(
 
                 is VoicePackStatus.Downloading -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LinearProgressIndicator(
-                            progress = { status.progress },
+                        NexoProgressBar(
+                            progress = status.progress,
+                            showPercentage = false,
                             modifier = Modifier.fillMaxWidth(),
-                            color = colors.primary,
+                            indicatorColor = colors.primary,
                             trackColor = colors.borderSubtle,
                         )
                         Row(

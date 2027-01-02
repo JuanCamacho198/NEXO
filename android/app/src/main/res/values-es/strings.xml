@@ -429,6 +429,7 @@
     <string name="home_chapter_count">Capítulo %1$d</string>
     <string name="home_close_search">Cerrar búsqueda</string>
     <string name="home_continuar">Continuar</string>
+    <string name="home_continue_listening">Continuar escuchando</string>
     <string name="home_continue_reading">Continuar leyendo</string>
     <string name="home_genre_adventure">Aventura</string>
     <string name="home_genre_classics">Clásicos</string>

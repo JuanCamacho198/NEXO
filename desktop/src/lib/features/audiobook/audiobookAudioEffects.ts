@@ -78,14 +78,22 @@ export function writeVolumeBoostPreference(level: AudiobookVolumeBoost): void {
 export function isWebAudioSafeSource(src: string): boolean {
   const value = src.trim().toLowerCase();
   if (value === '') return false;
-  return (
-    value.startsWith('asset://') ||
-    value.startsWith('http://asset.localhost') ||
-    value.startsWith('https://asset.localhost') ||
-    value.startsWith('blob:') ||
-    value.startsWith('data:') ||
-    !value.includes('://')
-  );
+  if (value.startsWith('blob:') || value.startsWith('data:') || !value.includes('://')) {
+    return true;
+  }
+  // On Windows WebView2, `http://asset.localhost/...` is cross-origin relative
+  // to `http://tauri.localhost` / `http://localhost:*` and taints
+  // `createMediaElementSource` (silencing playback with zeroes). Only allow
+  // URLs that share the active window origin.
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    try {
+      const origin = new URL(src, window.location.href).origin.toLowerCase();
+      return origin !== 'null' && origin === window.location.origin.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /**
