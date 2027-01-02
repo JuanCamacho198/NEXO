@@ -1162,4 +1162,28 @@ describe('AudiobookPlayerStore', () => {
     expect(bookHarness.store.hasAudioEffectGraph).toBe(false);
     expect(dispose).toHaveBeenCalledTimes(2);
   });
+
+  it('rejects cross-origin asset.localhost URLs in isWebAudioSafeSource and loads local tracks as revocable blob URLs', async () => {
+    const { isWebAudioSafeSource } = await import('$lib/features/audiobook/audiobookAudioEffects');
+    expect(isWebAudioSafeSource('blob:http://tauri.localhost/abc-123')).toBe(true);
+    expect(isWebAudioSafeSource('http://asset.localhost/C%3A/books/001.mp3')).toBe(false);
+    expect(isWebAudioSafeSource('https://archive.org/download/item/001.mp3')).toBe(false);
+
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-track-1');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    try {
+      const harness = createPlayerHarness({
+        readFileBytes: vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3, 4])),
+      });
+      await harness.store.openAndPlay(BOOK_ID);
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(harness.audio.src).toBe('blob:local-track-1');
+
+      harness.store.closePlayer();
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:local-track-1');
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+    }
+  });
 });

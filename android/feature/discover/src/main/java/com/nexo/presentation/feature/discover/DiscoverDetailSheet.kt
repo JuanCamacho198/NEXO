@@ -18,7 +18,6 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -130,6 +129,7 @@ fun DiscoverDetailSheet(
     onCancelAudiobookDownload: () -> Unit = {},
     onOpenAudiobook: (String) -> Unit = {},
     onListenAudiobookNow: (() -> Unit)? = null,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     if (detailStatus == DiscoverDetailStatus.CLOSED) return
@@ -213,6 +213,13 @@ fun DiscoverDetailSheet(
                     onCancelAudiobookDownload = onCancelAudiobookDownload,
                     onOpenAudiobook = onOpenAudiobook,
                     onListenAudiobookNow = onListenAudiobookNow,
+                    onGoToLibrary =
+                        onGoToLibrary?.let { goToLibrary ->
+                            {
+                                onDismiss()
+                                goToLibrary()
+                            }
+                        },
                 )
         }
     }
@@ -231,6 +238,14 @@ fun DiscoverDetailSheet(
             onAllowConsent = onAllowAccessConsent,
             onDenyConsent = onDenyAccessConsent,
             onDismiss = { showReadAccess = false },
+            onGoToLibrary =
+                onGoToLibrary?.let { goToLibrary ->
+                    {
+                        showReadAccess = false
+                        onDismiss()
+                        goToLibrary()
+                    }
+                },
         )
     }
 
@@ -282,6 +297,7 @@ private fun DiscoverDetailContent(
     onCancelAudiobookDownload: () -> Unit,
     onOpenAudiobook: (String) -> Unit,
     onListenAudiobookNow: (() -> Unit)? = null,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     val uriHandler = LocalUriHandler.current
@@ -344,6 +360,7 @@ private fun DiscoverDetailContent(
                 onDenyAccessConsent = onDenyAccessConsent,
                 onRetryAccess = onRetryAccess,
                 formatBytes = formatBytes,
+                onGoToLibrary = onGoToLibrary,
             )
         }
 
@@ -394,6 +411,7 @@ private fun DiscoverAccessSection(
     onDenyAccessConsent: () -> Unit,
     onRetryAccess: () -> Unit,
     formatBytes: (Long) -> String,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     val addonId = remember(detail) { CatalogSources.addonIdOf(detail.provider) }
@@ -439,6 +457,7 @@ private fun DiscoverAccessSection(
                             onDownload = { onDownload(selectedOption) },
                             onCancelDownload = onCancelDownload,
                             formatBytes = formatBytes,
+                            onGoToLibrary = onGoToLibrary,
                         )
                     } else {
                         // Host without the download bridge (the "Ver todo"
@@ -605,6 +624,7 @@ private fun DiscoverDownloadCta(
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     formatBytes: (Long) -> String,
+    onGoToLibrary: (() -> Unit)? = null,
 ) {
     val colors = nexoColors
     Column(
@@ -637,9 +657,9 @@ private fun DiscoverDownloadCta(
                         color = colors.textSecondary,
                     )
                 } else {
-                    LinearProgressIndicator(
+                    NexoProgressBar(
                         modifier = Modifier.fillMaxWidth(),
-                        color = colors.accentOrange,
+                        indicatorColor = colors.accentOrange,
                     )
                     Text(
                         text = formatBytes(download.bytesSoFar),
@@ -659,9 +679,9 @@ private fun DiscoverDownloadCta(
                 }
             }
             is DownloadImportState.Importing -> {
-                LinearProgressIndicator(
+                NexoProgressBar(
                     modifier = Modifier.fillMaxWidth(),
-                    color = colors.accentOrange,
+                    indicatorColor = colors.accentOrange,
                 )
                 NexoButton(
                     onClick = onCancelDownload,
@@ -676,13 +696,20 @@ private fun DiscoverDownloadCta(
             }
             is DownloadImportState.Success -> {
                 NexoButton(
-                    onClick = { },
-                    enabled = false,
+                    onClick = { onGoToLibrary?.invoke() },
+                    enabled = onGoToLibrary != null,
                     variant = NexoButtonVariant.FILLED,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = stringResource(R.string.discover_imported),
+                        text =
+                            stringResource(
+                                if (onGoToLibrary != null) {
+                                    R.string.discover_go_to_shelf
+                                } else {
+                                    R.string.discover_imported
+                                },
+                            ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }

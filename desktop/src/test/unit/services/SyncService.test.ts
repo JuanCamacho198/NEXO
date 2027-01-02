@@ -1230,4 +1230,12 @@ describe('SyncService — highlight geometry (D3B-T3)', () => {
 
     expect(mockImportHighlightsFromDrive).toHaveBeenCalledTimes(1);
   });
+
+  it('classifies Windows os error 5 / PermissionDenied as a transient file lock error (NEXO-DESKTOP-1)', async () => {
+    const { isTransientFileLockError } = await import('$lib/shared/services/SyncService');
+    expect(isTransientFileLockError(new Error('Acceso denegado. (os error 5)'))).toBe(true);
+    expect(isTransientFileLockError(new Error('PermissionDenied: Access is denied'))).toBe(true);
+    expect(isTransientFileLockError('EACCES: permission denied')).toBe(true);
+    expect(isTransientFileLockError(new Error('Network timeout'))).toBe(false);
+  });
 });

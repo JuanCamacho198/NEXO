@@ -48,7 +48,9 @@
     transcriptSource,
     transcriptError,
     isGeneratingTranscript = false,
+    isCancellingTranscript = false,
     transcriptionError = null,
+    currentChapterTitle = '',
     activeTranscriptionModelLabel = null,
     activeTranscriptionModelId = null,
     transcriptionModels = [],
@@ -68,6 +70,7 @@
     onSeekCue,
     onTranscriptFile,
     onGenerateTranscript = () => {},
+    onCancelTranscript = undefined,
     onTranscribeWholeBook = undefined,
     onCancelBatchTranscription = undefined,
     onRequestTranscriptionSettings = undefined,
@@ -108,7 +111,9 @@
     transcriptSource: string | null;
     transcriptError: string | null;
     isGeneratingTranscript?: boolean;
+    isCancellingTranscript?: boolean;
     transcriptionError?: string | null;
+    currentChapterTitle?: string;
     activeTranscriptionModelLabel?: string | null;
     activeTranscriptionModelId?: string | null;
     transcriptionModels?: ReadonlyArray<TranscriptionModelInfo>;
@@ -128,6 +133,7 @@
     onSeekCue: (startMs: number) => void;
     onTranscriptFile: (file: File) => void;
     onGenerateTranscript?: () => void;
+    onCancelTranscript?: () => void;
     onTranscribeWholeBook?: () => void;
     onCancelBatchTranscription?: () => void;
     onRequestTranscriptionSettings?: () => void;
@@ -181,7 +187,7 @@
     aria-controls={controls}
     data-testid="audiobook-player-companion-tab-{tab}"
     onclick={() => onTabChange(tab)}
-    class="cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none {activeTab ===
+    class="shrink-0 cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none {activeTab ===
     tab
       ? 'bg-(--audiobook-accent) text-(--audiobook-accent-ink) shadow-sm'
       : 'text-(--color-secondary) hover:bg-(--audiobook-tile-hover) hover:text-(--color-primary)'}"
@@ -196,12 +202,12 @@
   class="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-(--radius-2xl) border border-(--audiobook-glass-border) bg-(--audiobook-glass) backdrop-blur-2xl"
 >
   <div
-    class="flex shrink-0 items-center justify-between gap-3 border-b border-(--audiobook-glass-border) px-4 py-3 sm:px-5"
+    class="flex shrink-0 items-center justify-between gap-2 border-b border-(--audiobook-glass-border) px-4 py-3 sm:px-5"
   >
     <div
       role="tablist"
       aria-label={t('audiobook.player.companion')}
-      class="inline-flex items-center gap-0.5 rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) p-1"
+      class="inline-flex min-w-0 max-w-full items-center justify-start gap-0.5 overflow-x-auto rounded-full border border-(--audiobook-glass-border) bg-(--audiobook-tile) p-1 [scrollbar-width:none]"
     >
       {@render tabButton(
         'chapters',
@@ -210,7 +216,7 @@
       )}
       {@render tabButton('text', 'audiobook.player.textTab', 'audiobook-companion-panel-text')}
     </div>
-    <span class="hidden text-xs text-(--color-text-muted) sm:inline">
+    <span class="hidden shrink-0 text-xs whitespace-nowrap text-(--color-text-muted) sm:inline">
       {t('audiobook.chapterCount', { count: tracks.length })}
     </span>
   </div>
@@ -429,7 +435,10 @@
           {transcriptSource}
           {transcriptError}
           {isGeneratingTranscript}
+          {isCancellingTranscript}
           {transcriptionError}
+          {currentChapterTitle}
+          chapterCount={tracks.length}
           activeModelLabel={activeTranscriptionModelLabel}
           activeModelId={activeTranscriptionModelId}
           {transcriptionModels}
@@ -452,6 +461,7 @@
           {onSeekCue}
           {onTranscriptFile}
           {onGenerateTranscript}
+          {onCancelTranscript}
           {onTranscribeWholeBook}
           {onCancelBatchTranscription}
           onRequestModelSetup={onRequestTranscriptionSettings}

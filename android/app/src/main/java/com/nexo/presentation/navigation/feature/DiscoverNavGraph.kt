@@ -24,6 +24,7 @@ import com.nexo.presentation.feature.library.formatFileSize
 import com.nexo.presentation.navigation.DiscoverSectionRoute
 import com.nexo.presentation.navigation.NexoDestination
 import com.nexo.presentation.navigation.audiobookPlayerRoute
+import com.nexo.presentation.navigation.navigateToBottomTab
 import com.nexo.presentation.navigation.rememberDiscoverSectionViewModel
 import com.nexo.presentation.viewmodel.DiscoverViewModel
 import com.nexo.ui.components.molecules.TopBarIdentity
@@ -76,7 +77,10 @@ fun NavGraphBuilder.discoverGraph(
             contentHidden = !disclaimerAccepted,
             formatBytes = ::formatFileSize,
             onGoToLibrary = {
-                navController.navigate(NexoDestination.Library.route) { launchSingleTop = true }
+                navController.navigateToBottomTab(
+                    NexoDestination.Library.route,
+                    homeRoute = NexoDestination.Home.route,
+                )
             },
             onOpenAudiobook = { audiobookId ->
                 navController.navigate(audiobookPlayerRoute(audiobookId)) { launchSingleTop = true }
@@ -138,6 +142,12 @@ fun NavGraphBuilder.discoverGraph(
             formatBytes = ::formatFileSize,
             onOpenAudiobook = { audiobookId ->
                 navController.navigate(audiobookPlayerRoute(audiobookId)) { launchSingleTop = true }
+            },
+            onGoToLibrary = {
+                navController.navigateToBottomTab(
+                    NexoDestination.Library.route,
+                    homeRoute = NexoDestination.Home.route,
+                )
             },
         )
     }

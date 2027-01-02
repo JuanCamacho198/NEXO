@@ -46,6 +46,7 @@ fun topicCacheKey(
     term: String,
     page: Int,
     language: String? = null,
+    sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
 ): String {
     val base = "$TOPIC_KEY_PREFIX$sourceId:${term.trim().lowercase()}:$page"
     val langPart =
@@ -55,7 +56,8 @@ fun topicCacheKey(
             ?.takeIf { it.isNotEmpty() }
             ?.let { ":lang=$it" }
             .orEmpty()
-    return "$base$langPart"
+    val sortPart = if (sort != DiscoverSortOrder.RELEVANCE) ":sort=${sort.name.lowercase()}" else ""
+    return "$base$langPart$sortPart"
 }
 
 fun pageCacheKey(

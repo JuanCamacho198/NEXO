@@ -191,6 +191,21 @@ pub fn upsert_progress(repo: &LibraryRepository, progress: ReadingProgressDto) -
             )?;
         }
         None => {
+            // Remote progress may arrive for a book that lives on another device
+            // or was deleted locally. Skip silently instead of failing with a
+            // SQLite FOREIGN KEY constraint error (NEXO-DESKTOP-2).
+            let book_exists: Option<i64> = repo
+                .connection
+                .query_row(
+                    "SELECT 1 FROM books WHERE id = ?1 LIMIT 1",
+                    params![&progress.book_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if book_exists.is_none() {
+                return Ok(());
+            }
+
             // No active row yet: honor the caller-supplied id when present
             // (remote pull), else mint a fresh UUID.
             let id = if progress.id.trim().is_empty() {
@@ -1623,5 +1638,21 @@ mod tests {
 
         let streak = repository.get_reading_streak(None, "u-streak", 0).unwrap();
         assert_eq!(streak, 45);
+    }
+
+    #[test]
+    fn upsert_progress_skips_silently_when_book_does_not_exist_locally() {
+        let repository = new_repository();
+        let dto = ReadingProgressDto {
+            id: "prog-remote-orphan".to_string(),
+            book_id: "book-only-on-other-device".to_string(),
+            cfi_location: "epubcfi(/6/4!/4/2)".to_string(),
+            percentage: 42.5,
+            updated_at: "2026-06-01T12:00:00Z".to_string(),
+        };
+        upsert_progress(&repository, dto)
+            .expect("orphan remote progress must skip cleanly instead of FK error");
+        let stored = get_progress(&repository, "book-only-on-other-device").unwrap();
+        assert!(stored.is_none());
     }
 }

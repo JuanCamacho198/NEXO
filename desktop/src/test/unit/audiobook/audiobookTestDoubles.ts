@@ -123,6 +123,7 @@ export type HarnessOverrides = {
   now?: () => number;
   mediaSession?: MediaSessionLike | null;
   convertFileSrc?: (path: string) => string | Promise<string>;
+  readFileBytes?: (path: string) => Promise<Uint8Array>;
   fileExists?: (path: string) => Promise<boolean> | boolean;
   downloadTracks?: NonNullable<AudiobookPlayerDeps['downloadTracks']>;
   downloadChapter?: NonNullable<AudiobookPlayerDeps['downloadChapter']>;
@@ -201,6 +202,7 @@ export function createPlayerHarness(overrides: HarnessOverrides = {}) {
     saveReadingSession,
     createAudio: () => audio,
     convertFileSrc,
+    ...(overrides.readFileBytes ? { readFileBytes: overrides.readFileBytes } : {}),
     fileExists,
     downloadTracks,
     downloadChapter,

@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +50,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.nexo.R
+import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.icons.NexoIcons
 import com.nexo.ui.theme.NexoTheme
 
@@ -195,13 +195,11 @@ fun NexoDownloadOverlay(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // Progress bar
-                    LinearProgressIndicator(
-                        progress = { progress.value },
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(4.dp)),
-                        color = MaterialTheme.colorScheme.primary,
+                    NexoProgressBar(
+                        progress = progress.value,
+                        showPercentage = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        indicatorColor = MaterialTheme.colorScheme.primary,
                         // surfaceVariant measured 1.12:1 on the card: the empty track vanished.
                         trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = TRACK_ALPHA),
                     )

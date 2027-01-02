@@ -558,7 +558,7 @@ class DiscoverSectionViewModel(
             // SAME `?topic=` selector its rail used: sending those words to a
             // free-text search would answer a different, far smaller page.
             topicTerm != null && sourceId == null && sort == null ->
-                catalogProvider.topic(topicTerm, page, language)
+                catalogProvider.topic(topicTerm, page, language, filters.sort)
             sourceId != null && sort == null ->
                 catalogProvider.searchSource(sourceId, term, page, language, filters.sort)
             sort != null && sourceId == null -> {

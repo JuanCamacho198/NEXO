@@ -43,6 +43,26 @@ import { MANIFEST_FILE, createManifest, serializeManifest } from '$lib/shared/sy
 import { planReconciliation } from '../sync/driveReconciler';
 import { toSyncError } from '$lib/shared/recovery/desktopRecoveryImport';
 import { extractRestoredBookMeta } from './restoredBookMetadata';
+
+/**
+ * Returns true when an error indicates the OS temporarily denied/locked access
+ * to a local file (e.g. Windows `os error 5` / `PermissionDenied` / `EBUSY`
+ * while antivirus or another process holds the file). Recoverable on next sync
+ * — never a fatal error for Sentry (NEXO-DESKTOP-1).
+ */
+export function isTransientFileLockError(error: unknown): boolean {
+  const msg = describeError(error).toLowerCase();
+  return (
+    msg.includes('os error 5') ||
+    msg.includes('permissiondenied') ||
+    msg.includes('permission denied') ||
+    msg.includes('access is denied') ||
+    msg.includes('acceso denegado') ||
+    msg.includes('eacces') ||
+    msg.includes('ebusy') ||
+    msg.includes('os error 32')
+  );
+}
 import {
   recordCatalogSyncFailure,
   recordCatalogSyncSuccess,
@@ -381,7 +401,15 @@ export class SyncService {
             remoteRefs = buildRemoteRefs(entityId, format, guarded.fileId);
           }
         } catch (e) {
-          throw e;
+          if (isTransientFileLockError(e)) {
+            logger.warn(
+              'Skipped book file upload (temporarily locked by OS); will retry on next sync',
+              { bookId: entityId, error: describeError(e) },
+              'sync',
+            );
+          } else {
+            throw e;
+          }
         }
 
         await bookSync.upsertBook({
@@ -728,11 +756,19 @@ export class SyncService {
               this.rememberManifestObject(guarded.objectName, guarded.marker);
               remoteRefs = buildRemoteRefs(book.id, format, guarded.fileId);
             } catch (e) {
-              logger.error(
-                'Failed to upload book file',
-                { bookId: book.id, error: describeError(e) },
-                'sync',
-              );
+              if (isTransientFileLockError(e)) {
+                logger.warn(
+                  'Skipped book file upload (temporarily locked by OS); will retry on next sync',
+                  { bookId: book.id, error: describeError(e) },
+                  'sync',
+                );
+              } else {
+                logger.error(
+                  'Failed to upload book file',
+                  { bookId: book.id, error: describeError(e) },
+                  'sync',
+                );
+              }
             }
           }
 
@@ -1172,12 +1208,20 @@ export class SyncService {
             }
           }
         } catch (e) {
-          reportAuthError(e);
-          logger.error(
-            'Failed to upload book file',
-            { bookId: localBook.id, error: describeError(e) },
-            'sync',
-          );
+          if (isTransientFileLockError(e)) {
+            logger.warn(
+              'Skipped book file upload (temporarily locked by OS); will retry on next sync',
+              { bookId: localBook.id, error: describeError(e) },
+              'sync',
+            );
+          } else {
+            reportAuthError(e);
+            logger.error(
+              'Failed to upload book file',
+              { bookId: localBook.id, error: describeError(e) },
+              'sync',
+            );
+          }
         }
       }
     }

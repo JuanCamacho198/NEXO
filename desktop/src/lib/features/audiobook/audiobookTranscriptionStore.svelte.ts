@@ -1,5 +1,6 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
+  cancelAudiobookTranscription,
   cancelTranscriptionModelDownload,
   cancelTranscriptionRuntimeDownload,
   deleteTranscriptionModel,
@@ -47,6 +48,7 @@ export interface AudiobookTranscriptionManagerPort {
   cancelDownload(modelId: string): Promise<boolean>;
   deleteModel(modelId: string): Promise<TranscriptionModelInfo>;
   transcribeChapter(input: TranscribeAudiobookChapterInput): Promise<string>;
+  cancelTranscription?(): Promise<boolean>;
   hasChapterTranscript?(bookId: string, trackIndex: number): Promise<boolean> | boolean;
   getRuntimeStatus?(): Promise<TranscriptionRuntimeStatus>;
   downloadRuntime?(
@@ -92,6 +94,7 @@ export function createTauriTranscriptionManagerPort(): AudiobookTranscriptionMan
     cancelDownload: (modelId) => cancelTranscriptionModelDownload(modelId),
     deleteModel: (modelId) => deleteTranscriptionModel(modelId),
     transcribeChapter: (input) => transcribeAudiobookChapter(input),
+    cancelTranscription: () => cancelAudiobookTranscription(),
     getRuntimeStatus: () => getTranscriptionRuntimeStatus(),
     downloadRuntime: async (onProgress) => {
       let unlisten: UnlistenFn | null = null;
@@ -392,11 +395,16 @@ export class AudiobookTranscriptionStore {
     return this.port.transcribeChapter(input);
   }
 
+  cancelTranscription(): Promise<boolean> {
+    return Promise.resolve(this.port.cancelTranscription?.() ?? false).catch(() => false);
+  }
+
   cancelBatchTranscription(): void {
     this.batchCancelRequested = true;
     if (this.batchProgress) {
       this.batchProgress = { ...this.batchProgress, cancelled: true };
     }
+    void this.cancelTranscription();
   }
 
   async transcribeWholeBook(

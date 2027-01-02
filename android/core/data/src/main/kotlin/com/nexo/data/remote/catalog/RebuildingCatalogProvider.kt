@@ -79,6 +79,13 @@ class LiveCatalogProvider(
         language: String?,
     ): PagedResult = supplier.provider().topic(term, page, language)
 
+    override suspend fun topic(
+        term: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult = supplier.provider().topic(term, page, language, sort)
+
     override fun supportsTopic(): Boolean = supplier.peek()?.supportsTopic() ?: false
 
     override suspend fun searchSource(

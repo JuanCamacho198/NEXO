@@ -38,6 +38,7 @@ import {
   AUDIOBOOK_VOLUME_BOOST_LEVELS,
   SILENCE_BOOST_PLAYBACK_RATE,
   createWebAudioEffectGraph,
+  isWebAudioSafeSource,
   readSkipSilencePreference,
   readVolumeBoostPreference,
   writeSkipSilencePreference,
@@ -49,10 +50,15 @@ import {
 import { registerAudiobookPlayingCheck } from '$lib/shared/audio/uiSounds';
 
 export const AUDIOBOOK_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5] as const;
-export type AudiobookPlaybackRate = (typeof AUDIOBOOK_PLAYBACK_RATES)[number];
+export const AUDIOBOOK_PLAYBACK_RATE_PRESETS = [1, 1.25, 1.5, 2] as const;
+export const AUDIOBOOK_MIN_PLAYBACK_RATE = 0.5;
+export const AUDIOBOOK_MAX_PLAYBACK_RATE = 2.5;
+export const AUDIOBOOK_PLAYBACK_RATE_STEP = 0.05;
+export type AudiobookPlaybackRate = number;
 export const AUDIOBOOK_PLAYBACK_RATE_STORAGE_KEY = 'nexo.audiobook.playbackRateByBook';
 export const DEFAULT_AUDIOBOOK_PLAYBACK_RATE: AudiobookPlaybackRate = 1;
 export const AUDIOBOOK_SKIP_INTERVALS = [10, 15, 30, 45, 60] as const;
+export const AUDIOBOOK_SKIP_INTERVAL_OPTIONS = [10, 15, 30, 45] as const;
 export type AudiobookSkipIntervalSeconds = (typeof AUDIOBOOK_SKIP_INTERVALS)[number];
 export const DEFAULT_SKIP_BACK_SECONDS: AudiobookSkipIntervalSeconds = 15;
 export const DEFAULT_SKIP_FORWARD_SECONDS: AudiobookSkipIntervalSeconds = 30;
@@ -151,6 +157,7 @@ export type AudiobookPlayerDeps = {
   saveReadingSession: (bookId: string, event: AudiobookSessionEvent) => Promise<void> | void;
   createAudio: () => AudioEngine;
   convertFileSrc: (path: string) => string | Promise<string>;
+  readFileBytes?: (path: string) => Promise<Uint8Array>;
   fileExists?: (path: string) => Promise<boolean> | boolean;
   downloadTracks?: (input: DownloadAudiobookInput) => Promise<DownloadAudiobookResult>;
   downloadChapter?: (input: DownloadAudiobookChapterInput) => Promise<DownloadedAudiobookTrack>;
@@ -191,9 +198,28 @@ function toTrackDuration(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+function audioMimeTypeForPath(path: string): string {
+  const lower = path.trim().toLowerCase();
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.m4b') || lower.endsWith('.m4a') || lower.endsWith('.aac')) {
+    return 'audio/mp4';
+  }
+  if (lower.endsWith('.ogg') || lower.endsWith('.opus')) return 'audio/ogg';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  return 'audio/mpeg';
+}
+
+function normalizePlaybackRate(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 function isValidPlaybackRate(value: unknown): value is AudiobookPlaybackRate {
   return (
-    typeof value === 'number' && (AUDIOBOOK_PLAYBACK_RATES as readonly number[]).includes(value)
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= AUDIOBOOK_MIN_PLAYBACK_RATE &&
+    value <= AUDIOBOOK_MAX_PLAYBACK_RATE
   );
 }
 
@@ -370,6 +396,8 @@ export class AudiobookPlayerStore {
   private pausedAtMs: number | null = null;
   private manualSeekWhilePaused = false;
   private sleepFadeOriginalVolume: number | null = null;
+  private activeBlobUrl: string | null = null;
+  private trackLoadToken = 0;
   private openToken = 0;
 
   constructor(deps: AudiobookPlayerDeps) {
@@ -857,9 +885,10 @@ export class AudiobookPlayerStore {
 
   setPlaybackRate(rate: number): void {
     if (!isValidPlaybackRate(rate)) return;
-    this.playbackRate = rate;
-    if (this.bookId) writePlaybackRateForBook(this.bookId, rate);
-    if (this.audio && !this.silenceBoostActive) this.audio.playbackRate = rate;
+    const normalized = normalizePlaybackRate(rate);
+    this.playbackRate = normalized;
+    if (this.bookId) writePlaybackRateForBook(this.bookId, normalized);
+    if (this.audio && !this.silenceBoostActive) this.audio.playbackRate = normalized;
     this.updateMediaPositionState();
   }
 
@@ -903,7 +932,8 @@ export class AudiobookPlayerStore {
 
   private ensureAudioGraph(audio: AudioEngine): void {
     if (this.audioGraph || !this.deps.createAudioGraph) return;
-    if (!this.isFullyOffline) return;
+    const src = audio.src ?? '';
+    if (!this.isFullyOffline && !src.startsWith('blob:') && !src.startsWith('data:')) return;
     const graph = this.deps.createAudioGraph(audio, (silent) => this.handleSilenceChange(silent), {
       initialGain: this.volumeBoost,
       skipSilenceEnabled: this.skipSilence,
@@ -912,6 +942,38 @@ export class AudiobookPlayerStore {
     this.audioGraph = graph;
     graph.setGain(this.volumeBoost);
     graph.setSkipSilenceEnabled(this.skipSilence);
+  }
+
+  private revokeActiveBlobUrl(): void {
+    if (!this.activeBlobUrl) return;
+    const url = this.activeBlobUrl;
+    this.activeBlobUrl = null;
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
+  private resetAudioElement(): void {
+    this.audioGraph?.dispose();
+    this.audioGraph = null;
+    this.silenceBoostActive = false;
+    try {
+      this.audio?.pause();
+    } catch {}
+    if (this.audio) {
+      for (const { type, listener } of this.audioHandlers) {
+        try {
+          this.audio.removeEventListener(type, listener);
+        } catch {}
+      }
+      try {
+        this.audio.src = '';
+      } catch {}
+    }
+    this.audioHandlers = [];
+    this.audio = null;
   }
 
   setSleepTimer(mode: SleepTimerMode, minutes?: number): void {
@@ -953,24 +1015,9 @@ export class AudiobookPlayerStore {
     this.detachUnloadListener();
     this.detachMediaSessionHandlers();
     this.clearMediaSessionState();
-    this.audioGraph?.dispose();
-    this.audioGraph = null;
-    this.silenceBoostActive = false;
-    try {
-      this.audio?.pause();
-    } catch {}
-    if (this.audio) {
-      for (const { type, listener } of this.audioHandlers) {
-        try {
-          this.audio.removeEventListener(type, listener);
-        } catch {}
-      }
-      try {
-        this.audio.src = '';
-      } catch {}
-    }
-    this.audioHandlers = [];
-    this.audio = null;
+    this.trackLoadToken += 1;
+    this.resetAudioElement();
+    this.revokeActiveBlobUrl();
     this.pendingSeekMs = null;
     this.pausedAtMs = null;
     this.manualSeekWhilePaused = false;
@@ -1045,9 +1092,50 @@ export class AudiobookPlayerStore {
     this.positionMs = nextPosition;
     this.durationMs = track.durationMs;
 
+    const loadToken = ++this.trackLoadToken;
+    let resolvedSrc = track.url;
+    let createdBlobUrl: string | null = null;
+    if (
+      track.localPath.trim() !== '' &&
+      this.deps.readFileBytes &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      try {
+        const bytes = await this.deps.readFileBytes(track.localPath);
+        if (loadToken !== this.trackLoadToken) return;
+        const buffer = new Uint8Array(bytes.byteLength);
+        buffer.set(bytes);
+        const blob = new Blob([buffer], { type: audioMimeTypeForPath(track.localPath) });
+        createdBlobUrl = URL.createObjectURL(blob);
+        resolvedSrc = createdBlobUrl;
+      } catch {
+        if (loadToken !== this.trackLoadToken) return;
+        resolvedSrc = track.url;
+      }
+    }
+
+    if (loadToken !== this.trackLoadToken) {
+      if (createdBlobUrl) {
+        try {
+          URL.revokeObjectURL(createdBlobUrl);
+        } catch {}
+      }
+      return;
+    }
+
+    this.revokeActiveBlobUrl();
+    this.activeBlobUrl = createdBlobUrl;
+
+    // Never route a cross-origin URL through an already-attached Web Audio
+    // MediaElementAudioSourceNode, or WebView2 will zero out the audio output.
+    if (this.audioGraph && !isWebAudioSafeSource(resolvedSrc)) {
+      this.resetAudioElement();
+    }
+
     const audio = this.ensureAudio();
     this.pendingSeekMs = nextPosition;
-    audio.src = track.url;
+    audio.src = resolvedSrc;
     this.silenceBoostActive = false;
     this.ensureAudioGraph(audio);
     this.audioGraph?.resetSilence();
@@ -1517,6 +1605,7 @@ const defaultDeps: AudiobookPlayerDeps = {
   saveReadingSession: (bookId, event) => readerState.saveReadingSession(bookId, event),
   createAudio: () => new Audio() as unknown as AudioEngine,
   convertFileSrc: (path) => convertFileSrc(path),
+  readFileBytes: (path) => libraryAdapter.getFileBytes(path),
   fileExists: (path) => libraryAdapter.fileExists(path),
   downloadTracks: (input) => downloadAudiobook(input),
   downloadChapter: (input) => downloadAudiobookChapter(input),

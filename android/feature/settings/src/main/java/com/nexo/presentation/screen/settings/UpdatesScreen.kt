@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,6 +45,7 @@ import com.nexo.domain.update.UpdateUiState
 import com.nexo.feature.settings.R
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
+import com.nexo.ui.components.atoms.NexoProgressBar
 import com.nexo.ui.components.molecules.NexoSettingsDivider
 import com.nexo.ui.components.molecules.NexoSettingsNavRow
 import com.nexo.ui.components.molecules.NexoSettingsSection
@@ -320,9 +320,13 @@ private fun DownloadProgress(
             if (percent != null) progressBarRangeInfo = ProgressBarRangeInfo(percent / 100f, 0f..1f)
         }
     if (percent == null) {
-        LinearProgressIndicator(modifier = progressModifier)
+        NexoProgressBar(modifier = progressModifier)
     } else {
-        LinearProgressIndicator(progress = { percent / 100f }, modifier = progressModifier)
+        NexoProgressBar(
+            progress = percent / 100f,
+            showPercentage = false,
+            modifier = progressModifier,
+        )
     }
     val startedAt = remember { mutableLongStateOf(0L) }
     val startBytes = remember { mutableLongStateOf(downloadedBytes) }

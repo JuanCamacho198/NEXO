@@ -55,6 +55,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nexo.domain.cover.hasRealBookCover
 import com.nexo.domain.model.Book
+import com.nexo.domain.model.isAudiobook
 import com.nexo.feature.bookdetail.R
 import com.nexo.ui.components.atoms.CoverLightboxDialog
 import com.nexo.ui.components.atoms.CoverThumbnail
@@ -191,10 +192,15 @@ internal fun BookHeroSection(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text =
-                        if (book.progressPercentage > 0f) {
-                            stringResource(R.string.book_detail_continue_reading)
-                        } else {
-                            stringResource(R.string.book_detail_start_reading)
+                        when {
+                            book.isAudiobook() && book.progressPercentage > 0f ->
+                                stringResource(R.string.book_detail_continue_listening)
+                            book.isAudiobook() ->
+                                stringResource(R.string.book_detail_start_listening)
+                            book.progressPercentage > 0f ->
+                                stringResource(R.string.book_detail_continue_reading)
+                            else ->
+                                stringResource(R.string.book_detail_start_reading)
                         },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,

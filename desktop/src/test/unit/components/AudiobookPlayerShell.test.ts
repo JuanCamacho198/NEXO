@@ -299,7 +299,7 @@ describe('AudiobookPlayerShell', () => {
     await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
     expect(screen.getByTestId('audiobook-player-follow-along')).toBeInTheDocument();
     expect(screen.getByTestId('audiobook-player-follow-along')).toHaveTextContent(
-      'audiobook.player.chapterNotes',
+      'audiobook.player.autoTranscriptTitle',
     );
     expect(screen.getByTestId('audiobook-player-transcript-input')).toBeInTheDocument();
 
@@ -642,7 +642,7 @@ Loaded sentence two.
     await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
     await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
     const cta = await screen.findByTestId('audiobook-player-generate-transcript');
-    expect(cta).toHaveTextContent('audiobook.player.generateTranscript');
+    expect(cta).toHaveTextContent('audiobook.player.transcribeThisChapter');
 
     await fireEvent.click(cta);
     expect(transcribeChapter).not.toHaveBeenCalled();
@@ -922,5 +922,75 @@ One <00:00:05.000>two <00:00:07.000>three.
     expect(store.positionMs).toBe(5_000);
     await fireEvent.keyDown(window, { key: 'ArrowRight' });
     expect(store.positionMs).toBe(35_000);
+  });
+
+  it('renders URL-only chapter descriptions as a discrete source link instead of notes', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const transcriptPort: AudiobookTranscriptPort = {
+      fileExists: async () => false,
+      readText: async () => '',
+    };
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook({ description: 'https://archive.org/details/pride_and_prejudice' }),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: createFakeBookmarks().state,
+        transcriptPort,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-layout-split'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-companion-tab-text'));
+
+    const sourceLink = await screen.findByTestId('audiobook-player-source-link');
+    expect(sourceLink).toHaveAttribute('href', 'https://archive.org/details/pride_and_prejudice');
+    expect(screen.queryByTestId('audiobook-player-chapter-notes')).not.toBeInTheDocument();
+  });
+
+  it('supports bookmark counter badge, undo action, and continuous speed controls', async () => {
+    const harness = createPlayerHarness({
+      tracks: fakeTracks(),
+      local: { cfiLocation: 'audio:0:20000', updatedAt: '2026-01-02T00:00:00.000Z' },
+    });
+    const bookmarks = createFakeBookmarks();
+    render(AudiobookPlayerShell, {
+      props: {
+        book: fakeBook(),
+        t,
+        onBack: vi.fn(),
+        player: harness.store,
+        bookmarks: bookmarks.state,
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-scrubber')).toBeInTheDocument(),
+    );
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-bookmark'));
+    await waitFor(() =>
+      expect(screen.getByTestId('audiobook-player-bookmark-count')).toHaveTextContent('1'),
+    );
+    await fireEvent.click(screen.getByTestId('audiobook-player-bookmark-undo'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('audiobook-player-bookmark-count')).not.toBeInTheDocument(),
+    );
+
+    await fireEvent.click(screen.getByTestId('audiobook-player-action-speed'));
+    await fireEvent.click(screen.getByTestId('audiobook-player-speed-1'));
+    expect(harness.store.playbackRate).toBe(1);
+    await fireEvent.click(screen.getByTestId('audiobook-player-speed-increase'));
+    expect(harness.store.playbackRate).toBe(1.05);
+    expect(screen.getByTestId('audiobook-player-speed-value')).toHaveTextContent('1.05x');
+    await fireEvent.click(screen.getByTestId('audiobook-player-speed-decrease'));
+    expect(harness.store.playbackRate).toBe(1);
   });
 });

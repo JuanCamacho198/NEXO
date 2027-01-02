@@ -231,6 +231,14 @@ interface CatalogProvider {
         language: String?,
     ): PagedResult = topic(term, page)
 
+    /** Language- and sort-scoped topic rail page; defaults to [topic] for source compatibility. */
+    suspend fun topic(
+        term: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
+    ): PagedResult = topic(term, page, language)
+
     /** Fail-closed capability probe: false means "do not build a topic rail". */
     fun supportsTopic(): Boolean = false
 }

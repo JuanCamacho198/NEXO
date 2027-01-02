@@ -47,6 +47,112 @@ data class InternetArchiveEbookDocDto(
 )
 
 /**
+ * Localized equivalents for every closed topic in `TOPIC_ROTATION` so
+ * Internet Archive Lucene queries (used as fallback for genre rails and
+ * topic sections) find books whose title/subject/description are cataloged in
+ * the reader's language (e.g. `"adventure"` + `"es"` → `"aventura" OR "aventuras" OR "adventure"`).
+ */
+private val LOCALIZED_TOPIC_TERMS: Map<String, Map<String, List<String>>> =
+    mapOf(
+        "science fiction" to
+            mapOf(
+                "es" to listOf("ciencia ficción", "ciencia ficcion", "science fiction"),
+                "fr" to listOf("science-fiction", "science fiction"),
+                "de" to listOf("science-fiction", "science fiction", "utopische"),
+                "pt" to listOf("ficção científica", "ficcao cientifica", "science fiction"),
+                "it" to listOf("fantascienza", "science fiction"),
+            ),
+        "adventure" to
+            mapOf(
+                "es" to listOf("aventura", "aventuras", "adventure"),
+                "fr" to listOf("aventure", "aventures", "adventure"),
+                "de" to listOf("abenteuer", "adventure"),
+                "pt" to listOf("aventura", "aventuras", "adventure"),
+                "it" to listOf("avventura", "avventure", "adventure"),
+            ),
+        "history" to
+            mapOf(
+                "es" to listOf("historia", "história", "history"),
+                "fr" to listOf("histoire", "history"),
+                "de" to listOf("geschichte", "history"),
+                "pt" to listOf("história", "historia", "history"),
+                "it" to listOf("storia", "history"),
+            ),
+        "travel" to
+            mapOf(
+                "es" to listOf("viajes", "viaje", "travel"),
+                "fr" to listOf("voyage", "voyages", "travel"),
+                "de" to listOf("reisen", "reise", "travel"),
+                "pt" to listOf("viagem", "viagens", "travel"),
+                "it" to listOf("viaggio", "viaggi", "travel"),
+            ),
+        "poetry" to
+            mapOf(
+                "es" to listOf("poesía", "poesia", "poemas", "poetry"),
+                "fr" to listOf("poésie", "poesie", "poèmes", "poetry"),
+                "de" to listOf("gedichte", "lyrik", "poesie", "poetry"),
+                "pt" to listOf("poesia", "poemas", "poetry"),
+                "it" to listOf("poesia", "poesie", "poetry"),
+            ),
+        "philosophy" to
+            mapOf(
+                "es" to listOf("filosofía", "filosofia", "philosophy"),
+                "fr" to listOf("philosophie", "philosophy"),
+                "de" to listOf("philosophie", "philosophy"),
+                "pt" to listOf("filosofia", "philosophy"),
+                "it" to listOf("filosofia", "philosophy"),
+            ),
+        "drama" to
+            mapOf(
+                "es" to listOf("teatro", "drama", "comedia"),
+                "fr" to listOf("théâtre", "theatre", "drame", "drama"),
+                "de" to listOf("drama", "theater", "schauspiel"),
+                "pt" to listOf("teatro", "drama"),
+                "it" to listOf("teatro", "dramma", "drama"),
+            ),
+        "romance" to
+            mapOf(
+                "es" to listOf("romance", "novela romántica", "amor"),
+                "fr" to listOf("romance", "amour", "roman d'amour"),
+                "de" to listOf("liebesroman", "romantik", "romance"),
+                "pt" to listOf("romance", "amor"),
+                "it" to listOf("romanzo rosa", "amore", "romance"),
+            ),
+        "mystery" to
+            mapOf(
+                "es" to listOf("misterio", "policiaca", "detectives", "mystery"),
+                "fr" to listOf("mystère", "mystere", "policier", "mystery"),
+                "de" to listOf("krimi", "kriminalroman", "geheimnis", "mystery"),
+                "pt" to listOf("mistério", "misterio", "policial", "mystery"),
+                "it" to listOf("mistero", "giallo", "mystery"),
+            ),
+        "horror" to
+            mapOf(
+                "es" to listOf("terror", "horror", "miedo"),
+                "fr" to listOf("horreur", "terreur", "fantastique", "horror"),
+                "de" to listOf("horror", "grusel", "schauerroman"),
+                "pt" to listOf("terror", "horror"),
+                "it" to listOf("orrore", "terrore", "horror"),
+            ),
+    )
+
+private fun localizedQueryTerms(
+    trimmedQuery: String,
+    language: String?,
+): List<String> {
+    val lang =
+        language
+            ?.trim()
+            ?.lowercase()
+            ?.substringBefore('-')
+            ?.substringBefore('_')
+            ?.takeIf { it.isNotEmpty() }
+            ?: return listOf(trimmedQuery)
+    val localized = LOCALIZED_TOPIC_TERMS[trimmedQuery.lowercase()]?.get(lang)
+    return localized?.distinct() ?: listOf(trimmedQuery)
+}
+
+/**
  * Builds the Lucene query against `archive.org/advancedsearch.php` restricted
  * strictly to DRM-free public-domain eBooks (`mediatype:texts`, EPUB/Text PDF,
  * `possible_copyright_status:not_in_copyright`).
@@ -64,8 +170,9 @@ fun buildInternetArchiveEbooksQuery(
         )
     val trimmedQuery = query.trim()
     if (trimmedQuery.isNotEmpty()) {
-        val escaped = trimmedQuery.replace("\"", "\\\"")
-        clauses += "(title:(\"$escaped\") OR creator:(\"$escaped\") OR description:(\"$escaped\"))"
+        val terms = localizedQueryTerms(trimmedQuery, language)
+        val termExpr = terms.joinToString(" OR ") { "\"${it.replace("\"", "\\\"")}\"" }
+        clauses += "(title:($termExpr) OR creator:($termExpr) OR description:($termExpr) OR subject:($termExpr))"
     }
     internetArchiveLanguageClause(language)?.let { clauses += "language:$it" }
     return clauses.joinToString(" AND ")

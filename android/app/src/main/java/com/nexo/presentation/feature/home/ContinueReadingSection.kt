@@ -274,7 +274,10 @@ fun ContinueReadingCard(
                     Box(modifier = Modifier.weight(1f)) {
                         LastReadText(updatedAtEpochMillis = book.progressUpdatedAtEpochMillis)
                     }
-                    PlayButton(onClick = { onContinueReading(book.id, book.filePath, book.format) })
+                    PlayButton(
+                        isAudiobook = book.isAudiobook(),
+                        onClick = { onContinueReading(book.id, book.filePath, book.format) },
+                    )
                 }
             }
         }
@@ -316,9 +319,15 @@ private fun ChapterRow(book: Book) {
  * the whole Home, so it carries the screen's one solid accent.
  */
 @Composable
-private fun PlayButton(onClick: () -> Unit) {
+private fun PlayButton(
+    isAudiobook: Boolean,
+    onClick: () -> Unit,
+) {
     val colors = nexoColors
-    val label = stringResource(R.string.home_continuar)
+    val label =
+        stringResource(
+            if (isAudiobook) R.string.home_continue_listening else R.string.home_continuar,
+        )
     Box(
         modifier =
             Modifier

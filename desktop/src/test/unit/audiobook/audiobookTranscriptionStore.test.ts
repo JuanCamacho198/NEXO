@@ -273,9 +273,11 @@ describe('AudiobookTranscriptionStore batch transcription', () => {
     expect(transcribed.map((item) => item.trackIndex)).toEqual([0, 3]);
   });
 
-  it('stops cleanly when cancelBatchTranscription is called mid-run', async () => {
+  it('stops cleanly and invokes native cancelTranscription when cancelBatchTranscription is called mid-run', async () => {
     let resolveFirst!: (vtt: string) => void;
+    const cancelTranscription = vi.fn().mockResolvedValue(true);
     const port = fakePort({
+      cancelTranscription,
       transcribeChapter: vi.fn(
         (input) =>
           new Promise<string>((resolve) => {
@@ -305,6 +307,7 @@ describe('AudiobookTranscriptionStore batch transcription', () => {
 
     store.cancelBatchTranscription();
     expect(store.batchProgress?.cancelled).toBe(true);
+    expect(cancelTranscription).toHaveBeenCalledTimes(1);
 
     resolveFirst('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nDone\n');
     const result = await promise;

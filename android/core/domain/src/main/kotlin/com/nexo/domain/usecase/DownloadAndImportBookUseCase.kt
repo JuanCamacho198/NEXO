@@ -107,7 +107,7 @@ class DownloadAndImportBookUseCase(
                     libraryRepository.findOwned(book.id)
                 }
             if (owned != null) {
-                send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE))
+                send(DownloadImportState.Duplicate(DUPLICATE_MESSAGE, owned))
                 return@channelFlow
             }
 

@@ -76,13 +76,15 @@ open class GutendexCatalogProvider(
         term: String,
         page: Int,
         language: String?,
+    ): PagedResult = topic(term, page, language, DiscoverSortOrder.RELEVANCE)
+
+    override suspend fun topic(
+        term: String,
+        page: Int,
+        language: String?,
+        sort: DiscoverSortOrder,
     ): PagedResult {
-        val result =
-            if (language.isNullOrBlank()) {
-                ds.topic(term, page)
-            } else {
-                ds.topic(term, page, language = language)
-            }
+        val result = ds.topic(term, page, language = language?.takeIf { it.isNotBlank() }, sort = sort)
         return toPagedResult(result.books, page, result.totalCount)
     }
 

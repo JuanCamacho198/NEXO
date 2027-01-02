@@ -66,27 +66,24 @@ class CoverThumbnailLoadFailureTest {
     }
 
     @Test
-    fun `real cover path that fails to load still reports at ERROR`() {
+    fun `missing cover path reports at WARN and does not emit Sentry error`() {
         reportCoverLoadFailure("/tmp/nexo-missing-cover.png")
 
         assertEquals(
-            "A genuine load failure must keep its ERROR severity so Sentry still sees it",
-            DebugLog.Level.ERROR,
+            "A cover load failure falls back visually and must log at WARN, not ERROR (NEXO-ANDROID-1X)",
+            DebugLog.Level.WARN,
             DebugLog.events.value
                 .single()
                 .level,
         )
-        assertEquals(
-            "The ERROR event must reach the error ring that Sentry egress reads",
-            DebugLog.Level.ERROR,
-            DebugLog.errorEvents.value
-                .single()
-                .level,
+        assertTrue(
+            "Cover load failures must not reach the Sentry error ring",
+            DebugLog.errorEvents.value.isEmpty(),
         )
     }
 
     @Test
-    fun `warn and error messages are distinguishable in Sentry`() {
+    fun `absent and failed cover messages remain distinguishable`() {
         reportCoverLoadFailure(null)
         val absent =
             DebugLog.events.value
@@ -121,16 +118,28 @@ class CoverThumbnailLoadFailureTest {
     }
 
     @Test
-    fun `remote cover with a non network failure stays an error`() {
+    fun `remote cover with a non network failure reports at WARN not ERROR`() {
         reportCoverLoadFailure("https://covers.example/a.jpg", IllegalStateException("decode"))
 
-        assertEquals(1, DebugLog.errorEvents.value.size)
+        assertTrue(DebugLog.errorEvents.value.isEmpty())
+        assertEquals(
+            DebugLog.Level.WARN,
+            DebugLog.events.value
+                .single()
+                .level,
+        )
     }
 
     @Test
-    fun `local cover that fails with an io error stays an error`() {
+    fun `local cover that fails with an io error reports at WARN not ERROR`() {
         reportCoverLoadFailure("/data/covers/a.jpg", java.io.IOException("corrupt"))
 
-        assertEquals(1, DebugLog.errorEvents.value.size)
+        assertTrue(DebugLog.errorEvents.value.isEmpty())
+        assertEquals(
+            DebugLog.Level.WARN,
+            DebugLog.events.value
+                .single()
+                .level,
+        )
     }
 }

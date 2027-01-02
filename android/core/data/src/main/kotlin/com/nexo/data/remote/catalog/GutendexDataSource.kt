@@ -112,12 +112,13 @@ open class GutendexDataSource(
         pageSize: Int = DEFAULT_PAGE_SIZE,
     ): CatalogSearchResult = topic(term, page, pageSize, language = null)
 
-    /** Topic shelf page with optional ISO-639-1 [language] filter. */
+    /** Topic shelf page with optional ISO-639-1 [language] filter and [sort] order. */
     open suspend fun topic(
         term: String,
         page: Int,
         pageSize: Int = DEFAULT_PAGE_SIZE,
         language: String?,
+        sort: DiscoverSortOrder = DiscoverSortOrder.RELEVANCE,
     ): CatalogSearchResult {
         val size = clampPageSize(pageSize)
         val langParam =
@@ -127,7 +128,13 @@ open class GutendexDataSource(
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { "&languages=${it.encode()}" }
                 .orEmpty()
-        val params = "topic=${term.encode()}&page=$page$langParam"
+        val sortParam =
+            when (sort) {
+                DiscoverSortOrder.RELEVANCE -> ""
+                DiscoverSortOrder.POPULAR -> "&sort=popular"
+                DiscoverSortOrder.NEWEST -> "&sort=descending"
+            }
+        val params = "topic=${term.encode()}&page=$page$langParam$sortParam"
         val res = transport.getWithRetry("$baseUrl/books/?$params")
         val data = json.decodeFromString<GutendexSearchResponse>(res.body)
         val books = data.results.mapNotNull(::mapGutendexBook).take(size)

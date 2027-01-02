@@ -319,6 +319,7 @@ fn main() {
             commands::cancel_transcription_model_download,
             commands::delete_transcription_model,
             commands::transcribe_audiobook_chapter,
+            commands::cancel_audiobook_transcription,
             commands::save_audiobook_transcript,
             commands::get_transcription_runtime_status,
             commands::download_transcription_runtime,

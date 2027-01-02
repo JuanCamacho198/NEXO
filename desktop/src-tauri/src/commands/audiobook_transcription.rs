@@ -8,12 +8,12 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -1302,6 +1302,7 @@ fn map_tinyasr_error(err: TinyAsrError) -> TranscriptionError {
         TinyAsrErrorKind::TooLarge => ERR_TRANSCRIPTION_TOO_LARGE,
         TinyAsrErrorKind::AudioDecode | TinyAsrErrorKind::RuntimeFailed => ERR_RUNTIME_FAILED,
         TinyAsrErrorKind::OutputMissing => ERR_OUTPUT_MISSING,
+        TinyAsrErrorKind::Cancelled => ERR_TRANSCRIPTION_CANCELLED,
         TinyAsrErrorKind::Io => ERR_IO,
     };
     TranscriptionError::new(code, err.detail)
@@ -1810,6 +1811,138 @@ pub struct TranscriptionRequest {
 pub trait TranscriptionEngine: Send + Sync {
     fn engine_name(&self) -> &'static str;
     fn transcribe(&self, request: &TranscriptionRequest) -> Result<String, TranscriptionError>;
+    fn transcribe_cancellable(
+        &self,
+        request: &TranscriptionRequest,
+        cancel: &AtomicBool,
+    ) -> Result<String, TranscriptionError> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(TranscriptionError::new(
+                ERR_TRANSCRIPTION_CANCELLED,
+                "Audiobook transcription cancelled",
+            ));
+        }
+        self.transcribe(request)
+    }
+}
+
+fn active_transcription_slot() -> &'static Mutex<Option<Arc<AtomicBool>>> {
+    static SLOT: OnceLock<Mutex<Option<Arc<AtomicBool>>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+struct ActiveTranscriptionGuard {
+    cancel: Arc<AtomicBool>,
+}
+
+impl ActiveTranscriptionGuard {
+    fn register() -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut guard) = active_transcription_slot().lock() {
+            if let Some(prev) = guard.replace(Arc::clone(&cancel)) {
+                prev.store(true, Ordering::Relaxed);
+            }
+        }
+        Self { cancel }
+    }
+
+    fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
+    }
+}
+
+impl Drop for ActiveTranscriptionGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = active_transcription_slot().lock() {
+            if guard.as_ref().is_some_and(|current| Arc::ptr_eq(current, &self.cancel)) {
+                *guard = None;
+            }
+        }
+    }
+}
+
+/// Signals any in-flight audiobook chapter transcription to abort immediately.
+pub fn cancel_active_transcription() -> bool {
+    if let Ok(guard) = active_transcription_slot().lock() {
+        if let Some(flag) = guard.as_ref() {
+            flag.store(true, Ordering::Relaxed);
+            return true;
+        }
+    }
+    false
+}
+
+fn run_command_cancellable(
+    binary: &Path,
+    args: &[String],
+    cancel: &AtomicBool,
+    engine_label: &str,
+) -> Result<Output, TranscriptionError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(TranscriptionError::new(
+            ERR_TRANSCRIPTION_CANCELLED,
+            "Audiobook transcription cancelled",
+        ));
+    }
+    let mut child = Command::new(binary)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| {
+            TranscriptionError::new(
+                ERR_RUNTIME_FAILED,
+                format!("Failed to run {engine_label}: {err}"),
+            )
+        })?;
+
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = stdout_handle {
+                let _ = h.join();
+            }
+            if let Some(h) = stderr_handle {
+                let _ = h.join();
+            }
+            return Err(TranscriptionError::new(
+                ERR_TRANSCRIPTION_CANCELLED,
+                "Audiobook transcription cancelled",
+            ));
+        }
+        match child.try_wait() {
+            Ok(Some(exit_status)) => break exit_status,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(TranscriptionError::new(
+                    ERR_RUNTIME_FAILED,
+                    format!("Failed while waiting for {engine_label}: {err}"),
+                ));
+            }
+        }
+    };
+
+    let stdout = stdout_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = stderr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    Ok(Output { status, stdout, stderr })
 }
 
 pub struct WhisperEngine {
@@ -2236,6 +2369,15 @@ impl TranscriptionEngine for WhisperEngine {
     }
 
     fn transcribe(&self, request: &TranscriptionRequest) -> Result<String, TranscriptionError> {
+        let never = AtomicBool::new(false);
+        self.transcribe_cancellable(request, &never)
+    }
+
+    fn transcribe_cancellable(
+        &self,
+        request: &TranscriptionRequest,
+        cancel: &AtomicBool,
+    ) -> Result<String, TranscriptionError> {
         let binary = find_runtime_binary_with_managed(
             "NEXO_WHISPER_BIN",
             &["whisper-cli", "whisper"],
@@ -2249,21 +2391,32 @@ impl TranscriptionEngine for WhisperEngine {
         })?;
         let output_base =
             std::env::temp_dir().join(format!("nexo-whisper-{}", uuid::Uuid::new_v4()));
+        let vtt_path = PathBuf::from(format!("{}.vtt", output_base.to_string_lossy()));
+        let json_path = PathBuf::from(format!("{}.json", output_base.to_string_lossy()));
         let args = whisper_args(request, &output_base);
-        let mut output = Command::new(&binary).args(&args).output().map_err(|err| {
-            TranscriptionError::new(ERR_RUNTIME_FAILED, format!("Failed to run Whisper: {err}"))
-        })?;
+        let mut output = match run_command_cancellable(&binary, &args, cancel, "Whisper") {
+            Ok(out) => out,
+            Err(err) => {
+                let _ = fs::remove_file(&vtt_path);
+                let _ = fs::remove_file(&json_path);
+                return Err(err);
+            }
+        };
         if !output.status.success() && args.iter().any(|arg| arg == "-ojf") {
             let fallback_args: Vec<String> =
                 args.iter().filter(|arg| arg.as_str() != "-ojf").cloned().collect();
-            if let Ok(fallback) = Command::new(&binary).args(&fallback_args).output() {
-                if fallback.status.success() {
+            match run_command_cancellable(&binary, &fallback_args, cancel, "Whisper") {
+                Ok(fallback) if fallback.status.success() => {
                     output = fallback;
                 }
+                Err(err) if err.code == ERR_TRANSCRIPTION_CANCELLED => {
+                    let _ = fs::remove_file(&vtt_path);
+                    let _ = fs::remove_file(&json_path);
+                    return Err(err);
+                }
+                _ => {}
             }
         }
-        let vtt_path = PathBuf::from(format!("{}.vtt", output_base.to_string_lossy()));
-        let json_path = PathBuf::from(format!("{}.json", output_base.to_string_lossy()));
         let file_content = fs::read_to_string(&vtt_path).ok();
         let json_content = fs::read_to_string(&json_path).ok();
         let _ = fs::remove_file(&vtt_path);
@@ -2309,6 +2462,15 @@ impl TranscriptionEngine for ParakeetEngine {
     }
 
     fn transcribe(&self, request: &TranscriptionRequest) -> Result<String, TranscriptionError> {
+        let never = AtomicBool::new(false);
+        self.transcribe_cancellable(request, &never)
+    }
+
+    fn transcribe_cancellable(
+        &self,
+        request: &TranscriptionRequest,
+        cancel: &AtomicBool,
+    ) -> Result<String, TranscriptionError> {
         let binary = find_runtime_binary("NEXO_PARAKEET_BIN", &["sherpa-onnx-offline"]).ok_or_else(
             || {
                 TranscriptionError::new(
@@ -2319,9 +2481,7 @@ impl TranscriptionEngine for ParakeetEngine {
         )?;
         let (tokens, encoder, decoder, joiner) = find_parakeet_files(&request.model_path)?;
         let args = parakeet_args(&tokens, &encoder, &decoder, &joiner, &request.audio_path);
-        let output = Command::new(&binary).args(&args).output().map_err(|err| {
-            TranscriptionError::new(ERR_RUNTIME_FAILED, format!("Failed to run Parakeet: {err}"))
-        })?;
+        let output = run_command_cancellable(&binary, &args, cancel, "Parakeet")?;
         if !output.status.success() {
             return Err(TranscriptionError::new(
                 ERR_RUNTIME_FAILED,
@@ -2339,11 +2499,21 @@ impl TranscriptionEngine for TinyAsrEngine {
     }
 
     fn transcribe(&self, request: &TranscriptionRequest) -> Result<String, TranscriptionError> {
-        tinyasr_engine::transcribe_audio_file(
+        let never = AtomicBool::new(false);
+        self.transcribe_cancellable(request, &never)
+    }
+
+    fn transcribe_cancellable(
+        &self,
+        request: &TranscriptionRequest,
+        cancel: &AtomicBool,
+    ) -> Result<String, TranscriptionError> {
+        tinyasr_engine::transcribe_audio_file_cancellable(
             &request.model_path,
             &request.audio_path,
             request.language.as_deref(),
             request.duration_ms,
+            cancel,
         )
         .map_err(map_tinyasr_error)
     }
@@ -2501,18 +2671,34 @@ pub async fn transcribe_audiobook_chapter(
         language,
         duration_ms,
     };
-    let raw_vtt = tokio::task::spawn_blocking(move || engine.transcribe(&request))
-        .await
-        .map_err(|err| {
-            CommandError::coded(ERR_RUNTIME_FAILED, format!("Transcription worker failed: {err}"))
-        })?
-        .map_err(|err| CommandError::coded(&err.code, err.to_string()))?;
+    let guard = ActiveTranscriptionGuard::register();
+    let cancel_flag = guard.cancel_flag();
+    let worker_cancel = Arc::clone(&cancel_flag);
+    let raw_vtt = tokio::task::spawn_blocking(move || {
+        engine.transcribe_cancellable(&request, &worker_cancel)
+    })
+    .await
+    .map_err(|err| {
+        CommandError::coded(ERR_RUNTIME_FAILED, format!("Transcription worker failed: {err}"))
+    })?
+    .map_err(|err| CommandError::coded(&err.code, err.to_string()))?;
+    if cancel_flag.load(Ordering::Relaxed) {
+        return Err(CommandError::coded(
+            ERR_TRANSCRIPTION_CANCELLED,
+            "Audiobook transcription cancelled",
+        ));
+    }
     let vtt_content = ensure_webvtt_output(&raw_vtt, duration_ms)
         .map_err(|err| CommandError::coded(&err.code, err.to_string()))?;
     let transcript_path = transcript_path_for_audio(&audio_path);
     write_transcript_atomic(&transcript_path, &vtt_content)
         .map_err(|err| CommandError::coded(&err.code, err.to_string()))?;
     Ok(vtt_content)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub fn cancel_audiobook_transcription() -> Result<bool, CommandError> {
+    Ok(cancel_active_transcription())
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -3306,5 +3492,18 @@ mod tests {
 
         server.abort();
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cancel_active_transcription_signals_registered_guard_and_clears_on_drop() {
+        assert!(!cancel_active_transcription());
+        {
+            let guard = ActiveTranscriptionGuard::register();
+            let flag = guard.cancel_flag();
+            assert!(!flag.load(Ordering::Relaxed));
+            assert!(cancel_active_transcription());
+            assert!(flag.load(Ordering::Relaxed));
+        }
+        assert!(!cancel_active_transcription());
     }
 }
