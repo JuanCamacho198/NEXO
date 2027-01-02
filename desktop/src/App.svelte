@@ -10,6 +10,7 @@
   import AudiobookMiniPlayer from '$lib/features/audiobook/AudiobookMiniPlayer.svelte';
   import { audiobookPlayerStore } from '$lib/features/audiobook/audiobookPlayerStore.svelte';
   import ImportProgressBanner from '$lib/shared/ui/feedback/ImportProgressBanner.svelte';
+  import BackgroundDownloadsPill from '$lib/shared/ui/feedback/BackgroundDownloadsPill.svelte';
   import SyncAuthBanner from '$lib/shared/ui/feedback/SyncAuthBanner.svelte';
   import CustomTitlebar from '$lib/shared/ui/layout/CustomTitlebar.svelte';
   import { routeShowsShell } from '$lib/shared/ui/layout/routeLayout';
@@ -245,6 +246,12 @@
     <AppRouter />
     <AppModals />
     <ImportProgressBanner />
+    <BackgroundDownloadsPill
+      t={appState.t}
+      lifted={appState.isInitialized &&
+        navigationState.route !== 'audiobook' &&
+        audiobookPlayerStore.bookId !== null}
+    />
     <SyncAuthBanner />
     {#if debugState.enabled}
       <DebugToggle />

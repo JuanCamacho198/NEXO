@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -148,7 +149,12 @@ internal fun FollowAlongPeekCard(
         tonalElevation = 4.dp,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 10.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 8.dp, bottom = 10.dp),
         ) {
             SheetHandle()
             Spacer(modifier = Modifier.height(8.dp))
@@ -207,7 +213,7 @@ internal fun CompanionPanel(
     transcriptSyncing: Boolean,
     canGenerateTranscript: Boolean = false,
     onLoadTranscript: () -> Unit,
-    onGenerateTranscript: () -> Unit,
+    onGenerateTranscript: (modelId: String) -> Unit,
     onSeekToCue: (AudiobookCue) -> Unit,
     highlights: List<Highlight> = emptyList(),
     onHighlightSelection: (AudiobookHighlightRange, String, String) -> Unit = { _, _, _ -> },
@@ -298,6 +304,7 @@ internal fun CompanionPanel(
                         Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
                             .padding(horizontal = 16.dp)
                             .padding(top = 8.dp)
                             .padding(bottom = if (layout == CompanionLayout.FULLSCREEN) 104.dp else 24.dp),
@@ -429,7 +436,7 @@ internal fun FloatingAudioBar(
         }
     }
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().navigationBarsPadding(),
         shape = RoundedCornerShape(28.dp),
         color = colors.surface,
         tonalElevation = 6.dp,

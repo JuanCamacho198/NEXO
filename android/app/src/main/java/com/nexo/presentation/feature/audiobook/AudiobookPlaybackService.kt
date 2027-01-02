@@ -9,12 +9,18 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.nexo.MainActivity
 import com.nexo.presentation.navigation.OpenAudiobookPlayerRequests
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Background playback host for offline and streamed audiobooks.
@@ -28,15 +34,23 @@ import com.nexo.presentation.navigation.OpenAudiobookPlayerRequests
 @OptIn(UnstableApi::class)
 class AudiobookPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
+    private var voiceLevelProcessor: AudiobookVoiceLevelProcessor? = null
 
     private val playerListener =
         object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 applyVolumeBoost()
+                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                    voiceLevelProcessor?.resetLevels()
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) applyVolumeBoost()
+                if (isPlaying) {
+                    applyVolumeBoost()
+                } else {
+                    voiceLevelProcessor?.resetLevels()
+                }
             }
         }
 
@@ -49,9 +63,28 @@ class AudiobookPlaybackService : MediaSessionService() {
                 .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
                 .build()
         val audioSettings = SharedPreferencesAudiobookAudioSettingsStore(this).load()
+        val processor =
+            AudiobookVoiceLevelProcessor(
+                onLevelsUpdated = { levels -> _voiceLevels.value = levels },
+            )
+        voiceLevelProcessor = processor
+        val renderersFactory =
+            object : DefaultRenderersFactory(this) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                ): AudioSink =
+                    DefaultAudioSink
+                        .Builder(context)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .setAudioProcessors(arrayOf(processor))
+                        .build()
+            }
         val player =
             ExoPlayer
-                .Builder(this)
+                .Builder(this, renderersFactory)
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .setSeekBackIncrementMs(audioSettings.skipBackSeconds * MILLIS_PER_SECOND)
@@ -82,6 +115,8 @@ class AudiobookPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        voiceLevelProcessor?.resetLevels()
+        voiceLevelProcessor = null
         mediaSession?.run {
             player.removeListener(playerListener)
             player.release()
@@ -95,6 +130,10 @@ class AudiobookPlaybackService : MediaSessionService() {
     companion object {
         private const val MILLIS_PER_SECOND = 1_000L
         private const val PLAYER_OPEN_REQUEST_CODE = 7412
+
+        private val _voiceLevels =
+            MutableStateFlow(FloatArray(AudiobookVoiceLevelProcessor.DEFAULT_BAR_COUNT))
+        val voiceLevels: StateFlow<FloatArray> = _voiceLevels.asStateFlow()
 
         /**
          * Launch intent for the media notification card: single-top so an

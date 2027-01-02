@@ -47,4 +47,6 @@
         <item quantity="one">%d book</item>
         <item quantity="other">%d books</item>
     </plurals>
+    <string name="cover_lightbox_close">Close cover preview</string>
+    <string name="cover_lightbox_image_description">Full-screen cover preview</string>
 </resources>

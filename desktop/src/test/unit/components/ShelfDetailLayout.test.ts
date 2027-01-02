@@ -214,4 +214,14 @@ describe('ShelfDetailModal layout', () => {
     await screen.findByRole('button', { name: 'shelf.startReading' });
     expect(screen.queryByRole('button', { name: /shelf\.findCover/ })).toBeNull();
   });
+
+  it('opens the fullscreen cover lightbox when clicking the cover and closes on Escape', async () => {
+    mount({ ...BOOK, coverPath: 'https://example.org/dune.jpg' });
+    const coverBtn = await screen.findByTestId('shelf-detail-cover-button');
+    await fireEvent.click(coverBtn);
+    expect(screen.getByTestId('cover-lightbox-modal')).toBeInTheDocument();
+
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('cover-lightbox-modal')).not.toBeInTheDocument();
+  });
 });

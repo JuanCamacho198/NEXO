@@ -1,5 +1,6 @@
 package com.nexo.presentation.notification
 
+import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.notification.ToastRequest
 import com.nexo.domain.notification.ToastType
@@ -57,5 +58,24 @@ class UiEventToastSinkTest {
         clock = 46_000L
         sink.push(request)
         assertEquals(2, emitted.size)
+    }
+
+    @Test
+    fun `preserves ToastType severity as NoticeTone on emitted ShowToast events`() {
+        val emitted = mutableListOf<UiEvent.ShowToast>()
+        val sink =
+            UiEventToastSink(
+                emit = { emitted += it as UiEvent.ShowToast },
+                resolveMessage = { "msg-${it.type.name}" },
+            )
+
+        sink.push(ToastRequest(type = ToastType.INFO, i18nKey = "notifications.event.update.info"))
+        sink.push(ToastRequest(type = ToastType.SUCCESS, i18nKey = "notifications.event.sync.success"))
+        sink.push(ToastRequest(type = ToastType.ERROR, i18nKey = "notifications.event.sync.error"))
+
+        assertEquals(
+            listOf(NoticeTone.INFO, NoticeTone.SUCCESS, NoticeTone.ERROR),
+            emitted.map { it.tone },
+        )
     }
 }

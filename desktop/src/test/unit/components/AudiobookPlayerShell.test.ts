@@ -147,6 +147,11 @@ describe('AudiobookPlayerShell', () => {
     expect(screen.getByText('Jane Austen')).toBeInTheDocument();
     expect(screen.getByTestId('audiobook-player-narrator')).toBeInTheDocument();
     expect(screen.getByTestId('audiobook-player-cover')).toBeInTheDocument();
+    const coverButton = screen.getByTestId('audiobook-player-cover-button');
+    await fireEvent.click(coverButton);
+    expect(screen.getByTestId('cover-lightbox-modal')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('cover-lightbox-close'));
+    expect(screen.queryByTestId('cover-lightbox-modal')).not.toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByTestId('audiobook-player-backdrop')).toBeInTheDocument(),
     );
@@ -340,14 +345,14 @@ describe('AudiobookPlayerShell', () => {
     );
     const waveform = screen.getByTestId('audiobook-player-waveform');
     const bars = Array.from(waveform.querySelectorAll<HTMLElement>('[data-wave-active]'));
-    expect(bars).toHaveLength(48);
+    expect(bars).toHaveLength(24);
     const activeBars = () => bars.filter((bar) => bar.dataset.waveActive === 'true');
     expect(activeBars()).toHaveLength(1);
-    expect(activeBars()[0]?.className).toContain('animate-[audiobook-wave-pulse');
+    expect(waveform.getAttribute('data-visualizer-mode')).not.toBe('idle');
 
     const scrubber = screen.getByTestId('audiobook-player-scrubber');
     await fireEvent.input(scrubber, { target: { value: '60000' } });
-    await waitFor(() => expect(activeBars()).toHaveLength(4));
+    await waitFor(() => expect(activeBars()).toHaveLength(2));
 
     unmount();
 
@@ -380,10 +385,7 @@ describe('AudiobookPlayerShell', () => {
         expect(screen.getByTestId('audiobook-player-waveform')).toBeInTheDocument(),
       );
       const reducedWaveform = screen.getByTestId('audiobook-player-waveform');
-      const reducedActive = Array.from(
-        reducedWaveform.querySelectorAll<HTMLElement>('[data-wave-active="true"]'),
-      );
-      expect(reducedActive[0]?.className).not.toContain('animate-[audiobook-wave-pulse');
+      expect(reducedWaveform).toHaveAttribute('data-visualizer-mode', 'idle');
     } finally {
       globalThis.matchMedia = originalMatchMedia;
     }

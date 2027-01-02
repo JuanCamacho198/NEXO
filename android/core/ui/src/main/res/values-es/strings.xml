@@ -47,4 +47,6 @@
         <item quantity="one">%d libro</item>
         <item quantity="other">%d libros</item>
     </plurals>
+    <string name="cover_lightbox_close">Cerrar vista previa de portada</string>
+    <string name="cover_lightbox_image_description">Vista previa de portada a pantalla completa</string>
 </resources>

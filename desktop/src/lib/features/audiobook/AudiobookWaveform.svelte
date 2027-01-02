@@ -13,6 +13,7 @@
     isPlaying,
     t,
     onScrub,
+    sampleLevels = undefined,
   }: {
     positionMs: number;
     durationMs: number;
@@ -22,13 +23,15 @@
     isPlaying: boolean;
     t: Translate;
     onScrub: (event: Event) => void;
+    sampleLevels?: (barCount: number) => number[] | null;
   } = $props();
 
-  const BAR_COUNT = 48;
-  const BAR_HEIGHTS = Array.from({ length: BAR_COUNT }, (_, index) => {
-    const primary = Math.abs(Math.sin((index + 1) * 0.63) * Math.cos(index * 0.27 + 0.4));
-    const detail = Math.abs(Math.sin(index * 1.17 + 0.8));
-    return Math.round(26 + 56 * primary + 12 * detail);
+  const BAR_COUNT = 24;
+  const REST_HEIGHTS = Array.from({ length: BAR_COUNT }, (_, index) => {
+    const center = (BAR_COUNT - 1) / 2;
+    const envelope = Math.max(0.25, 1 - Math.abs(index - center) / (center + 2));
+    const ripple = Math.abs(Math.sin(index * 0.72 + 0.5));
+    return Math.round(16 + 14 * envelope + 8 * ripple);
   });
 
   const chapterProgress = $derived(
@@ -37,6 +40,8 @@
   const activeBars = $derived(Math.round(chapterProgress * BAR_COUNT));
   const scrubberMax = $derived(Math.max(1, Math.round(durationMs)));
   let reducedMotion = $state(false);
+  let barHeights = $state<number[]>([...REST_HEIGHTS]);
+  let visualizerMode = $state<'idle' | 'analyser' | 'fallback'>('idle');
 
   $effect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -50,23 +55,81 @@
   });
 
   const animateBars = $derived(isPlaying && !reducedMotion);
+
+  function computeFallbackHeights(timeSec: number): number[] {
+    const center = (BAR_COUNT - 1) / 2;
+    return Array.from({ length: BAR_COUNT }, (_, index) => {
+      const envelope = Math.max(0.32, 1 - Math.pow((index - center) / (center + 1.6), 2));
+      const voiceA = 0.5 + 0.5 * Math.sin(timeSec * 5.2 + index * 0.62);
+      const voiceB = 0.5 + 0.5 * Math.sin(timeSec * 8.4 - index * 0.41 + 1.1);
+      const cadence = 0.65 + 0.35 * Math.sin(timeSec * 2.3 + index * 0.18);
+      const combined = (0.55 * voiceA + 0.45 * voiceB) * cadence * envelope;
+      return Math.round(18 + combined * 76);
+    });
+  }
+
+  $effect(() => {
+    if (!animateBars) {
+      visualizerMode = 'idle';
+      barHeights = [...REST_HEIGHTS];
+      return;
+    }
+
+    const readLevels = sampleLevels;
+    let rafId: number | null = null;
+    let cancelled = false;
+    let smoothed = [...REST_HEIGHTS];
+
+    const step = (timestampMs: number): void => {
+      if (cancelled) return;
+      const sampled = readLevels?.(BAR_COUNT) ?? null;
+      if (sampled && sampled.length === BAR_COUNT) {
+        visualizerMode = 'analyser';
+        smoothed = sampled.map((level, index) => {
+          const clamped = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+          const target = 16 + clamped * 82;
+          const prev = smoothed[index] ?? REST_HEIGHTS[index] ?? 20;
+          return Math.round(prev + (target - prev) * 0.45);
+        });
+      } else {
+        visualizerMode = 'fallback';
+        const targets = computeFallbackHeights(timestampMs / 1000);
+        smoothed = targets.map((target, index) => {
+          const prev = smoothed[index] ?? REST_HEIGHTS[index] ?? 20;
+          return Math.round(prev + (target - prev) * 0.35);
+        });
+      }
+      barHeights = smoothed;
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    step(typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  });
 </script>
 
 <div class="flex w-full flex-col gap-2.5" data-testid="audiobook-player-waveform-section">
   <div
-    class="flex h-14 items-center justify-between gap-0.5 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3 py-2.5 backdrop-blur-xl"
+    class="flex h-14 items-center justify-between gap-1 rounded-2xl border border-(--audiobook-glass-border) bg-(--audiobook-glass) px-3.5 py-2.5 backdrop-blur-xl"
     data-testid="audiobook-player-waveform"
+    data-visualizer-mode={visualizerMode}
     aria-hidden="true"
   >
-    {#each BAR_HEIGHTS as height, index (index)}
+    {#each barHeights as height, index (index)}
       {@const active = index < activeBars}
       <span
-        class="min-w-0.5 flex-1 origin-center rounded-full transition-[height,background-color] duration-300 {active
+        class="min-w-1 flex-1 origin-center rounded-full transition-[height,background-color] duration-100 ease-out {active
           ? 'bg-(--audiobook-accent)'
-          : 'bg-(--audiobook-wave-muted)'} {active && animateBars
-          ? 'animate-[audiobook-wave-pulse_1.5s_ease-in-out_infinite]'
-          : ''}"
-        style={`height: ${height}%; animation-delay: ${(index % 9) * 90}ms;`}
+          : 'bg-(--audiobook-wave-muted)'}"
+        style={`height: ${height}%;`}
         data-wave-active={active ? 'true' : 'false'}
       ></span>
     {/each}

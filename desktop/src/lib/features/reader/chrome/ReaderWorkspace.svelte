@@ -78,6 +78,7 @@
   import { createBookmarkHere } from './useBookmarkHere.svelte';
   import { createViewerSelection, type ViewerSelection } from '../viewer-shared/Viewer';
   import { getFormatCapabilities } from '$lib/shared/books/bookFormat';
+  import { isAudiobookBook } from '$lib/shared/books/audiobookFormat';
   import {
     getWebArticleSourceDomain,
     getWebArticleSourceUrl,
@@ -147,6 +148,7 @@
     dictionaryLookupPort?: DictionaryLookupPort;
     linkedAudiobook?: { id: string; title: string } | null;
     onSwitchToAudiobook?: (audiobookId: string) => void;
+    onRedirectToAudiobook?: (audiobookId: string) => void;
     libraryBooks?: LibraryBookDto[];
     onOpenBook?: (book: LibraryBookDto) => void;
   };
@@ -180,9 +182,17 @@
     dictionaryLookupPort: dictionaryLookupPortProp = undefined,
     linkedAudiobook = null,
     onSwitchToAudiobook = undefined,
+    onRedirectToAudiobook = undefined,
     libraryBooks = [],
     onOpenBook = undefined,
   }: Props = $props();
+
+  const isActiveBookAudiobook = $derived(isAudiobookBook(activeReadingBook));
+  $effect(() => {
+    if (activeReadingBook && isActiveBookAudiobook && onRedirectToAudiobook) {
+      onRedirectToAudiobook(activeReadingBook.id);
+    }
+  });
 
   // svelte-ignore state_referenced_locally
   const dbg = debugStateProp ?? defaultDebugState;
@@ -1478,6 +1488,8 @@
           {/await}
         </div>
       </div>
+    {:else if isActiveBookAudiobook}
+      <span class="sr-only" role="status">{t('audiobook.player.loading')}</span>
     {:else}
       <p class="font-inter text-sm text-(--color-text-inverse)">
         {t('reader.formato_no_soportado')}

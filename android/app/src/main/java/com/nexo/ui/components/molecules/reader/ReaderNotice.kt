@@ -115,6 +115,7 @@ internal fun ReaderNotice(
                     when (tone) {
                         NoticeTone.SUCCESS -> NexoIcons.Check
                         NoticeTone.INFO -> NexoIcons.Info
+                        NoticeTone.WARNING -> NexoIcons.Info
                         NoticeTone.ERROR -> NexoIcons.ErrorOutline
                     },
                 contentDescription = null,
@@ -140,6 +141,7 @@ private fun toneColor(tone: NoticeTone): Color =
     when (tone) {
         NoticeTone.SUCCESS -> SuccessTone
         NoticeTone.INFO -> ReaderSheetColors.Accent
+        NoticeTone.WARNING -> ReaderSheetColors.Accent
         NoticeTone.ERROR -> ErrorTone
     }
 

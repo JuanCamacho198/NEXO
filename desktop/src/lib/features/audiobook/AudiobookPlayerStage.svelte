@@ -11,6 +11,7 @@
   import Trash2 from 'lucide-svelte/icons/trash-2';
   import Wifi from 'lucide-svelte/icons/wifi';
   import SafeCover from '$lib/features/library/components/SafeCover.svelte';
+  import CoverLightboxModal from '$lib/shared/ui/books/CoverLightboxModal.svelte';
   import { playUiSound } from '$lib/shared/audio/uiSounds';
   import type { MessageKey } from '$lib/shared/i18n/messages.en';
   import type { ReaderBook } from '$lib/shared/types';
@@ -71,6 +72,9 @@
   const remainingLabel = $derived(
     `-${formatTrackDuration(Math.max(0, trackDurationMs - player.positionMs))}`,
   );
+  const coverPath = $derived((book.coverPath ?? '').trim());
+  const hasCover = $derived(coverPath.length > 0);
+  let coverLightboxOpen = $state(false);
 
   function onScrubInput(event: Event): void {
     const ms = Number((event.currentTarget as HTMLInputElement).value);
@@ -96,26 +100,55 @@
       : 'w-44 sm:w-52'}"
     style="box-shadow: var(--audiobook-cover-shadow)"
   >
-    <SafeCover
-      path={book.coverPath ?? ''}
-      alt={t('audiobook.player.coverAlt', { title: book.title })}
-      className="h-full w-full object-cover"
-    >
-      {#snippet fallback()}
-        <div
-          class="flex h-full w-full items-center justify-center bg-linear-to-br from-(--color-brand-soft) via-(--audiobook-tile) to-transparent"
+    {#if hasCover}
+      <div aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden">
+        <SafeCover
+          path={coverPath}
+          alt=""
+          className="h-full w-full scale-115 object-cover opacity-45 blur-xl saturate-125"
+        />
+        <div class="absolute inset-0 bg-black/20"></div>
+      </div>
+      <button
+        type="button"
+        onclick={() => (coverLightboxOpen = true)}
+        aria-label={t('cover.lightbox.open', { title: book.title })}
+        data-testid="audiobook-player-cover-button"
+        class="relative z-10 block h-full w-full cursor-zoom-in border-0 bg-transparent p-0 focus-visible:ring-2 focus-visible:ring-(--audiobook-accent) focus-visible:outline-none focus-visible:ring-inset"
+      >
+        <SafeCover
+          path={coverPath}
+          alt={t('audiobook.player.coverAlt', { title: book.title })}
+          className="h-full w-full object-contain"
         >
-          <Headphones
-            size={compact ? 32 : 40}
-            strokeWidth={1.6}
-            class="text-(--color-brand-text)"
-            aria-hidden="true"
-          />
-        </div>
-      {/snippet}
-    </SafeCover>
+          {#snippet fallback()}
+            <div
+              class="flex h-full w-full items-center justify-center bg-linear-to-br from-(--color-brand-soft) via-(--audiobook-tile) to-transparent"
+            >
+              <Headphones
+                size={compact ? 32 : 40}
+                strokeWidth={1.6}
+                class="text-(--color-brand-text)"
+                aria-hidden="true"
+              />
+            </div>
+          {/snippet}
+        </SafeCover>
+      </button>
+    {:else}
+      <div
+        class="flex h-full w-full items-center justify-center bg-linear-to-br from-(--color-brand-soft) via-(--audiobook-tile) to-transparent"
+      >
+        <Headphones
+          size={compact ? 32 : 40}
+          strokeWidth={1.6}
+          class="text-(--color-brand-text)"
+          aria-hidden="true"
+        />
+      </div>
+    {/if}
     <div
-      class="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-white/10 ring-inset"
+      class="pointer-events-none absolute inset-0 z-20 rounded-[inherit] ring-1 ring-white/10 ring-inset"
     ></div>
   </div>
 
@@ -172,6 +205,7 @@
         {elapsedLabel}
         {remainingLabel}
         isPlaying={player.isPlaying}
+        sampleLevels={(barCount) => player.sampleAudioLevels(barCount)}
         {t}
         onScrub={onScrubInput}
       />
@@ -322,6 +356,13 @@
     </div>
   {/if}
 </div>
+
+<CoverLightboxModal
+  bind:open={coverLightboxOpen}
+  coverPath={book.coverPath}
+  title={book.title}
+  {t}
+/>
 
 <style>
   .play-pause-glyph {

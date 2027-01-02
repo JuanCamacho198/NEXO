@@ -512,8 +512,8 @@ class DiscoverViewModelTest {
     fun constructorSurfaceTakesCatalogProviderAndConnectivityPorts() {
         val ctor =
             DiscoverViewModel::class.java.constructors
-                .firstOrNull { it.parameterTypes.size == 17 }
-        assertTrue("expected a 17-arg constructor", ctor != null)
+                .firstOrNull { it.parameterTypes.size == 18 }
+        assertTrue("expected an 18-arg constructor", ctor != null)
         assertEquals(CatalogProvider::class.java, ctor!!.parameterTypes[0])
         assertEquals(ConnectivityObserver::class.java, ctor.parameterTypes[1])
         assertEquals(CoroutineDispatcher::class.java, ctor.parameterTypes[2])
@@ -539,6 +539,11 @@ class DiscoverViewModelTest {
         assertEquals(
             com.nexo.presentation.feature.audiobook.AudiobookBackgroundDownloadManager::class.java,
             ctor.parameterTypes[16],
+        )
+        // App-scoped background ebook download seam is additive at the end.
+        assertEquals(
+            com.nexo.data.download.EbookBackgroundDownloader::class.java,
+            ctor.parameterTypes[17],
         )
     }
 

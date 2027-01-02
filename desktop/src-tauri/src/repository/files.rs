@@ -206,6 +206,8 @@ pub(crate) fn save_book_file_with_provenance_under(
             )
         } else if BookFormat::from_extension(raw_fmt) == Some(BookFormat::Cbz) {
             (BookFormat::Cbz.as_str(), raw_fmt, std::borrow::Cow::Borrowed(data))
+        } else if BookFormat::from_extension(raw_fmt) == Some(BookFormat::Audiobook) {
+            (BookFormat::Audiobook.as_str(), raw_fmt, std::borrow::Cow::Borrowed(data))
         } else {
             (raw_fmt, raw_fmt, std::borrow::Cow::Borrowed(data))
         };

@@ -43,13 +43,9 @@ internal object NexoSnackbarMotion {
     fun <T> exitSpec(): FiniteAnimationSpec<T> = tween(durationMillis = EXIT_DURATION_MS, easing = EXIT_EASING)
 
     /**
-     * Vertical travel for the enter transition: the full height of the surface,
-     * so it starts completely off-screen.
-     *
-     * The composable passes the surface's own measured height, but the value is
-     * only ever a *lower bound* on the real travel — overshooting just parks the
-     * surface further off-screen, which is free. That is what keeps this free of
-     * a measure-feedback loop.
+     * Vertical travel for the enter transition: the full height of the surface
+     * above the top edge (`-height -> 0`), so the floating top pill slides in
+     * smoothly from above.
      *
      * @param motionScale The platform's animation scale (see
      *   [MotionDurationScale]), where `0f` means the user has asked for reduced
@@ -61,12 +57,12 @@ internal object NexoSnackbarMotion {
         motionScale: Float = 1f,
     ): IntOffset {
         if (motionScale <= 0f) return IntOffset.Zero
-        return IntOffset(0, (height * motionScale).roundToInt())
+        return IntOffset(0, -(height * motionScale).roundToInt())
     }
 
     /**
-     * Vertical travel for the exit transition: the surface slides back down by
-     * its own height, mirroring [enterOffset].
+     * Vertical travel for the exit transition: the surface slides back upward
+     * by its own height, mirroring [enterOffset].
      */
     fun exitOffset(
         height: Int,

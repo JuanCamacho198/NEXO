@@ -2,6 +2,7 @@ package com.nexo.presentation.notification
 
 import androidx.annotation.StringRes
 import com.nexo.R
+import com.nexo.domain.event.NoticeTone
 import com.nexo.domain.event.UiEvent
 import com.nexo.domain.notification.NotificationErrorHygiene
 import com.nexo.domain.notification.ToastRequest
@@ -50,7 +51,13 @@ class UiEventToastSink(
             }
         if (isDuplicate) return
 
-        emit(UiEvent.ShowToast(message))
+        val tone =
+            when (request.type) {
+                ToastType.INFO -> NoticeTone.INFO
+                ToastType.SUCCESS -> NoticeTone.SUCCESS
+                ToastType.ERROR -> NoticeTone.ERROR
+            }
+        emit(UiEvent.ShowToast(message = message, tone = tone))
     }
 
     companion object {

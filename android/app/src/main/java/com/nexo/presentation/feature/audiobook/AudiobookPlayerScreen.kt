@@ -8,15 +8,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -93,6 +97,7 @@ fun AudiobookPlayerScreen(
     controller: AudiobookPlayerController,
     onNavigateBack: () -> Unit,
     onSwitchToReading: (String) -> Unit = {},
+    onOpenBookDetail: (String) -> Unit = {},
     dictionaryRepository: DictionaryRepository? = null,
     definitionRepository: DefinitionRepository? = null,
     translationRepository: TranslationRepository? = null,
@@ -100,6 +105,7 @@ fun AudiobookPlayerScreen(
     translationPreferences: TranslationPreferences? = null,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
+    val voiceLevels by controller.voiceLevels.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val bookmarkSavedMessage = stringResource(R.string.audiobook_player_bookmark_saved)
     LaunchedEffect(controller) {
@@ -149,9 +155,11 @@ fun AudiobookPlayerScreen(
             else -> {
                 AudiobookPlayerContent(
                     state = state,
+                    voiceLevels = voiceLevels,
                     controller = controller,
                     onNavigateBack = onNavigateBack,
                     onSwitchToReading = onSwitchToReading,
+                    onOpenBookDetail = onOpenBookDetail,
                     snackbarHostState = snackbarHostState,
                     dictionaryRepository = dictionaryRepository,
                     definitionRepository = definitionRepository,
@@ -168,9 +176,11 @@ fun AudiobookPlayerScreen(
 @Composable
 private fun AudiobookPlayerContent(
     state: AudiobookPlaybackUiState,
+    voiceLevels: FloatArray,
     controller: AudiobookPlayerController,
     onNavigateBack: () -> Unit,
     onSwitchToReading: (String) -> Unit,
+    onOpenBookDetail: (String) -> Unit,
     snackbarHostState: SnackbarHostState,
     dictionaryRepository: DictionaryRepository?,
     definitionRepository: DefinitionRepository?,
@@ -249,13 +259,15 @@ private fun AudiobookPlayerContent(
         }
     }
     val loadTranscript: () -> Unit = { transcriptPicker.launch("*/*") }
-    val generateTranscript: () -> Unit = {
+    val generateTranscript: (String) -> Unit = { requestedModelId ->
         val track = controller.state.value.currentTrack
         val manager = controller.transcriptionManager
         if (track == null || manager == null || !canGenerateTranscript) {
             transcriptStore.statusMessage = null
         } else {
-            val preferredModel = TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
+            val preferredModel =
+                TranscriptionModels.find(requestedModelId)
+                    ?: TranscriptionModels.resolveOrDefault(TranscriptionPreferences(context).activeModelId())
             val preferredEngine =
                 transcriptionEngineForModel(
                     preferredModel.engine,
@@ -347,12 +359,21 @@ private fun AudiobookPlayerContent(
                 Column(modifier = Modifier.fillMaxSize()) {
                     PlayerTopBar(
                         title = stringResource(R.string.audiobook_player_now_playing),
-                        layout = companionLayout,
                         onBack = onNavigateBack,
-                        onSelectLayout = { companionLayout = it },
+                        onOpenSleepTimer = { showSleepSheet = true },
+                        onOpenSpeed = { showSpeedSheet = true },
+                        onOpenOfflineChapters = { showChaptersSheet = true },
+                        onOpenTranscription = {
+                            companionTab = FollowAlongTab.TEXT
+                            companionLayout = CompanionLayout.SPLIT
+                        },
+                        onOpenBookDetail = {
+                            if (activeBookId.isNotBlank()) onOpenBookDetail(activeBookId)
+                        },
                     )
                     FullPlayerBody(
                         state = state,
+                        voiceLevels = voiceLevels,
                         controller = controller,
                         onOpenChapters = { showChaptersSheet = true },
                         onOpenTimer = { showSleepSheet = true },
@@ -376,12 +397,21 @@ private fun AudiobookPlayerContent(
                 Column(modifier = Modifier.fillMaxSize()) {
                     PlayerTopBar(
                         title = stringResource(R.string.audiobook_player_now_playing),
-                        layout = companionLayout,
                         onBack = onNavigateBack,
-                        onSelectLayout = { companionLayout = it },
+                        onOpenSleepTimer = { showSleepSheet = true },
+                        onOpenSpeed = { showSpeedSheet = true },
+                        onOpenOfflineChapters = { showChaptersSheet = true },
+                        onOpenTranscription = {
+                            companionTab = FollowAlongTab.TEXT
+                            companionLayout = CompanionLayout.SPLIT
+                        },
+                        onOpenBookDetail = {
+                            if (activeBookId.isNotBlank()) onOpenBookDetail(activeBookId)
+                        },
                     )
                     CompactPlayerBody(
                         state = state,
+                        voiceLevels = voiceLevels,
                         controller = controller,
                         modifier = Modifier.weight(0.44f).fillMaxWidth(),
                     )
@@ -464,6 +494,7 @@ private fun AudiobookPlayerContent(
             modifier =
                 Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(horizontal = 24.dp, vertical = if (companionLayout == CompanionLayout.COLLAPSED) 110.dp else 96.dp),
         )
     }
@@ -625,9 +656,12 @@ private fun AmbientCoverBackdrop(
 @Composable
 private fun PlayerTopBar(
     title: String,
-    layout: CompanionLayout,
     onBack: () -> Unit,
-    onSelectLayout: (CompanionLayout) -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onOpenSpeed: () -> Unit,
+    onOpenOfflineChapters: () -> Unit,
+    onOpenTranscription: () -> Unit,
+    onOpenBookDetail: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = nexoColors
@@ -657,64 +691,80 @@ private fun PlayerTopBar(
             textAlign = TextAlign.Center,
             modifier = Modifier.align(Alignment.Center),
         )
-        IconButton(
-            onClick = { menuExpanded = true },
-            modifier = Modifier.align(Alignment.CenterEnd),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = stringResource(R.string.audiobook_player_layout_menu),
-                tint = colors.textPrimary,
-            )
-        }
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            modifier = Modifier.background(colors.surface),
-        ) {
-            LayoutMenuItem(
-                label = stringResource(R.string.audiobook_player_layout_audio),
-                selected = layout == CompanionLayout.COLLAPSED,
-                onClick = {
-                    onSelectLayout(CompanionLayout.COLLAPSED)
-                    menuExpanded = false
-                },
-            )
-            LayoutMenuItem(
-                label = stringResource(R.string.audiobook_player_layout_split),
-                selected = layout == CompanionLayout.SPLIT,
-                onClick = {
-                    onSelectLayout(CompanionLayout.SPLIT)
-                    menuExpanded = false
-                },
-            )
-            LayoutMenuItem(
-                label = stringResource(R.string.audiobook_player_layout_fullscreen),
-                selected = layout == CompanionLayout.FULLSCREEN,
-                onClick = {
-                    onSelectLayout(CompanionLayout.FULLSCREEN)
-                    menuExpanded = false
-                },
-            )
+        Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.audiobook_player_more_options),
+                    tint = colors.textPrimary,
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                modifier = Modifier.background(colors.surface),
+            ) {
+                PlayerActionMenuItem(
+                    label = stringResource(R.string.audiobook_player_menu_sleep_timer),
+                    icon = Icons.Rounded.Bedtime,
+                    onClick = {
+                        menuExpanded = false
+                        onOpenSleepTimer()
+                    },
+                )
+                PlayerActionMenuItem(
+                    label = stringResource(R.string.audiobook_player_menu_speed),
+                    icon = Icons.Rounded.Speed,
+                    onClick = {
+                        menuExpanded = false
+                        onOpenSpeed()
+                    },
+                )
+                PlayerActionMenuItem(
+                    label = stringResource(R.string.audiobook_player_menu_manage_offline),
+                    icon = Icons.Rounded.CloudDownload,
+                    onClick = {
+                        menuExpanded = false
+                        onOpenOfflineChapters()
+                    },
+                )
+                PlayerActionMenuItem(
+                    label = stringResource(R.string.audiobook_player_menu_transcription),
+                    icon = Icons.Rounded.Subtitles,
+                    onClick = {
+                        menuExpanded = false
+                        onOpenTranscription()
+                    },
+                )
+                PlayerActionMenuItem(
+                    label = stringResource(R.string.audiobook_player_menu_book_detail),
+                    icon = Icons.Rounded.Info,
+                    onClick = {
+                        menuExpanded = false
+                        onOpenBookDetail()
+                    },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun LayoutMenuItem(
+private fun PlayerActionMenuItem(
     label: String,
-    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
 ) {
     val colors = nexoColors
     DropdownMenuItem(
-        text = { Text(text = label, color = if (selected) colors.accentOrange else colors.textPrimary) },
+        text = { Text(text = label, color = colors.textPrimary) },
         leadingIcon = {
-            if (selected) {
-                Icon(imageVector = Icons.Rounded.Check, contentDescription = null, tint = colors.accentOrange)
-            } else {
-                Spacer(modifier = Modifier.size(24.dp))
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(20.dp),
+            )
         },
         onClick = onClick,
     )

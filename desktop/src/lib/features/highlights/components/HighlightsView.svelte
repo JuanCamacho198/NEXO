@@ -37,6 +37,7 @@
   import { HIGHLIGHT_COLORS, formatDate, resolveHighlightHex, type Props } from '../state.svelte';
   import { hasEditableContext } from '$lib/features/reader/viewer-epub/keyboardNav';
   import { getFormatCapabilities, parseBookFormat } from '$lib/shared/books/bookFormat';
+  import { isAudiobookBook } from '$lib/shared/books/audiobookFormat';
   import {
     decodeAudiobookHighlightRange,
     formatAudiobookHighlightTimestamp,
@@ -127,6 +128,13 @@
     }
     const book = libraryState.getBookById(highlight.bookId);
     if (!book) return;
+    if (isAudiobookBook(book)) {
+      libraryState.promoteBookForReading(book.id);
+      navigationState.shelfDetailsBookId = null;
+      searchState.resetSearch();
+      navigationState.openAudiobook(book.id);
+      return;
+    }
     libraryState.promoteBookForReading(book.id);
     readerState.activeReadingBookId = book.id;
     navigationState.shelfDetailsBookId = null;

@@ -1,7 +1,7 @@
 package com.nexo.domain.event
 
-/** What a snackbar is confirming, so the surface can mark it: done, for your information, or failed. */
-enum class NoticeTone { SUCCESS, INFO, ERROR }
+/** What a snackbar is confirming, so the surface can mark it: done, for your information, warning, or failed. */
+enum class NoticeTone { SUCCESS, INFO, WARNING, ERROR }
 
 sealed interface UiEvent {
     data class ShowSnackbar(
@@ -11,6 +11,7 @@ sealed interface UiEvent {
 
     data class ShowToast(
         val message: String,
+        val tone: NoticeTone = NoticeTone.INFO,
     ) : UiEvent
 
     /** Emitted when the user taps Share in the context menu.

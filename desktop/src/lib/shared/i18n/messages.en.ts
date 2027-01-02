@@ -2659,6 +2659,16 @@ export const messagesEn = {
   'settings.opds.downloaded': 'Added "{{title}}" to your library.',
   'settings.opds.downloadFailed': 'Download failed: {{error}}',
   'settings.opds.closeBrowser': 'Close',
+
+  // Cover lightbox & background downloads
+  'cover.lightbox.open': 'View cover of {{title}} fullscreen',
+  'cover.lightbox.aria': 'Cover of {{title}}',
+  'cover.lightbox.close': 'Close cover preview',
+  'downloads.pillSingleProgress': 'Downloading {{title}} · {{percent}}%',
+  'downloads.pillSingle': 'Downloading {{title}}…',
+  'downloads.pillImporting': 'Importing {{title}}…',
+  'downloads.pillExtraCount': '+{{count}} more',
+  'downloads.completedToast': 'Downloaded "{{title}}"',
 } as const;
 
 export type MessageKey = keyof typeof messagesEn;

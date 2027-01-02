@@ -1,14 +1,17 @@
 package com.nexo.presentation.feature.bookdetail
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -33,20 +36,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.nexo.domain.cover.hasRealBookCover
 import com.nexo.domain.model.Book
 import com.nexo.feature.bookdetail.R
+import com.nexo.ui.components.atoms.CoverLightboxDialog
 import com.nexo.ui.components.atoms.CoverThumbnail
 import com.nexo.ui.components.atoms.NexoButton
 import com.nexo.ui.components.atoms.NexoButtonVariant
@@ -233,7 +243,9 @@ private fun HeroBackdrop(coverPath: String?) {
 @Composable
 private fun AnimatedCover(book: Book) {
     val colors = nexoColors
+    val context = LocalContext.current
     var entered by rememberSaveable(book.id) { mutableStateOf(false) }
+    var showLightbox by remember { mutableStateOf(false) }
     val progress = remember(book.id) { Animatable(if (entered) 1f else 0f) }
     LaunchedEffect(book.id) {
         if (!entered) {
@@ -242,9 +254,16 @@ private fun AnimatedCover(book: Book) {
         }
     }
     val shape = RoundedCornerShape(CoverRadius)
-    CoverThumbnail(
-        coverPath = book.coverPath,
-        contentDescription = stringResource(R.string.library_cover_content_description),
+    val hasCover = hasRealBookCover(book.coverPath)
+    val imageRequest =
+        remember(context, book.coverPath) {
+            ImageRequest
+                .Builder(context)
+                .data(book.coverPath?.takeIf { it.isNotBlank() })
+                .crossfade(true)
+                .build()
+        }
+    Box(
         modifier =
             Modifier
                 .width(CoverWidth)
@@ -257,8 +276,50 @@ private fun AnimatedCover(book: Book) {
                     scaleY = scale
                 }.shadow(elevation = 18.dp, shape = shape, ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(shape)
-                .border(1.dp, colors.borderSubtle, shape),
-    )
+                .background(colors.surfaceVariant)
+                .border(1.dp, colors.borderSubtle, shape)
+                .then(
+                    if (hasCover) {
+                        Modifier.clickable { showLightbox = true }
+                    } else {
+                        Modifier
+                    },
+                ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (hasCover) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.35f,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .scale(1.15f)
+                        .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(20.dp) else Modifier),
+            )
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = stringResource(R.string.library_cover_content_description),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            CoverThumbnail(
+                coverPath = book.coverPath,
+                contentDescription = stringResource(R.string.library_cover_content_description),
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+    if (showLightbox) {
+        CoverLightboxDialog(
+            coverPath = book.coverPath,
+            title = book.title,
+            onDismiss = { showLightbox = false },
+        )
+    }
 }
 
 @Composable
