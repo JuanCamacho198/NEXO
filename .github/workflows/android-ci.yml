@@ -66,62 +66,156 @@ env:
   EMULATOR_AVD_NAME: ci-emulator
 
 jobs:
-  android-checks:
-    name: Android checks
+  detect-changes:
+    name: Detect Android changes
     runs-on: ubuntu-latest
-    # Full unit suite (2127 tests across :app and the extracted modules) + detekt
-    # + verification gates. Locally the combined run took ~7m on Windows on a
-    # warm build; ubuntu runners are comparable but a cold-cache first run is
-    # slower, so leave generous headroom.
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.changes.outputs.android }}
+      audit: ${{ steps.changes.outputs.audit }}
+    steps:
+      - name: Checkout (blobless history for diff)
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Classify changed paths
+        # Splits Android Gradle relevance (`android/`) from progress single-writer
+        # audit relevance (`desktop/src-tauri/`, `supabase/`, `scripts/ci/`).
+        # This lets non-Android PRs skip Gradle and the emulator while still
+        # enforcing the G2 progress audit in ~15s and reporting the required
+        # `Android checks` gate.
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "audit=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            echo "audit=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed_files="$(git diff --name-only "$base" "$head")"
+          if printf '%s\n' "$changed_files" | grep -qE '^(android/|\.github/workflows/android-ci\.yml$)'; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "$changed_files" | grep -qE '^(android/|desktop/src-tauri/|supabase/|scripts/ci/|\.github/workflows/android-ci\.yml$)'; then
+            echo "audit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "audit=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  progress-writer-audit:
+    name: Progress single-writer audit (G2)
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.audit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Progress single-writer audit (G2)
+        # FR-10 / WU2a-WU2b gate: fails if any code path reintroduces an intentional
+        # writer of the retired books.progress_percentage column. The DB-level
+        # backfill invariant (== 0 unrepresentable positions) is asserted by the
+        # 29->30 migration test in the unit suite.
+        run: bash scripts/ci/progress-single-writer-audit.sh
+
+      - name: Progress audit self-test (fixtures must fail, tree must pass)
+        # Proves the gate above can actually fail: every committed writer fixture
+        # under scripts/ci/fixtures/progress-audit/ MUST be caught (audit exits
+        # 1) and the real tree MUST pass (exit 0). Covers the two writer shapes
+        # the line-based scan used to miss: a multi-line INSERT column list and a
+        # setter-style mutation. Runs identically with or without ripgrep.
+        run: bash scripts/ci/progress-single-writer-audit-selftest.sh
+
+  android-static-checks:
+    name: Android static checks (format, detekt, verify)
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # fetch-depth: 0 keeps history for release-mapping / version checks,
-          # and lets the relevance check diff base..head by SHA below.
           fetch-depth: 0
-
-      - name: Detect Android-relevant changes
-        # This step exists so the `Android checks` job always RUNS on a pull
-        # request and always REPORTS a conclusion, which is what branch
-        # protection requires. The alternative — filtering paths on the
-        # `pull_request` trigger — skipped the workflow entirely for
-        # desktop-only PRs, so the required check never appeared and the PR was
-        # unmergeable. A non-relevant PR now reports a fast, successful no-op
-        # instead of paying for the full Android suite.
-        #
-        # The relevance set includes every root the G2 progress writer audit
-        # scans (desktop/src-tauri, supabase, scripts/ci), not just android/:
-        # otherwise a desktop- or migration-only writer regression would skip
-        # the audit entirely.
-        id: changes
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            # push/workflow_dispatch: never a required-check context, so always
-            # do the real work.
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
-          if git diff --name-only "$base" "$head" \
-            | grep -qE '^(android/|desktop/src-tauri/|supabase/|scripts/ci/|\.github/workflows/android-ci\.yml)'; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No Android-relevant changes in this PR; reporting success as a no-op."
-          fi
+          filter: blob:none
 
       - name: Setup Java (Temurin 17)
-        if: steps.changes.outputs.relevant == 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle
-        if: steps.changes.outputs.relevant == 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+          add-job-summary: 'on-failure'
+
+      - name: Make gradlew executable
+        working-directory: android
+        run: chmod +x ./gradlew || true
+
+      - name: Run spotless, detekt and verification gates (fail-fast)
+        working-directory: android
+        # Runs in parallel with `android-unit-tests` so formatting, detekt, and
+        # string/source verification failures surface in ~1-2 min instead of
+        # waiting for the full unit suite and lintDebug.
+        run: |
+          ./gradlew \
+            --configuration-cache \
+            --build-cache \
+            -Dorg.gradle.vfs.watch=false \
+            spotlessCheck \
+            detekt \
+            :app:verifyStringParity \
+            :app:verifyAuthScreenNoHardcodedStrings \
+            :app:verifyNoReaderUiStateResidue \
+            :app:verifyLintBaselinePaths
+
+  android-unit-tests:
+    name: Android unit tests & lint
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    # Full unit suite (2127 tests across :app and the extracted modules) + lintDebug.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Blobless full history keeps commit history for version/mapping
+          # checks while avoiding downloading historical file blobs.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Setup Java (Temurin 17)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           # Remote build cache + config cache reuse cut the cold JVM/config
@@ -131,32 +225,13 @@ jobs:
           add-job-summary: 'on-failure'
 
       - name: Make gradlew executable
-        if: steps.changes.outputs.relevant == 'true'
         # No-op on the Linux runner, but defensive: if a contributor ever
         # commits gradlew without the executable bit, this step restores it
         # rather than failing the job with a confusing permission error.
         working-directory: android
         run: chmod +x ./gradlew || true
 
-      - name: Progress single-writer audit (G2)
-        # FR-10 / WU2a-WU2b gate: fails if any code path reintroduces an intentional
-        # writer of the retired books.progress_percentage column. The DB-level
-        # backfill invariant (== 0 unrepresentable positions) is asserted by the
-        # 29->30 migration test in the unit suite below.
-        if: steps.changes.outputs.relevant == 'true'
-        run: bash scripts/ci/progress-single-writer-audit.sh
-
-      - name: Progress audit self-test (fixtures must fail, tree must pass)
-        # Proves the gate above can actually fail: every committed writer fixture
-        # under scripts/ci/fixtures/progress-audit/ MUST be caught (audit exits
-        # 1) and the real tree MUST pass (exit 0). Covers the two writer shapes
-        # the line-based scan used to miss: a multi-line INSERT column list and a
-        # setter-style mutation. Runs identically with or without ripgrep.
-        if: steps.changes.outputs.relevant == 'true'
-        run: bash scripts/ci/progress-single-writer-audit-selftest.sh
-
-      - name: Run unit tests, detekt and verification gates
-        if: steps.changes.outputs.relevant == 'true'
+      - name: Run unit tests and lintDebug
         working-directory: android
         # Linux runner: the daemon is fine (the --no-daemon prescription was
         # for the local Windows pwsh/Gradle VFS hang; an ephemeral runner just
@@ -164,29 +239,16 @@ jobs:
         # cache remove the remaining per-run reconfiguration/rebuild tax.
         #
         # Full unit suite (2127 tests: 702 in :app, the rest in the extracted
-        # modules listed below; no --tests filter). Instrumentation tests are
-        # intentionally out of scope — no emulator job (deferred).
-        # The verify* tasks below are the cheap, deterministic string/source
-        # gates. verifyReleaseMapping and verifySentryMappingUpload are
-        # release-only (R8 mapping / SENTRY_AUTH_TOKEN) and stay out of CI.
-        #
-        # The extracted modules are SEPARATE Gradle projects, so
-        # `:app:testDebugUnitTest` runs only :app's own tests. Leaving them out
-        # meant a :core:data unit-test compile could fail on a clean tree while
-        # this job stayed green (UserBookRow moved to :core:model in ac644fda and
-        # four :core:data test files kept the old package — broken for three
-        # commits). Every module with tests is listed explicitly.
+        # modules listed below; no --tests filter). Every module with tests is
+        # listed explicitly.
         #
         # Task-name split: the two `kotlin("jvm")` modules expose `test`; the
         # Android libraries expose `testDebugUnitTest`. Release variants are
         # deliberately not run — debug is the variant this job builds anyway and
         # the extra wall-clock buys nothing.
         #
-        # `detekt` is a root task that already aggregates every module and
-        # `spotlessCheck` likewise covers all modules via the build-logic
-        # `nexo.kotlin.formatting` convention plugin; neither needs a per-module
-        # entry here. :core:debug and :core:test have no tests. :app:lintDebug
-        # stays :app-only — lint is not configured per library.
+        # Kover reports are report-only (not a gate) and run only on push to
+        # `main` or manual dispatch below so PRs don't pay the coverage overhead.
         run: |
           ./gradlew \
             --configuration-cache \
@@ -203,31 +265,23 @@ jobs:
             :feature:auth:testDebugUnitTest \
             :feature:reader:testDebugUnitTest \
             :feature:bookdetail:testDebugUnitTest \
-            detekt \
-            spotlessCheck \
-            :app:lintDebug \
-            :app:verifyStringParity \
-            :app:verifyAuthScreenNoHardcodedStrings \
-            :app:verifyNoReaderUiStateResidue \
-            :app:verifyLintBaselinePaths \
+            :app:lintDebug
+
+      - name: Generate Kover coverage reports (main / dispatch only)
+        if: github.event_name != 'pull_request'
+        working-directory: android
+        run: |
+          ./gradlew \
+            --configuration-cache \
+            --build-cache \
+            -Dorg.gradle.vfs.watch=false \
             :app:koverXmlReportDebug \
             :app:koverHtmlReportDebug
 
       - name: Upload Kover coverage reports
-        # Report-only: coverage is published as an artifact and never gates the
-        # test result (Kover's `verify` block is deliberately absent; a coverage
-        # bound is deferred).
-        #
-        # `if-no-files-found: warn`, not `error`. The generation task runs in the
-        # gate step above, so a genuinely missing report already fails THERE; if
-        # the report is absent at upload time it is because an earlier gate
-        # failed, and turning that into a second red step only buries the real
-        # error under a confusing "No files were found" message.
-        # The relevance guard matters: on a no-op PR no report exists at all, so
-        # the upload is skipped instead of reporting a misleading result.
-        # `if: always()` keeps the report available whenever it does exist, even
-        # when an earlier gate failed.
-        if: always() && steps.changes.outputs.relevant == 'true'
+        # Report-only: coverage is published as an artifact on main/dispatch
+        # and never gates PRs.
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v5
         with:
           name: kover-coverage
@@ -237,15 +291,10 @@ jobs:
           if-no-files-found: warn
 
       - name: Print failed test reports
-        if: failure() && steps.changes.outputs.relevant == 'true'
+        if: failure()
         working-directory: android
         # The Gradle console only shows the failing test name; the XML report
         # carries the expected/actual message needed to diagnose without SSH.
-        #
-        # Every module's results dir is scanned, not just :app's — the gate step
-        # now runs the extracted modules' tests too, so a :core:data or feature
-        # failure would otherwise print nothing here. `find` (not a glob) because
-        # the module list grows and a missing dir must not fail the step.
         run: |
           find . -path '*/build/test-results/*' -name 'TEST-*.xml' 2>/dev/null \
             | xargs -r grep -l "<failure\|<error" 2>/dev/null \
@@ -253,6 +302,33 @@ jobs:
                 echo "===== $f ====="
                 grep -A5 '<failure\|<error' "$f" | head -40
               done
+
+  android-checks:
+    name: Android checks
+    # Required status check on `main` branch protection. Always runs and always
+    # reports a conclusion, aggregating the parallel jobs above so non-Android
+    # PRs pass quickly without running Gradle while any failure still blocks merge.
+    needs: [detect-changes, progress-writer-audit, android-static-checks, android-unit-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required checks passed
+        run: |
+          echo "detect-changes=${{ needs.detect-changes.result }}"
+          echo "progress-writer-audit=${{ needs.progress-writer-audit.result }}"
+          echo "android-static-checks=${{ needs.android-static-checks.result }}"
+          echo "android-unit-tests=${{ needs.android-unit-tests.result }}"
+          for r in \
+            "${{ needs.detect-changes.result }}" \
+            "${{ needs.progress-writer-audit.result }}" \
+            "${{ needs.android-static-checks.result }}" \
+            "${{ needs.android-unit-tests.result }}"; do
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+              echo "One or more Android check jobs failed or were cancelled."
+              exit 1
+            fi
+          done
 
   # ── S10 (android-stack-modernization): instrumented tests on an emulator ────
   # Closes the device workstream deferred since S5: the instrumented suites
@@ -283,7 +359,8 @@ jobs:
   # `android-benchmark`, which runs on dispatch only.
   android-emulator:
     name: Android instrumentation (emulator)
-    if: github.event_name == 'workflow_dispatch' || github.base_ref == 'main'
+    needs: [detect-changes]
+    if: (github.event_name == 'workflow_dispatch' || github.base_ref == 'main') && needs.detect-changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     # ── Resident-memory budget (7 GB runner) ─────────────────────────────────
     # Run 41117195119 died in `:app:processDebugAndroidTestResources` with
