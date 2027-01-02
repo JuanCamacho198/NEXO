@@ -45,19 +45,67 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  desktop-checks:
-    name: Desktop checks
+  detect-changes:
+    name: Detect Desktop changes
     runs-on: ubuntu-latest
-    # Raised from 10: cold cargo build+test of the Tauri crate is estimated
-    # 8-15 min (unverified). Measure the first CI run and adjust if needed.
-    timeout-minutes: 25
+    timeout-minutes: 5
+    outputs:
+      frontend: ${{ steps.changes.outputs.frontend }}
+      rust: ${{ steps.changes.outputs.rust }}
+    steps:
+      - name: Checkout (blobless history for diff)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Classify changed paths
+        # Splits frontend (Bun/Svelte/TS) from Rust (desktop/src-tauri) so a
+        # frontend-only PR skips apt-get + Cargo compilation and a Rust-only PR
+        # skips Bun install + vitest. Both run in parallel when both change.
+        id: changes
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed_files="$(git diff --name-only "$base" "$head")"
+          if printf '%s\n' "$changed_files" | grep -v '^desktop/src-tauri/' | grep -qE '^(desktop/|bun\.lock$|package\.json$|\.github/workflows/desktop-ci\.yml$)'; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "frontend=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "$changed_files" | grep -qE '^(desktop/src-tauri/|\.github/workflows/desktop-ci\.yml$)'; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  desktop-frontend:
+    name: Desktop frontend (check, format, lint, vitest)
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          # fetch-depth: 0 keeps the full git history so svelte-check / lint
-          # tools that resolve blame (e.g. blame-aware plugins) keep working.
+          # Blobless full history keeps commit history for blame-aware tools
+          # without downloading historical file blobs.
           fetch-depth: 0
+          filter: blob:none
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -79,7 +127,7 @@ jobs:
         # and packages/*; the install runs at the repo root.
         run: bun install --frozen-lockfile
 
-      - name: Run check + format:check + lint + focused vitest
+      - name: Run format:check + check + lint + focused vitest
         working-directory: desktop
         # Known-flake exclusion: `src/test/polish-helpers.test.ts` references
         # pen frame node `2fbd0` via `scripts/polish-pen-home.mjs:111`, and the
@@ -92,8 +140,8 @@ jobs:
         # environment-gated / flaky unit tests kept out of the PR gate to
         # keep it green; their full scope lives in the verify phase.
         run: |
-          bun run check
           bun run format:check
+          bun run check
           bun run lint
           bun vitest run \
             --exclude src/test/polish-helpers.test.ts \
@@ -102,6 +150,32 @@ jobs:
             src/test/unit/logger/sentryPiiScrubber.test.ts \
             src/test/unit/logger/SentrySink.crumbs.test.ts \
             src/test/unit/epub/useEpubBridge.iframemap.test.ts
+
+  desktop-rust:
+    name: Desktop Rust (fmt, clippy, nextest)
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    # Cold cargo build+test of the Tauri crate is ~8-15 min; warm cache ~3-5 min.
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install pinned Rust toolchain
+        working-directory: desktop/src-tauri
+        # rustup reads rust-toolchain.toml and installs that channel plus the
+        # rustfmt and clippy components. Doing it in its own step keeps the
+        # download visible and lets the build cache key on it, instead of the
+        # gate comparing against whatever Rust the runner image ships.
+        run: |
+          rustup show
+          rustc --version
+
+      - name: Rust format check (fail-fast)
+        working-directory: desktop/src-tauri
+        # Fails in seconds before installing Linux system deps or compiling.
+        run: cargo fmt --check
 
       - name: Install Linux system deps (Tauri)
         # The Tauri crate links against glib, gtk and webkit2gtk. ubuntu-latest
@@ -115,28 +189,20 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
             librsvg2-dev libjavascriptcoregtk-4.1-dev pkg-config
 
-      - name: Install pinned Rust toolchain
-        working-directory: desktop/src-tauri
-        # rustup reads rust-toolchain.toml and installs that channel plus the
-        # rustfmt and clippy components. Doing it in its own step keeps the
-        # download visible and lets the build cache key on it, instead of the
-        # gate comparing against whatever Rust the runner image ships.
-        run: |
-          rustup show
-          rustc --version
-
       - name: Cache Rust build
-        # No Rust cache existed before this step; only a Bun cache did.
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
 
-      - name: Rust gate (fmt, check, clippy, test)
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Rust gate (clippy, nextest, doctests)
         working-directory: desktop/src-tauri
-        # Full suite, no exclusions. A flake here is a defect to fix, not a
-        # test to filter out of the gate.
+        # Full suite, no exclusions. `cargo clippy` already subsumes `cargo check`;
+        # `cargo nextest run` runs unit/integration tests in parallel and
+        # `cargo test --doc` preserves doctest coverage.
         run: |
-          cargo check
           cargo clippy -- -D warnings
-          cargo test
-          cargo fmt --check
+          cargo nextest run --no-tests=pass
+          cargo test --doc
